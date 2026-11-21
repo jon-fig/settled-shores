@@ -30,3 +30,4 @@ tests/render_check.png
 tests/hud_check.png
 tests/hud_debug_check.png
 tests/inventory_check.png
+tests/*.png.import

@@ -1,4 +1,4 @@
-# Good Blocks — Milestone 3.1
+# Good Blocks — Milestone 3.1.1
 
 Good Blocks is an original, lightweight 3D voxel sandbox built with **Godot 4.7**
 (GDScript, **Compatibility / OpenGL renderer**). The player and three villagers
@@ -55,6 +55,27 @@ structure tool. Legacy worlds open in creative mode.
 - World rendering is prepared incrementally after deterministic data
   generation: chunk meshes and collision commit in bounded frame slices with a
   progress overlay, and cancellation is safe on teardown/save/load.
+
+### NPC communication foundation
+
+- A central, bounded event stream records NPC speech, task start/completion/
+  failure, important need-band changes and general NPC/world events. Events are
+  schema-validated dictionaries with IDs, simulation timestamps, optional
+  targets, text, priority and small serializable metadata.
+- `NpcManager.speak(actor_id, text, target_id)` lets a villager talk without
+  pausing movement, gathering or crafting. It validates the speaker, target and
+  text, applies a cooldown and never interprets text as a command.
+- Nearby villagers hear speech within a configurable 8-block radius. Directed
+  speech marks the target; others in range overhear it. Each villager keeps its
+  own bounded, expiring inbox, so there is no omniscient shared memory.
+- Receiving an event never changes a task by itself. A deterministic attention
+  policy labels events informational, conversational or important, and a
+  future planner can explicitly continue, respond, suspend or resume through
+  `request_social_action()`. This reuses the existing task executor.
+- Directed speech opens a short-lived conversation record for future
+  turn-taking. There is no speech generation, external model or HTTP call.
+- Speech and relevant task/need outcomes appear once in the existing HUD
+  notification feed.
 
 ### World and building
 
@@ -217,10 +238,12 @@ godot --headless --path . --script res://tests/bench_edits.gd     # edit costs
 godot --headless --path . --script res://tests/bench_worlds.gd    # preset costs
 godot --headless --path . --script res://tests/bench_npcs.gd      # 3 villagers
 godot --headless --path . --script res://tests/bench_mesh.gd      # meshing evidence
+godot --headless --path . --script res://tests/run_social.gd      # focused social suite
 godot --path . --resolution 1280x720 --script res://tests/bench_survival.gd
 ```
 
-The current suite reports **813 checks, 0 failures**. It covers coordinate math,
+The current suite reports **917 checks, 0 failures**; the focused social suite
+reports **97 checks, 0 failures**. It covers coordinate math,
 chunk storage, deterministic terrain,
 meshing/culling, collision, edits, selective rebuilds, edit profiling, world
 sizes, vegetation, save compatibility, structures, teleport safety, console
@@ -230,7 +253,9 @@ invalidation, controller recovery, NPC save/load and dialogue. The smoke test
 also runs villagers under real physics, tests `E` interaction, physics rays on
 foliage and console commands. It also covers HUD state updates, hotbar equipping,
 inventory/craft feedback, three HUD resolutions, settings persistence and
-incremental preparation cancellation/save-load behaviour. Survival suites
+incremental preparation cancellation/save-load behaviour, social event
+validation, hearing boundaries, inbox bounds/deduplication, explicit task
+suspend/resume and activity-feed deduplication. Survival suites
 exercise actual crouch movement and held-click harvesting, transactions,
 crafting, pausing, needs, interruption and resumption, physical NPC work, and
 v1/v2/v3 save loading.
@@ -267,6 +292,7 @@ scripts/survival/        items, inventory, recipes, needs and timed harvesting
 scripts/building/        block editing + structure tool
 scripts/ui/              HUD, crosshair, main menu, dialogue, inventory
 scripts/ui/hud/          theme, item icons, bars, hotbar components
+scripts/social/          events, speech/perception, inbox, attention, conversations
 scripts/dev/             developer console + command registry
 tests/                   headless suites, smoke test, manual benchmarks
 docs/ARCHITECTURE.md     storage, meshing, NPC/navigation design, AI-facing API
@@ -309,6 +335,12 @@ backwards compatibility).
 - Collision is one trimesh per chunk rebuilt synchronously on edits.
 - The graphical benchmark samples a stationary view. Interactive frame times
   depend on camera motion, placement edits, rendering resolution and V-Sync.
+- Speech, perception inboxes, conversations and the bounded event history are
+  session state, not save data. A reload starts with empty inboxes and clears
+  the old event stream, avoiding stale actor IDs.
+- Hearing is distance-only with no walls, occlusion or acoustic propagation.
+  Speech is script-validated text; there is no generated dialogue or LLM
+  personality logic yet.
 - Windowed game sessions on this Godot/GLES3 build print two GPU texture leak
   warnings at shutdown. Headless runs and menu-only shutdown are clean, and no
   nodes, scripts or RIDs are reported leaked; this appears to be a renderer

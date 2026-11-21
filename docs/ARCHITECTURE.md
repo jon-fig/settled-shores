@@ -28,7 +28,11 @@ inventory transactions, resource checks and crafting recipes.
 | Task execution and target search | `scripts/npc/villager_tasks.gd`, `resource_search.gd` |
 | Actor state, items and recipes | `scripts/survival/` |
 | Simulation time | `scripts/world/simulation_clock.gd` |
-| Spawning, registry, debug, persistence | `scripts/npc/npc_manager.gd` (`NpcManager`) |
+| Spawning, registry, debug, persistence, speech API | `scripts/npc/npc_manager.gd` (`NpcManager`) |
+| Structured event bus and schema | `scripts/social/world_event_bus.gd`, `world_event.gd` |
+| Speech, hearing, attention and planner context | `scripts/social/social_pipeline.gd` |
+| Per-actor inbox and conversation lifecycle | `scripts/social/perception_inbox.gd`, `conversation_ledger.gd` |
+| Event classification | `scripts/social/attention_policy.gd` |
 | HUD / menu / dialogue | `scripts/ui/hud.gd`, `scripts/ui/hud/`, `main_menu.gd`, `dialogue_ui.gd` |
 | Inventory / crafting panel | `scripts/ui/inventory_panel.gd` |
 | Machine settings persistence | `scripts/core/game_settings.gd` (`GameSettings`) |
@@ -260,6 +264,67 @@ the console closes dialogue first.
   action types can follow the request and result contract in section 14.
 - The developer console is never reachable from `Villager` or `NpcController`.
 - No engine assumptions tie NPCs to rendered chunks, leaving room for streaming.
+- Speech and perception are exposed as data and explicit actions, never as
+  permission to run text or mutate tasks directly (section 6f).
+
+### 6f. Social events, speech and perception
+
+`NpcManager` owns one `WorldEventBus` and one `SocialPipeline` for the session.
+Gameplay signals (task `finished`, world edits, HUD bindings) remain in place;
+the bus adds a structured stream rather than replacing them.
+
+**Event schema.** `WorldEvent` validates every dictionary before publication:
+`id`, `type`, `source`, `timestamp`, optional `target`, `text`, `priority`
+(0..1) and small metadata. Metadata is recursively checked for JSON-safe values
+and bounded depth/size. IDs are session-monotonic. Types are speech, task
+started/completed/failed, need changed, status and general world events. The
+bus keeps the most recent 128 events; callers can inspect `recent()` but there
+is no unbounded log.
+
+**Speech.** `NpcManager.speak(actor_id, text, target_id = "")` returns
+`{ok, error, event, heard_by}`. It validates that the speaker and optional
+target exist, rejects non-string/empty/overlong text, normalizes whitespace and
+applies a per-actor simulation-time cooldown. Text is stored and displayed as
+data only; it is never parsed as a console command or executable expression.
+Speech does not touch movement or tasks, so a villager can talk while walking,
+gathering or crafting.
+
+**Hearing.** The pipeline compares the speaker's world position with each live
+villager. Actors at or inside `hearing_radius` (default 8 blocks, with a small
+boundary epsilon) receive a copy; the speaker is skipped. Directed speech marks
+the target's copy `directed_at_me`; other listeners overhear it. Missing or
+despawned actors are skipped/validated, and each listener stores only what it
+actually heard in its own inbox.
+
+**Inbox.** `PerceptionInbox` holds 12 entries by default, ordered by arrival,
+with a 120-simulated-second retention window. Re-delivery of the same event ID
+is rejected even after acknowledgement within the bounded seen-ID window.
+Actors can inspect, acknowledge or consume events. Inboxes live on the villager,
+so removal discards them. Reload clears event history, conversations, rate
+limits and need baselines, then rebinds the bus to `VoxelWorld.clock`.
+
+**Attention and interruption.** `AttentionPolicy` only labels events:
+directed speech is conversational; overheard speech and ordinary status are
+informational; failed tasks and critical need bands are important. Reception
+never suspends work. A future planner calls
+`NpcManager.request_social_action(actor_id, action, event_id)` with `continue`,
+`respond`, `suspend` or `resume`. Suspend reuses `VillagerTasks`: movement
+stops, execution state resets, the original job remains in place and ticking is
+paused. Resume clears that flag. No new scheduler is introduced.
+
+**Context.** `get_social_context(actor_id)` returns actor ID/name, compact
+current task, pending event summaries, needs and suspension state. It contains
+only dictionaries, strings and numbers, so it can become planner input later.
+
+**Conversations.** Directed speech opens a `ConversationLedger` record with two
+participants, an ID, open time and a bounded expiry. Records are reused for the
+same pair, pruned on access/open, and capped at 16. `end()` exists for a future
+turn manager; there is no automatic back-and-forth dialogue.
+
+**Activity feed.** `Main` subscribes to the bus and maps selected events to the
+existing HUD notification stack: speech, completed/failed tasks, critical needs
+and need-maintenance starts. It ignores ordinary task starts and need-band
+improvements, deduplicates by event ID, and the HUD keeps at most four toasts.
 
 ## 7. Save / load
 
@@ -297,7 +362,9 @@ mode and crouch state, and `survival` on each actor. The latter contains item
 stacks, equipped item ID and numeric reserves. NPCs checkpoint current and
 suspended intentions, committed quantity, remaining timeout and retries.
 Loading reconstructs a fresh search and swing. Inventory gains from completed
-units survive a reload exactly once. The list of builder-placed resource
+units survive a reload exactly once. Social event history, perception inboxes
+and conversation records are intentionally session-only; saves store task
+checkpoints, not overheard dialogue. The list of builder-placed resource
 coordinates is checked against the saved chunks. For older chunks, comparison
 with seeded terrain identifies added resource blocks. Earlier saves cannot
 distinguish a natural block replaced with an identical block in the same cell.
@@ -420,10 +487,16 @@ world existence remain separate concepts.
   fallback and malformed values;
 - `test_preparation`: bounded steps, progress, cancellation, revision/stale
   results and save/load ownership;
+- `test_social`: event schema/history, speech validation and cooldown, hearing
+  boundaries, directed/overheard delivery, self-hearing prevention, inbox
+  bounds/expiry/deduplication, acknowledgement, planner context, need events,
+  explicit suspend/resume, activity deduplication, actor removal and reload;
 - `hud_smoke`: HUD construction, inventory-driven hotbar updates, number-key
-  equipping, three viewport sizes and prompt/notification state.
+  equipping, three viewport sizes, prompt/notification state and social feed
+  delivery without duplicates.
 
-The suite reports 813 checks with 0 failures. Benchmarks (`bench_edits.gd`,
+The full suite reports 917 checks with 0 failures; `tests/run_social.gd` runs
+the focused social tests alone (97 checks). Benchmarks (`bench_edits.gd`,
 `bench_worlds.gd`, `bench_npcs.gd`, `bench_mesh.gd`, `bench_survival.gd`) are
 manual helpers, not pass/fail checks.
 

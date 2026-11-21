@@ -43,6 +43,9 @@ var controller: NpcController = null
 var model: VillagerModel = null
 var survival := SurvivalState.new()
 var tasks := VillagerTasks.new()
+## Private perception buffer. Events are copied in only when this actor can
+## actually hear or observe them; despawning discards the buffer.
+var inbox := PerceptionInbox.new()
 
 var state := STATE_IDLE
 var destination := Vector3i.ZERO
@@ -81,6 +84,7 @@ func setup(
 	display_name = p_name
 	appearance = NpcDefinition.sanitize_appearance(p_appearance)
 	_rng.seed = seed_value
+	inbox.clear()
 	home_cell = p_home if p_home != Vector3i.ZERO else VoxelNavigation.cell_of(get_world_position())
 	if home_cell == Vector3i.ZERO:
 		home_cell = VoxelNavigation.cell_of(get_world_position())
@@ -224,6 +228,45 @@ func set_dialogue_lines(lines: Array) -> void:
 	_dialogue_lines.clear()
 	for line: Variant in lines:
 		_dialogue_lines.append(String(line))
+
+## Explicit perception integration. Receiving an event never calls these;
+## a future planner chooses an action through SocialPipeline.request_action().
+func respond_to_event(event_id: String) -> Dictionary:
+	var entry := inbox.acknowledge(event_id)
+	if entry.is_empty():
+		return {"ok": false, "error": "No such pending event.", "action": "respond", "task_changed": false}
+	return {
+		"ok": true, "error": "", "action": "respond", "task_changed": false,
+		"event": entry,
+	}
+
+func suspend_for_social(event_id := "") -> Dictionary:
+	var result := tasks.suspend_for_social(self)
+	if bool(result.get("ok", false)) and event_id != "":
+		inbox.acknowledge(event_id)
+	return result
+
+func resume_social_task() -> Dictionary:
+	return tasks.resume_social()
+
+## Bounded, serializable context for a future planner.
+func get_social_context(now_seconds: float) -> Dictionary:
+	var pending: Array = []
+	for entry: Dictionary in inbox.pending(now_seconds):
+		pending.append(WorldEvent.summary(entry))
+	var task: Dictionary = {}
+	if not tasks.current.is_empty():
+		task = (tasks.current.get("request", {}) as Dictionary).duplicate(true)
+		task["status"] = String(tasks.current.get("status", ""))
+		task["maintenance"] = bool(tasks.current.get("maintenance", false))
+	return {
+		"actor_id": npc_id,
+		"name": display_name,
+		"current_task": task,
+		"task_suspended": tasks.is_socially_suspended(),
+		"pending_events": pending,
+		"needs": survival.needs.duplicate(true),
+	}
 
 func set_debug_visible(enabled: bool) -> void:
 	debug_visible = enabled

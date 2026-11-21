@@ -22,6 +22,9 @@ const DEBUG_INTERVAL := 0.25
 
 var world: VoxelWorld = null
 var npcs: Array[Villager] = []
+## Structured session event stream and deterministic speech/perception layer.
+var events := WorldEventBus.new()
+var social := SocialPipeline.new()
 var debug_enabled := false
 var max_npcs := DEFAULT_MAX_NPCS
 
@@ -33,6 +36,8 @@ func setup(p_world: VoxelWorld) -> void:
 	world = p_world
 	if world == null:
 		return
+	events.setup(world.clock)
+	social.setup(self, events, world.clock)
 	if world.block_changed.is_connected(_on_block_changed):
 		world.block_changed.disconnect(_on_block_changed)
 	world.block_changed.connect(_on_block_changed)
@@ -121,6 +126,8 @@ func _spawn_entry(entry: Dictionary, near_position: Vector3) -> Villager:
 
 	villager.state_changed.connect(_on_villager_state_changed)
 	villager.path_failed.connect(_on_villager_path_failed)
+	villager.tasks.started.connect(_on_villager_task_started.bind(villager))
+	villager.tasks.finished.connect(_on_villager_task_finished.bind(villager))
 	npcs.append(villager)
 	villager.set_debug_visible(debug_enabled)
 	npc_spawned.emit(npc_id)
@@ -199,6 +206,7 @@ func remove_npc(npc_id: String) -> bool:
 	var villager := get_by_id(npc_id)
 	if villager == null:
 		return false
+	social.forget_actor(npc_id)
 	npcs.erase(villager)
 	if villager.is_inside_tree():
 		villager.queue_free()
@@ -208,6 +216,13 @@ func remove_npc(npc_id: String) -> bool:
 	return true
 
 func clear_npcs() -> void:
+	# A save load replaces VoxelWorld.clock; rebind before clearing history so
+	# later speech and needs use the restored timeline.
+	if world != null:
+		events.clock = world.clock
+		social.clock = world.clock
+	events.clear()
+	social.reset()
 	for villager: Villager in npcs:
 		if not is_instance_valid(villager):
 			continue
@@ -226,6 +241,28 @@ func _on_villager_path_failed(npc_id: String, _reason: String) -> void:
 	if debug_enabled:
 		_update_debug_mesh()
 	npc_state_changed.emit(npc_id, Villager.STATE_BLOCKED)
+
+# ---------------------------------------------------------------------------
+# Speech and social integration
+# ---------------------------------------------------------------------------
+
+## Validated public speech API. Returns {ok, error, event, heard_by}. Speech is
+## data only and never changes the speaker's task or movement.
+func speak(actor_id: String, text: Variant, target_id := "") -> Dictionary:
+	return social.speak(actor_id, text, target_id)
+
+## The only path through which a planner may respond, suspend or resume.
+func request_social_action(actor_id: String, action: String, event_id := "") -> Dictionary:
+	return social.request_action(actor_id, action, event_id)
+
+func get_social_context(actor_id: String) -> Dictionary:
+	return social.get_context(actor_id)
+
+func _on_villager_task_started(task: Dictionary, villager: Villager) -> void:
+	social.publish_task_started(villager, task)
+
+func _on_villager_task_finished(result: Dictionary, villager: Villager) -> void:
+	social.publish_task_finished(villager, result)
 
 # ---------------------------------------------------------------------------
 # Persistence

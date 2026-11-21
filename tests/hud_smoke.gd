@@ -17,6 +17,7 @@ func run(framework: TestFramework, session: Node) -> void:
 	player = main.player
 	hud = main.hud
 	await _hud_state()
+	await _social_activity()
 	await _inventory_feedback()
 	await _overlay_preferences()
 	await _layout()
@@ -96,6 +97,35 @@ func _hud_state() -> void:
 	world.clock.set_time(8, 0)
 	player.survival.needs.satiety = 100.0
 	hud.refresh_stats()
+
+func _social_activity() -> void:
+	tf.begin_suite("Social activity feed")
+	var manager: NpcManager = main.npc_manager
+	tf.check(manager != null and manager.social != null, "session owns the social pipeline")
+	if manager == null or manager.social == null:
+		return
+	var ada: Villager = manager.get_by_id("villager_1")
+	tf.check(ada != null, "default speaker is available")
+	if ada == null:
+		return
+	manager.social.speech_cooldown_seconds = 0.0
+	var speech := manager.speak(ada.npc_id, "Hello there.")
+	tf.check(bool(speech.ok), "speech is accepted in the live session")
+	var expected := "Ada: \"Hello there.\""
+	tf.equal(_notification_count(expected), 1, "speech appears once in the HUD activity feed")
+	main._on_world_event(speech.event)
+	tf.equal(_notification_count(expected), 1, "replayed event does not duplicate the feed entry")
+	var task := ada.request_task({"action": "rest"})
+	tf.equal(task.status, "pending", "villager task starts for feed integration")
+	ada.cancel_task()
+	tf.equal(_notification_count("Ada's task was cancelled."), 1, "task outcome reaches the activity feed once")
+
+func _notification_count(text: String) -> int:
+	var count := 0
+	for entry: String in hud.get_notification_texts():
+		if entry == text:
+			count += 1
+	return count
 
 func _inventory_feedback() -> void:
 	tf.begin_suite("Inventory and crafting feedback")

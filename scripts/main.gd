@@ -19,6 +19,8 @@ var settings: GameSettings = null
 
 var _console_was_captured := false
 var _settings_error := ""
+var _seen_activity_ids: Dictionary = {}
+var _activity_order: Array[String] = []
 
 const INTERACT_RANGE := 3.4
 var npc_manager: NpcManager = null
@@ -184,7 +186,9 @@ func _create_session() -> bool:
 	npc_manager.name = "NpcManager"
 	world.add_child(npc_manager)
 	npc_manager.setup(world)
-	npc_manager.npc_spawned.connect(_on_npc_spawned)
+	npc_manager.events.published.connect(_on_world_event)
+	_seen_activity_ids.clear()
+	_activity_order.clear()
 	return true
 
 func _populate_new_world(seed_value: int, preset_key: String) -> void:
@@ -375,6 +379,10 @@ func reload_world() -> String:
 	return ""
 
 func _restore_actors(data: Dictionary) -> void:
+	# A reload replaces NPCs and resets the event bus, so old activity IDs must
+	# not suppress the replayed session's first events.
+	_seen_activity_ids.clear()
+	_activity_order.clear()
 	var entry: Dictionary = data.get("player", {})
 	var modern := int(data.format_version) >= 3
 	player.survival = SurvivalState.new()
@@ -445,6 +453,7 @@ func _physics_process(delta: float) -> void:
 		player.survival.advance(minutes)
 	for npc: Villager in npc_manager.npcs:
 		npc.survival.advance(minutes)
+		npc_manager.social.observe_needs(npc)
 	world.update_daylight()
 
 ## True while a world and player are active (used by the developer console).
@@ -481,44 +490,74 @@ func _on_console_closed() -> void:
 # Villagers and dialogue
 # ---------------------------------------------------------------------------
 
-## Subscribes to every villager task result, including console and reload spawns.
-func _on_npc_spawned(npc_id: String) -> void:
-	if npc_manager == null:
+## Presentation for the event stream. Bus events are published once; this guard
+## also suppresses a duplicate delivery after a reload or manual replay.
+func _on_world_event(event: Dictionary) -> void:
+	if hud == null or event.is_empty():
 		return
-	var villager := npc_manager.get_by_id(npc_id)
-	if villager == null:
+	var event_id := String(event.get("id", ""))
+	if event_id == "" or _seen_activity_ids.has(event_id):
 		return
-	if not villager.tasks.finished.is_connected(_on_npc_task_finished):
-		villager.tasks.finished.connect(_on_npc_task_finished.bind(villager))
+	_seen_activity_ids[event_id] = true
+	_activity_order.append(event_id)
+	while _activity_order.size() > 64:
+		var oldest: String = _activity_order.pop_front()
+		_seen_activity_ids.erase(oldest)
 
-## Compact, non-blocking notification for terminal villager outcomes.
-func _on_npc_task_finished(result: Dictionary, villager: Villager) -> void:
-	if hud == null or not is_instance_valid(villager):
-		return
-	var status := String(result.get("status", ""))
-	var who := villager.display_name
+	var type := String(event.get("type", ""))
+	var metadata: Dictionary = event.get("metadata", {})
+	var actor = npc_manager.get_by_id(String(event.get("source", ""))) if npc_manager != null else null
+	var who := String(metadata.get("speaker_name", actor.display_name if actor != null else "Someone"))
 	var text := ""
 	var kind := "info"
-	match status:
-		"completed":
-			text = "%s finished %s." % [who, _task_summary(result)]
+	var seconds := 4.0
+	match type:
+		WorldEvent.TYPE_SPEECH:
+			text = "%s: \"%s\"" % [who, String(event.get("text", ""))]
+			seconds = 5.0
+		WorldEvent.TYPE_TASK_STARTED:
+			if not bool(metadata.get("maintenance", false)):
+				return
+			text = "%s stopped to %s." % [who, _need_action_phrase(String(metadata.get("action", "rest")))]
+		WorldEvent.TYPE_TASK_COMPLETED:
+			text = "%s finished %s." % [who, _task_summary(metadata)]
 			kind = "success"
-		"cancelled":
-			text = "%s's task was cancelled." % who
+		WorldEvent.TYPE_TASK_FAILED:
+			var status := String(metadata.get("status", ""))
+			if status == "cancelled":
+				text = "%s's task was cancelled." % who
+			else:
+				text = "%s: %s" % [who, String(metadata.get("reason", "the task could not be completed"))]
 			kind = "warning"
-		"failed", "blocked":
-			text = "%s: %s" % [who, String(result.get("reason", "the task could not be completed"))]
+		WorldEvent.TYPE_NEED_CHANGED:
+			if String(metadata.get("band", "")) != SocialPipeline.NEED_BAND_CRITICAL:
+				return
+			text = "%s is in urgent need of %s." % [who, String(metadata.get("need", "rest"))]
 			kind = "warning"
+		WorldEvent.TYPE_WORLD:
+			text = String(event.get("text", ""))
 		_:
 			return
-	hud.show_notification(text, 4.0, kind)
+	if not text.is_empty():
+		hud.show_notification(text, seconds, kind)
+
+func _need_action_phrase(action: String) -> String:
+	match action:
+		"eat":
+			return "eat"
+		"drink":
+			return "drink water"
+		"rest":
+			return "rest"
+		_:
+			return action
 
 func _task_summary(result: Dictionary) -> String:
 	var action := String(result.get("action", "the task"))
 	match action:
 		"gather":
 			var resource := String(result.get("resource", "resources"))
-			var collected := int(result.get("collected", result.get("quantity", 1)))
+			var collected := int(result.get("collected", 1))
 			return "gathering %d %s" % [collected, resource]
 		"craft":
 			return "crafting %s" % String(result.get("recipe", "an item"))
