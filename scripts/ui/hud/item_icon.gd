@@ -56,6 +56,8 @@ func _draw_block(id: int) -> void:
 		left = base.darkened(0.26)
 		right = base.darkened(0.10)
 
+	if id == Blocks.CRAFTING_TABLE:
+		top = Blocks.TABLE_TOP_COLOR
 	var center := size * 0.5
 	var w := minf(size.x, size.y) * 0.36
 	var top_half := w * 0.52
@@ -88,6 +90,10 @@ func _draw_block(id: int) -> void:
 	_outline(top_points, outline)
 	_outline(left_points, outline)
 	_outline(right_points, outline)
+	if id == Blocks.CRAFTING_TABLE:
+		for shift: float in [0.33, 0.66]:
+			draw_line(top_points[0].lerp(top_points[1], shift), top_points[3].lerp(top_points[2], shift), outline)
+			draw_line(top_points[0].lerp(top_points[3], shift), top_points[1].lerp(top_points[2], shift), outline)
 	# A faint top-face glint keeps the cube readable against dark slots.
 	draw_line(
 		Vector2(center.x - w * 0.55, top_y - top_half * 0.08),

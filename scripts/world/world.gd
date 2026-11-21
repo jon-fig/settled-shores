@@ -640,7 +640,12 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 		world_seed, chunks_x, chunks_z, spawn_position, player_position, player_look, chunks
 	)
 	payload.clock = clock.save_data()
-	payload.player.survival = (actor if actor != null else SurvivalState.new()).save_data()
+	var player_state := actor if actor != null else SurvivalState.new(Inventory.PLAYER_CAPACITY)
+	if player_state.inventory.capacity != Inventory.PLAYER_CAPACITY:
+		var migrated := SurvivalState.new(Inventory.PLAYER_CAPACITY)
+		migrated.restore(player_state.save_data())
+		player_state = migrated
+	payload.player.survival = player_state.save_data()
 	payload.player.mode = "survival" if survival_mode else "creative"
 	payload.player.crouched = low
 	payload.placed_resources = []

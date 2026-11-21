@@ -171,6 +171,8 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 							color = dirt_color
 						else:
 							color = grass_side
+					elif block_id == Blocks.CRAFTING_TABLE and face_index == 2:
+						color = Blocks.TABLE_TOP_COLOR
 					color *= brightness_table[face_index] * tint
 
 					var corners := corners_table[face_index]

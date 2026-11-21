@@ -30,11 +30,10 @@ var controls_active := false
 var viewmodel: Viewmodel = null
 var viewmodel_enabled := true
 var _session_active := false
-var hotbar_assignments: Dictionary = {}
 var _pitch := 0.0
 var crouched := false
 var mouse_captured := false
-var survival := SurvivalState.new()
+var survival := SurvivalState.new(Inventory.PLAYER_CAPACITY)
 var survival_mode := true
 var rest_remaining := 0.0
 

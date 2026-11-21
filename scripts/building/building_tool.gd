@@ -46,8 +46,6 @@ var _preview_meshes: Dictionary = {}
 var _wireframe_meshes: Dictionary = {}
 var work := HarvestAction.new()
 
-var selected_survival_item := ""
-
 func setup(p_world: VoxelWorld, p_player: Node3D, p_hud: Node = null) -> void:
 	world = p_world
 	player = p_player
@@ -165,8 +163,21 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not _is_active():
 		return
 	if player.survival_mode:
+		var bag: Inventory = player.survival.inventory
+		if event is InputEventKey and event.pressed and not event.echo:
+			var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
+			if key >= KEY_1 and key < KEY_1 + Inventory.HOTBAR_SIZE:
+				bag.select_hotbar(key - KEY_1)
+				get_viewport().set_input_as_handled()
+				return
+		if event is InputEventMouseButton and event.pressed:
+			if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+				var direction := 1 if event.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1
+				bag.select_hotbar(posmod(bag.selected_slot + direction, Inventory.HOTBAR_SIZE))
+				get_viewport().set_input_as_handled()
+				return
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
-			_place_block()
+			_use_active_item()
 			get_viewport().set_input_as_handled()
 		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed and player.rest_remaining <= 0.0:
@@ -225,6 +236,25 @@ func _break_block() -> void:
 	world.remove_block(hit["position"])
 	_swing()
 
+func _use_active_item() -> void:
+	var bag: Inventory = player.survival.inventory
+	var error := ""
+	var message := ""
+	match bag.active_item():
+		"food":
+			error = player.survival.recover("eat", bag.selected_slot)
+			message = "Ate wild berries."
+		"water":
+			error = player.survival.recover("drink", bag.selected_slot)
+			message = "Drank water."
+		"empty_flask":
+			error = HarvestAction.refill(world, bag, player.get_camera().global_position, bag.selected_slot)
+			message = "Flask filled."
+		_:
+			_place_block()
+			return
+	feedback.emit(error if error != "" else message)
+
 func _place_block() -> void:
 	var hit := _current_target()
 	if hit.is_empty():
@@ -239,13 +269,14 @@ func _place_block() -> void:
 		feedback.emit("A villager is in the way.")
 		return
 	if player.survival_mode:
-		var block := Items.placeable_block(selected_survival_item)
+		var bag: Inventory = player.survival.inventory
+		var item := bag.active_item()
+		var block := Items.placeable_block(item)
 		if block == Blocks.AIR:
 			feedback.emit("Select a placeable block in the hotbar.")
 			return
-		var bag: Inventory = player.survival.inventory
 		var error := bag.exchange_with_edit(
-			{selected_survival_item: 1}, {}, world.set_block.bind(target, block, true, true)
+			{item: 1}, {}, world.set_block.bind(target, block, true, true), bag.selected_slot
 		)
 		if error != "":
 			feedback.emit(error)

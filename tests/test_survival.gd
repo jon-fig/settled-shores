@@ -51,16 +51,16 @@ func _recipes(tf: TestFramework) -> void:
 	Recipes.craft(bag, "stick", 2)
 	bag.add("stone", 6)
 	for tool: String in ["wooden_axe", "wooden_pickaxe", "stone_axe", "stone_pickaxe"]:
-		tf.equal(Recipes.craft(bag, tool), "", "craft " + tool)
+		tf.equal(Recipes.craft(bag, tool, 1, Recipes.Access.WORKBENCH), "", "craft " + tool)
 		tf.equal(bag.count(tool), 1, "one finished " + tool)
 	var before := bag.save_data()
-	var preview := Recipes.preview(bag, "stone_axe")
+	var preview := Recipes.preview(bag, "stone_axe", 1, Recipes.Access.WORKBENCH)
 	tf.check(not bool(preview["ok"]), "recipe preview reports an unavailable recipe")
 	tf.check((preview["missing"] as Dictionary).has("stone"), "recipe preview lists the missing ingredient")
 	tf.equal(preview["output"], 1, "recipe preview reports the batch output")
 	tf.equal(bag.save_data(), before, "recipe preview never spends ingredients")
 	tf.check(bool(Recipes.preview(bag, "stick")["ok"]), "recipe preview detects a craftable recipe")
-	tf.check(Recipes.craft(bag, "stone_axe") != "", "missing ingredients reject recipe")
+	tf.check(Recipes.craft(bag, "stone_axe", 1, Recipes.Access.WORKBENCH) != "", "missing ingredients reject recipe")
 	tf.check(Recipes.craft(bag, "unknown") != "" and Recipes.craft(bag, "plank", 0) != "", "unknown recipe or invalid batch rejected")
 	tf.check(Recipes.craft(bag, "plank", 1.5) != "", "fractional crafting batch rejected")
 	tf.equal(bag.save_data(), before, "failed recipes spend nothing")
@@ -263,13 +263,13 @@ func _saves(tf: TestFramework) -> void:
 	state.advance(180)
 	world.clock.advance(236)
 	var data := world.to_save_data(world.spawn_position, Vector2.ZERO, state, true, true)
-	tf.equal(data.format_version, 3, "current format is version three")
+	tf.equal(data.format_version, 4, "current format is version four")
 	tf.equal(SaveManager.validate_payload(data), "", "complete survival snapshot validates")
 	var damaged := data.duplicate(true)
 	damaged.player.survival.needs.energy = NAN
 	tf.check(world.apply_save_data(damaged) != "", "non-finite needs rejected before terrain changes")
 	damaged = data.duplicate(true)
-	damaged.player.survival.inventory.stacks[0].count = -1
+	damaged.player.survival.inventory.slots[0].count = -1
 	tf.check(world.apply_save_data(damaged) != "", "corrupt player stack rejected")
 	damaged = data.duplicate(true)
 	damaged.clock.day_seconds = 0

@@ -373,12 +373,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event.is_action_pressed("inventory") and player.is_controlling():
-		player.set_controls_enabled(false)
-		player.set_mouse_captured(false)
-		hud.set_paused(false)
-		hud.set_interaction_prompt("")
-		hud.hide()
-		inventory_ui.open(player, world)
+		_open_inventory()
 		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("interact"):
@@ -418,10 +413,6 @@ func save_world() -> String:
 	if world.is_preparing():
 		return "the world is still preparing"
 	var payload := world.to_save_data(player.global_position, player.get_look_angles(), player.survival, player.survival_mode, player.crouched)
-	var assignments: Array[String] = []
-	for index in range(Hud.HOTBAR_SLOT_COUNT):
-		assignments.append(String(player.hotbar_assignments.get(index, "")))
-	payload.player.hotbar = assignments
 	if npc_manager != null:
 		payload["npcs"] = npc_manager.to_save_array()
 	var error := SaveManager.write_payload(payload, save_path)
@@ -454,14 +445,11 @@ func _restore_actors(data: Dictionary) -> void:
 	_activity_order.clear()
 	var entry: Dictionary = data.get("player", {})
 	var modern := int(data.format_version) >= 3
-	player.hotbar_assignments.clear()
-	var assignments: Array = entry.get("hotbar", [])
-	for index in range(assignments.size()):
-		if assignments[index] != "":
-			player.hotbar_assignments[index] = assignments[index]
-	player.survival = SurvivalState.new()
+	if inventory_ui.visible:
+		inventory_ui.close()
+	player.survival = SurvivalState.new(Inventory.PLAYER_CAPACITY)
 	if modern:
-		player.survival.restore(entry.survival)
+		player.survival.restore(entry.survival, entry.get("hotbar", []))
 	player.set_survival_mode(modern and entry.get("mode") == "survival")
 	player.set_body_height(Player.CROUCH_HEIGHT if modern and entry.crouched else Player.BODY_SIZE.y)
 	player.rest_remaining = 0.0
@@ -471,7 +459,6 @@ func _restore_actors(data: Dictionary) -> void:
 		resolved = PlayerSafety.find_safe_position(world, world.spawn_position, player.get_body_size())
 	player.apply_saved_transform(resolved.get("position", world.spawn_position), entry.get("look", [0.0, 0.0]))
 	player.building_tool.cancel_harvest()
-	player.building_tool.selected_survival_item = ""
 	hud.clear_notifications()
 	hud.bind(world, player, player.building_tool)
 	npc_manager.apply_save_array(_saved_npcs(data), not modern or not data.has("npcs"))
@@ -665,12 +652,34 @@ func _process(delta: float) -> void:
 	if player == null or not player.is_controlling() or npc_manager == null:
 		hud.set_interaction_prompt("")
 		return
+	if _aimed_workbench() != null:
+		hud.set_interaction_prompt("E — Use crafting table")
+		return
 	var nearest := npc_manager.find_nearest(player.global_position, INTERACT_RANGE)
 	hud.set_interaction_prompt("" if nearest == null else "E — Talk to %s" % nearest.display_name)
 
-## Opens the dialogue of the closest villager inside interaction range.
+func _aimed_workbench() -> Variant:
+	var camera := player.camera
+	var hit := world.raycast_blocks(camera.global_position, -camera.global_basis.z, HarvestAction.WORKBENCH_REACH)
+	if not hit.is_empty() and world.get_block(hit.position) == Blocks.CRAFTING_TABLE:
+		return hit.position
+	return null
+
+func _open_inventory(station: Variant = null) -> void:
+	player.set_controls_enabled(false)
+	player.set_mouse_captured(false)
+	hud.set_paused(false)
+	hud.set_interaction_prompt("")
+	hud.hide()
+	inventory_ui.open(player, world, station)
+
+## An aimed workbench takes precedence over nearby villager dialogue.
 func _try_interact() -> void:
 	if npc_manager == null or player == null or not player.is_controlling():
+		return
+	var station: Variant = _aimed_workbench()
+	if station != null:
+		_open_inventory(station)
 		return
 	var nearest := npc_manager.find_nearest(player.global_position, INTERACT_RANGE)
 	if nearest == null:

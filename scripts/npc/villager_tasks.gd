@@ -211,7 +211,7 @@ func tick(npc: Villager, delta: float) -> void:
 				_retry(npc, "Route blocked.")
 				return
 		"craft":
-			error = Recipes.craft(bag, request.recipe, int(request.get("quantity", 1)))
+			error = Recipes.craft(bag, request.recipe, int(request.get("quantity", 1)), Recipes.Access.NPC_FIELD)
 		"rest":
 			if not npc.is_on_floor():
 				_wait = 0.0

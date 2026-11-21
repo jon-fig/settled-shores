@@ -71,7 +71,7 @@ static func panel_style(
 	style.set_content_margin_all(margin)
 	return style
 
-static func slot_style(selected: bool, equipped := false) -> StyleBoxFlat:
+static func slot_style(selected: bool, equipped := false, hovered := false) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.13, 0.15, 0.15, 0.92) if selected else Color(0.07, 0.085, 0.088, 0.86)
 	style.border_color = ACCENT if selected else BORDER_SOFT
@@ -80,6 +80,9 @@ static func slot_style(selected: bool, equipped := false) -> StyleBoxFlat:
 	style.set_content_margin_all(2)
 	if equipped and not selected:
 		style.border_color = GOOD
+	elif hovered and not selected:
+		style.border_color = ACCENT_DIM
+		style.bg_color = BG_SOFT
 	return style
 
 static func notification_style(kind: String) -> StyleBoxFlat:

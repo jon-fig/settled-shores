@@ -10,9 +10,8 @@ func run(tf: TestFramework, main: Node) -> void:
 	var world: VoxelWorld = main.world
 	var hud: Hud = main.hud
 	var bag := player.survival.inventory
-	var tool := player.building_tool
 	bag.add("wooden_axe")
-	var axe_slot := hud._survival_ids.find("wooden_axe")
+	var axe_slot := _item_slot(bag, "wooden_axe")
 	_press_key(tree, KEY_1 + axe_slot)
 	await tree.process_frame
 	await tree.process_frame
@@ -66,17 +65,12 @@ func run(tf: TestFramework, main: Node) -> void:
 	tf.check(edit_error != "" and bag.count("dirt") == 1, "failed voxel write rolls back the bag debit")
 	_press_key(tree, KEY_I)
 	var inventory_ui: InventoryPanel = main.inventory_ui
-	for row in range(inventory_ui._bag.item_count):
-		if inventory_ui._bag.get_item_metadata(row) == "dirt":
-			inventory_ui._bag.select(row)
-			inventory_ui._bag.item_selected.emit(row)
-			break
-	inventory_ui._hotbar_slot.select(7)
-	inventory_ui._assign_button.pressed.emit()
-	tf.equal(player.hotbar_assignments.get(7), "dirt", "inventory assigns the chosen item and slot")
+	inventory_ui._slots[_item_slot(bag, "dirt")].activated.emit(_item_slot(bag, "dirt"), false, false)
+	inventory_ui._slots[7].activated.emit(7, false, false)
+	tf.equal(bag.slot_at(7).get("item"), "dirt", "inventory moves the stack to the chosen hotbar slot")
 	inventory_ui.close()
 	_press_key(tree, KEY_8)
-	tf.equal(tool.selected_survival_item, "dirt", "assigned building item is selected by number")
+	tf.equal(bag.active_item(), "dirt", "building item is selected by its hotbar number")
 	var click := InputEventMouseButton.new()
 	click.button_index = MOUSE_BUTTON_RIGHT
 	click.pressed = true
@@ -96,6 +90,7 @@ func run(tf: TestFramework, main: Node) -> void:
 	var free_cell := cell + Vector3i(2, 0, 0)
 	world.set_block(free_cell, Blocks.DIRT, true)
 
+	_press_key(tree, KEY_1 + axe_slot)
 	var clock_before := world.clock.total_minutes
 	var villager_before := villager.global_position
 	var needs := player.survival.needs.duplicate()
@@ -118,7 +113,7 @@ func run(tf: TestFramework, main: Node) -> void:
 	_press_key(tree, KEY_ESCAPE)
 	tf.check(not tree.paused and not main.pause_menu.visible and player.mouse_captured, "Escape resumes and restores capture")
 	tf.equal(main.reload_world(), "", "reload restores the paused save")
-	tf.equal(player.hotbar_assignments.get(7), "dirt", "assignment survives save and load")
+	tf.equal(player.survival.inventory.selected_slot, axe_slot, "active hotbar index survives save and load")
 	await tree.process_frame
 	tf.check(player.is_viewmodel_visible() and player.viewmodel._held != null and player.viewmodel._held.visible, "reload keeps the camera arm and equipped axe")
 	bag = player.survival.inventory
@@ -172,6 +167,12 @@ func _render_occlusion(tf: TestFramework, tree: SceneTree) -> void:
 	await RenderingServer.frame_post_draw
 	tf.equal(viewport.get_texture().get_image().get_data() == wall_only, true, "ordinary world depth reproduces complete viewmodel occlusion")
 	viewport.queue_free()
+
+func _item_slot(bag: Inventory, id: String) -> int:
+	for index in range(bag.capacity):
+		if bag.slot_at(index).get("item") == id:
+			return index
+	return -1
 
 func _press_key(tree: SceneTree, key: int) -> void:
 	var event := InputEventKey.new()

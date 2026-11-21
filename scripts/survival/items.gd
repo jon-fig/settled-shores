@@ -16,6 +16,7 @@ const DEFINITIONS := {
 	"empty_flask": {"name": "Empty water flask", "category": "container", "stack": 1},
 	"dirt": {"name": "Dirt", "category": "block", "stack": 32, "block": Blocks.DIRT},
 	"leaves": {"name": "Leaves", "category": "block", "stack": 32, "block": Blocks.LEAVES},
+	"crafting_table": {"name": "Crafting table", "category": "station", "stack": 8, "block": Blocks.CRAFTING_TABLE},
 	"cobblestone": {"name": "Cobblestone", "category": "block", "stack": 32, "block": Blocks.COBBLESTONE},
 }
 
@@ -26,6 +27,7 @@ const HARVEST := {
 	Blocks.LEAVES: {"item": "leaves", "seconds": 0.25},
 	Blocks.DIRT: {"item": "dirt", "seconds": 0.45},
 	Blocks.GRASS: {"item": "dirt", "seconds": 0.45},
+	Blocks.CRAFTING_TABLE: {"item": "crafting_table", "seconds": 0.8, "tool": "axe"},
 	Blocks.PLANKS: {"item": "plank", "seconds": 0.6, "tool": "axe"},
 	Blocks.COBBLESTONE: {"item": "cobblestone", "seconds": 1.2, "tool": "pickaxe", "required": true}, Blocks.TALL_GRASS: {"seconds": 0.15},
 	Blocks.FLOWER_RED: {"seconds": 0.15}, Blocks.FLOWER_BLUE: {"seconds": 0.15},
@@ -34,6 +36,23 @@ const HARVEST := {
 
 static func placeable_block(id: String) -> int:
 	return int(DEFINITIONS.get(id, {}).get("block", Blocks.AIR))
+
+static func description(id: String) -> String:
+	if id == "crafting_table":
+		return "Place it, then look at it and press E to craft tools."
+	var item: Dictionary = DEFINITIONS.get(id, {})
+	match item.get("category", ""):
+		"tool":
+			return "Select its hotbar slot to equip. Speeds up %s harvests." % String(item.kind)
+		"food":
+			return "Restores hunger. Use from the bag or right-click with it selected."
+		"drink":
+			return "Restores hydration and returns an empty flask."
+		"container":
+			return "Refill this flask beside the village spring."
+	if item.has("block"):
+		return "Select its hotbar slot and right-click to place."
+	return "Ingredient for crafting."
 
 static func label(id: String) -> String:
 	return String(DEFINITIONS.get(id, {}).get("name", id))

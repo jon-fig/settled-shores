@@ -1,7 +1,11 @@
 class_name HotbarSlot
 extends PanelContainer
-## A single hotbar slot. It is display-only: the HUD decides which item or block
-## occupies it, so no gameplay state is duplicated here.
+## Shared presentation for the HUD, inventory grid and held-stack preview.
+
+signal activated(index: int, split: bool, quick: bool)
+
+var interactive := false
+var equipped := false
 
 var slot_index := 0
 var item_id := ""
@@ -18,8 +22,11 @@ func setup(p_index: int) -> void:
 		_build()
 
 func _ready() -> void:
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	custom_minimum_size = Vector2(54, 60)
+	mouse_filter = Control.MOUSE_FILTER_STOP if interactive else Control.MOUSE_FILTER_IGNORE
+	focus_mode = Control.FOCUS_ALL if interactive else Control.FOCUS_NONE
+	custom_minimum_size = Vector2(48, 48) if interactive else Vector2(54, 60)
+	for changed_signal: Signal in [mouse_entered, mouse_exited, focus_entered, focus_exited]:
+		changed_signal.connect(_apply_style)
 	_build()
 
 func _build() -> void:
@@ -72,17 +79,24 @@ func set_block(id: int) -> void:
 	_apply_style()
 
 func set_item(id: String, amount: int) -> void:
+	if id == item_id and amount == count:
+		return
+	if interactive:
+		tooltip_text = Items.label(id) + "\n" + Items.description(id)
 	item_id = id
 	block_id = -1
 	count = amount
 	if _icon != null:
 		_icon.show_item(id)
 	if _count_label != null:
-		_count_label.text = ("×%d" % amount) if amount > 1 else ""
+		_count_label.text = ("×%d" % amount) if amount > 1 or interactive else ""
 	_apply_style()
 
 func set_empty(p_index: int) -> void:
 	slot_index = p_index
+	tooltip_text = "Empty slot" if interactive else ""
+	if item_id == "" and block_id == -1:
+		return
 	item_id = ""
 	block_id = -1
 	count = -1
@@ -93,6 +107,8 @@ func set_empty(p_index: int) -> void:
 	_apply_style()
 
 func set_selected(value: bool) -> void:
+	if selected == value:
+		return
 	selected = value
 	_apply_style()
 
@@ -100,5 +116,23 @@ func set_key(text: String) -> void:
 	if _key_label != null:
 		_key_label.text = text
 
+func set_equipped(value: bool) -> void:
+	if equipped != value:
+		equipped = value
+		_apply_style()
+
+func _gui_input(event: InputEvent) -> void:
+	if not interactive:
+		return
+	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		grab_focus()
+		activated.emit(slot_index, event.button_index == MOUSE_BUTTON_RIGHT, event.shift_pressed)
+		accept_event()
+	elif event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_ENTER or event.keycode == KEY_SPACE:
+			activated.emit(slot_index, event.alt_pressed, event.shift_pressed)
+			accept_event()
+
 func _apply_style() -> void:
-	add_theme_stylebox_override("panel", HudTheme.slot_style(selected))
+	var highlighted := interactive and (has_focus() or Rect2(Vector2.ZERO, size).has_point(get_local_mouse_position()))
+	add_theme_stylebox_override("panel", HudTheme.slot_style(selected, equipped, highlighted))

@@ -7,10 +7,11 @@ const RATES := {"satiety": 1.6, "hydration": 2.4, "energy": 1.8}
 const NEED_ACTIONS := {"hydration": "drink", "satiety": "eat", "energy": "rest"}
 const REST_SECONDS := 3.0
 const CRITICAL_RESERVE := 12.0
-var inventory := Inventory.new()
+var inventory: Inventory
 var needs := {"satiety": 100.0, "hydration": 100.0, "energy": 100.0}
 
-func _init() -> void:
+func _init(slots := Inventory.CAPACITY) -> void:
+	inventory = Inventory.new(slots)
 	inventory.exchange({}, {"food": 2, "water": 1})
 
 func advance(minutes: float) -> void:
@@ -22,7 +23,7 @@ func advance(minutes: float) -> void:
 func can_sprint() -> bool:
 	return minf(needs.satiety, minf(needs.hydration, needs.energy)) > CRITICAL_RESERVE
 
-func recover(action: String) -> String:
+func recover(action: String, debit_slot := -1) -> String:
 	var key: String
 	var gain: float
 	var error := ""
@@ -41,9 +42,9 @@ func recover(action: String) -> String:
 	if float(needs[key]) >= 99.99:
 		return "%s is already full." % key.capitalize()
 	if action == "eat":
-		error = inventory.remove("food")
+		error = inventory.exchange({"food": 1}, {}, debit_slot)
 	elif action == "drink":
-		error = inventory.exchange({"water": 1}, {"empty_flask": 1})
+		error = inventory.exchange({"water": 1}, {"empty_flask": 1}, debit_slot)
 	if error == "":
 		needs[key] = minf(100.0, float(needs[key]) + gain)
 	return error
@@ -51,7 +52,7 @@ func recover(action: String) -> String:
 func save_data() -> Dictionary:
 	return {"inventory": inventory.save_data(), "needs": needs.duplicate()}
 
-func restore(raw: Variant) -> String:
+func restore(raw: Variant, legacy_hotbar: Array = []) -> String:
 	if not raw is Dictionary or not raw.get("needs") is Dictionary:
 		return "Invalid survival state."
 	var values := {}
@@ -60,7 +61,7 @@ func restore(raw: Variant) -> String:
 		if not (n is float or n is int) or not is_finite(float(n)) or n < 0 or n > 100:
 			return "Invalid %s reserve." % key
 		values[key] = float(n)
-	var error := inventory.restore(raw.get("inventory"))
+	var error := inventory.restore(raw.get("inventory"), legacy_hotbar)
 	if error == "":
 		needs = values
 	return error

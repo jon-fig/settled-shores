@@ -24,14 +24,20 @@ const FLOWER_YELLOW := 10
 const FLOWER_BLUE := 11
 const BUSH := 12
 const SPRING := 13
+const CRAFTING_TABLE := 14
 
 ## Block ids the player can select in the hotbar, in hotbar order.
-const PLACEABLE := [GRASS, DIRT, STONE, WOOD, LEAVES, PLANKS, COBBLESTONE]
+const PLACEABLE := [GRASS, DIRT, STONE, WOOD, LEAVES, PLANKS, COBBLESTONE, CRAFTING_TABLE]
 
+const TABLE_TOP_COLOR := Color(0.83, 0.57, 0.30)
 const GRASS_TOP_COLOR := Color(0.35, 0.63, 0.28)
 const GRASS_SIDE_COLOR := Color(0.42, 0.55, 0.27)
 
 const DEFINITIONS := {
+	CRAFTING_TABLE: {
+		"id": CRAFTING_TABLE, "name": "Crafting Table", "solid": true, "opaque": true,
+		"placeable": true, "color": Color(0.48, 0.26, 0.13),
+	},
 	SPRING: {
 		"id": SPRING, "name": "Village spring", "solid": true, "opaque": true,
 		"placeable": false, "color": Color(0.12, 0.57, 0.78),
@@ -193,4 +199,6 @@ static func get_face_color(block_id: int, face_normal: Vector3i) -> Color:
 		if face_normal.y < 0:
 			return get_color(DIRT)
 		return GRASS_SIDE_COLOR
+	if block_id == CRAFTING_TABLE and face_normal.y > 0:
+		return TABLE_TOP_COLOR
 	return get_color(block_id)

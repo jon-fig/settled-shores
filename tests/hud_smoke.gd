@@ -79,7 +79,7 @@ func _hud_state() -> void:
 		var key := InputEventKey.new()
 		key.physical_keycode = KEY_1 + axe_index
 		key.pressed = true
-		hud._unhandled_input(key)
+		tree.root.push_input(key)
 		tf.equal(bag.equipped, "wooden_axe", "number keys equip a hotbar tool")
 		entries = hud.get_hotbar_entries()
 		tf.check(bool(entries[axe_index].selected), "equipped hotbar slot is highlighted")
@@ -87,7 +87,7 @@ func _hud_state() -> void:
 
 	player.set_survival_mode(false)
 	await tree.process_frame
-	tf.equal(hud.get_hotbar_entries().size(), Hud.CREATIVE_SLOT_COUNT, "creative mode shows the seven block slots")
+	tf.equal(hud.get_hotbar_entries().size(), Blocks.PLACEABLE.size(), "creative mode shows all block slots")
 	tf.check(not hud.is_survival_panel_visible(), "creative mode hides survival reserves")
 	tf.check(hud.get_hotbar_entries()[0].block == Blocks.PLACEABLE[0], "creative hotbar starts with grass")
 	player.set_survival_mode(true)
@@ -137,11 +137,8 @@ func _inventory_feedback() -> void:
 	tf.check(not hud.visible, "inventory hides the gameplay HUD")
 	ui.refresh()
 
-	var plank_index := _recipe_index(ui, "plank")
-	var stone_axe_index := _recipe_index(ui, "stone_axe")
-	tf.check(plank_index >= 0 and stone_axe_index >= 0, "recipe list contains every recipe")
-	ui._recipes.select(plank_index)
-	ui._update_recipe()
+	tf.equal(ui._recipe_buttons.size(), Recipes.DEFINITIONS.size(), "recipe book contains every recipe")
+	ui.select_recipe("plank")
 	tf.check(not ui._craft_button.disabled, "craftable recipe enables the craft button")
 	tf.check(ui._cost.text.contains("Makes 4 × Plank"), "recipe preview shows the output")
 	ui._craft()
@@ -149,29 +146,28 @@ func _inventory_feedback() -> void:
 	tf.check(ui._feedback.text.contains("Crafted"), "crafting reports success in the panel")
 	tf.check(hud.get_notification_texts().has("Crafted 4 × Plank."), "crafting also queues a HUD notification")
 
-	ui._recipes.select(stone_axe_index)
-	ui._update_recipe()
+	ui.select_recipe("stone_axe")
 	tf.check(ui._craft_button.disabled, "unavailable recipe disables crafting")
-	tf.check(ui._cost.text.to_lower().contains("missing"), "unavailable recipe lists missing ingredients")
+	tf.check(ui._cost.text.contains("Stone   0 / 3"), "unavailable recipe lists ingredient availability")
 	var before := bag.save_data()
 	ui._craft()
 	tf.equal(bag.save_data(), before, "crafting an unavailable recipe spends nothing")
-	tf.check(ui._feedback.text.to_lower().contains("need"), "failed crafting reports a readable reason")
+	tf.check(ui._feedback.text.contains("crafting table"), "failed crafting reports a readable reason")
 
 	bag.add("stone_axe")
 	ui.refresh()
-	for index in range(ui._bag.item_count):
-		if String(ui._bag.get_item_metadata(index)) == "stone_axe":
-			ui._bag.select(index)
+	for index in range(bag.capacity):
+		if bag.slot_at(index).get("item") == "stone_axe":
+			ui._inspect_slot(index)
 			break
 	ui._refresh_detail()
 	tf.check(ui._detail_name.text.contains("Stone axe"), "selected item detail shows the item name")
-	tf.check(ui._detail_meta.text.contains("equipped") == false, "unequipped tool detail is accurate")
+	tf.check(ui._detail_meta.text.contains("Equipped") == false, "unequipped tool detail is accurate")
 	ui._use_selected()
 	tf.equal(bag.equipped, "stone_axe", "selected tool can be equipped from the panel")
 	tf.check(ui._equipped_label.text.contains("Stone axe"), "panel shows the equipped tool")
 	ui._refresh_detail()
-	tf.check(ui._detail_meta.text.contains("equipped"), "selected tool detail marks it equipped")
+	tf.check(ui._detail_meta.text.contains("Equipped"), "selected tool detail marks it equipped")
 
 	_press("inventory")
 	tf.check(not ui.visible and hud.visible, "closing inventory restores the HUD")
@@ -181,12 +177,6 @@ func _inventory_feedback() -> void:
 	bag.remove("plank", bag.count("plank"))
 	bag.remove("log", bag.count("log"))
 	tf.equal(bag.count("plank"), 0, "HUD test leftovers are removed")
-
-func _recipe_index(ui: InventoryPanel, recipe_id: String) -> int:
-	for index in range(ui._recipes.item_count):
-		if String(ui._recipes.get_item_metadata(index)) == recipe_id:
-			return index
-	return -1
 
 func _overlay_preferences() -> void:
 	tf.begin_suite("Overlay preferences")

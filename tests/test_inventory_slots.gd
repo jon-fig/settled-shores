@@ -1,0 +1,70 @@
+extends RefCounted
+
+func run(tf: TestFramework) -> void:
+	tf.begin_suite("Ordered inventory and cursor reservations")
+	var bag := Inventory.new(Inventory.PLAYER_CAPACITY)
+	bag.add("log", 21)
+	bag.add("stone", 2)
+	bag.click_slot(1, true)
+	tf.equal([bag.displayed_slot(1).count, bag.cursor_stack().count], [2, 3], "right click picks up the larger half")
+	bag.click_slot(8, true)
+	tf.equal([bag.slot_at(8).count, bag.cursor_stack().count, bag.count("log")], [1, 2, 21], "right click places one from the reservation")
+	bag.click_slot(0)
+	tf.equal([bag.slot_at(0).count, bag.cursor_stack().count], [16, 2], "a full target keeps the remaining stack on the cursor")
+	bag.click_slot(8)
+	tf.equal([bag.slot_at(8).count, bag.slot_at(1).count, bag.cursor_stack().is_empty()], [3, 2, true], "compatible target merges and clears the reservation")
+	bag.click_slot(2)
+	bag.click_slot(8)
+	tf.equal([bag.slot_at(8).item, bag.cursor_stack().item], ["stone", "log"], "incompatible target swaps stacks")
+	bag.settle_cursor()
+	tf.equal(bag.slot_at(2).count, 3, "settling returns the swapped stack to its reserved slot")
+	bag.quick_transfer(2)
+	bag.quick_transfer(1)
+	tf.equal([bag.slot_at(9).count, bag.slot_at(1).is_empty()], [5, true], "shift transfer moves and merges into the backpack")
+	bag.quick_transfer(9)
+	tf.equal(bag.slot_at(1).count, 5, "shift transfer back uses the first available hotbar slot")
+
+	bag.click_slot(0, true)
+	var saved := bag.save_data()
+	var restored := Inventory.new(Inventory.PLAYER_CAPACITY)
+	tf.equal(restored.restore(saved), "", "cursor-held inventory serializes as a valid layout")
+	tf.equal([restored.slot_at(0).count, restored.count("log"), restored.cursor_stack().is_empty()], [16, 21, true], "save preserves the held units exactly once")
+	bag.settle_cursor()
+	tf.equal(bag.save_data(), saved, "settling the cursor keeps the saved layout")
+	var bad := saved.duplicate(true)
+	bad.slots[0].count = 17
+	tf.check(restored.restore(bad) != "" and restored.save_data() == saved, "an oversized saved stack preserves live inventory")
+	bad = saved.duplicate(true)
+	bad.selected = 8
+	tf.check(restored.restore(bad) != "" and restored.save_data() == saved, "invalid selected hotbar index preserves live inventory")
+
+	var full := Inventory.new(Inventory.PLAYER_CAPACITY)
+	full.add("dirt", 32 * 23)
+	full.add("stone", 16)
+	var full_before := full.save_data()
+	full.click_slot(0, true)
+	tf.check(full.click_slot(23) != "", "split swap needs somewhere to leave the displaced stack")
+	tf.equal(full.save_data(), full_before, "full-bag split swap never loses or duplicates items")
+	full.settle_cursor()
+	tf.check(full.quick_transfer(0) != "", "full destination rejects shift transfer")
+	tf.check(full.add("food") != "" and full.save_data() == full_before, "full bag rejects a new stack safely")
+
+	tf.begin_suite("Station access and legacy player layout")
+	var legacy := {
+		"stacks": [{"item": "log", "count": 16}, {"item": "log", "count": 4},
+			{"item": "wooden_axe", "count": 1}, {"item": "stone", "count": 5}],
+		"equipped": "wooden_axe",
+	}
+	tf.equal(bag.restore(legacy, ["", "", "wooden_axe", "", "", "", "", "log"]), "", "legacy shortcut assignments migrate into real slots")
+	tf.equal([bag.slot_at(7).count, bag.selected_slot, bag.equipped, bag.count("log")], [16, 2, "wooden_axe", 20], "migration preserves selected tool, shortcut location and all quantities")
+	bag.add("plank", 7)
+	bag.add("stick", 2)
+	var before := bag.save_data()
+	tf.check(Recipes.craft(bag, "wooden_pickaxe") != "" and bag.save_data() == before, "personal crafting cannot make tools")
+	tf.equal(Recipes.craft(bag, "crafting_table"), "", "personal crafting bootstraps one table from four planks")
+	tf.equal(Recipes.craft(bag, "wooden_pickaxe", 1, Recipes.Access.WORKBENCH), "", "workbench context enables a tool recipe")
+	var npc := Inventory.new()
+	npc.add("plank", 3)
+	npc.add("stick", 2)
+	tf.equal(Recipes.craft(npc, "wooden_pickaxe", 1, Recipes.Access.NPC_FIELD), "", "NPC field crafting retains tool bootstrap")
+	tf.check(npc.save_data().has("stacks") and npc.capacity == 16, "NPC capacity and save schema stay compatible")

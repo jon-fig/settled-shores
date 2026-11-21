@@ -60,12 +60,7 @@ func _run() -> void:
 	main.player.set_controls_enabled(false)
 	main.player.set_mouse_captured(false)
 	main.inventory_ui.open(main.player, main.world)
-	var recipe_index := -1
-	for index in range(main.inventory_ui._recipes.item_count):
-		if String(main.inventory_ui._recipes.get_item_metadata(index)) == "stone_axe":
-			recipe_index = index
-	main.inventory_ui._recipes.select(recipe_index)
-	main.inventory_ui._update_recipe()
+	main.inventory_ui.select_recipe("stone_axe")
 	for _frame in range(3):
 		await process_frame
 	await _save(INVENTORY_PATH)

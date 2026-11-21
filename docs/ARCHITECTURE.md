@@ -329,7 +329,7 @@ improvements, deduplicates by event ID, and the HUD keeps at most four toasts.
 
 ## 7. Save / load
 
-The following is the legacy format 2 layout. Format 3 retains these fields.
+The following is the legacy format 2 layout. Formats 3 and 4 retain these fields.
 
 ```json
 {
@@ -370,6 +370,13 @@ coordinates is checked against the saved chunks. For older chunks, comparison
 with seeded terrain identifies added resource blocks. Earlier saves cannot
 distinguish a natural block replaced with an identical block in the same cell.
 
+Format 4 stores `player.survival.inventory.slots` as 24 stack records or empty
+objects, plus `selected` (zero-based, 0–7). A format-3 migration places one real
+stack at each matching `player.hotbar` assignment, fills remaining slots in
+saved order, and moves the equipped tool into the hotbar when necessary.
+Unoccupied or stale assignments produce no items. NPCs retain their
+16-slot stack list and explicit equipped ID. The settings file is unchanged.
+
 ## 8. Developer console boundary
 
 The console is a player-only UI built from a `LineEdit`, a scrollable output and
@@ -401,11 +408,21 @@ reference to the console, so villagers and future agents cannot reach it.
 - Inventory and tool changes arrive through `Inventory.changed` and
   `Player.survival_mode_changed`, so the HUD never owns a second copy of
   authoritative state. Slow values (needs, clock) are polled at 5 Hz.
-- The survival hotbar fills from distinct inventory items and supports eight saved
-  item assignments. Number keys equip tools or select building items. The
-  inventory panel handles food, drink, crafting and assignment.
+- The survival hotbar reads slots 0–7 of the 24-slot player inventory. The
+  remaining slots are the backpack. The building tool handles wheel and number
+  input only during captured gameplay. Equipment derives from the active slot.
+  UI controls reuse `HotbarSlot` and redraw on inventory signals.
+- `Inventory` validates stack moves, merges, splits and cross-section transfers.
+  The cursor reserves units in an existing slot. Committed moves update the
+  ordered stacks, and saving or closing retains any remaining units in their
+  reserved slot. Split swaps require room for the displaced stack.
+- The recipe book previews atomic batch transactions. Personal recipes include
+  planks, sticks and the crafting table. Tool recipes require a table opened with
+  E within 3.4 blocks. Crafting rechecks the selected station for block identity,
+  reach, and line of sight. NPC tasks explicitly use field crafting for their
+  existing tool recipes and keep their shared transaction rules.
 - Survival edits use an inventory transaction around the voxel write. Protected
-  resource coordinates identify player-built blocks to NPCs. The optional format-3
+  resource coordinates identify player-built blocks to NPCs. The optional
   `paid_resources` list identifies placements that can return survival drops.
 - Prompts, notifications and the loading overlay are transient and layered near
   the crosshair; no permanent debug text is shown. `F1` toggles the whole HUD,
@@ -481,13 +498,15 @@ world existence remain separate concepts.
 - `test_survival`: inventory transactions, stack limits, recipes, atomic
   ingredient use, clock rollover, reserve depletion, timed harvesting, tool
   requirements, builder-resource protection, task interruption/resumption,
-  cancellation, bounded search failure and v3 save validation;
+  cancellation, bounded search failure and v4 save validation;
 - `smoke_test`: scene startup, console isolation, real-physics villager walking,
   `E` dialogue, physics ray on foliage and the new console commands;
 - `survival_smoke`: real crouch movement and low ceilings, canopy landing
   regressions, held-click harvesting, inventory crafting, timed rest, physical
   NPC gathering/mining/refilling, dialogue transfers and orders, display
-  transitions, and v1/v2/v3 session reloads;
+  transitions, and legacy/current session reloads;
+- `test_inventory_slots` and `inventory_scene_smoke`: moves, splits, merge limits,
+  cursor persistence, wheel wraparound, station access and v3 slot migration;
 - `test_settings`: defaults, persistence round-trip, legacy `display.cfg`
   fallback and malformed values;
 - `test_preparation`: bounded steps, progress, cancellation, revision/stale
@@ -500,7 +519,7 @@ world existence remain separate concepts.
   equipping, three viewport sizes, prompt/notification state and social feed
   delivery without duplicates.
 
-The full suite reports 917 checks with 0 failures; `tests/run_social.gd` runs
+`tests/run_tests.gd` runs the full suite. `tests/run_social.gd` runs
 the focused social tests alone (97 checks). Benchmarks (`bench_edits.gd`,
 `bench_worlds.gd`, `bench_npcs.gd`, `bench_mesh.gd`, `bench_survival.gd`) are
 manual helpers, not pass/fail checks.
@@ -515,7 +534,8 @@ for ingredient consumption and batched output. `HarvestAction` validates the
 voxel, reach, line of sight and held tool at the work site and on completion.
 It reserves space for a deterministic drop, removes one voxel through
 `VoxelWorld`, and returns the drop directly to the bag. NPC selection skips
-builder-placed resources. Clearing a leaf or soil yields no collectible.
+builder-placed resources. Leaf and soil blocks now yield inventory items.
+Decorative flowers and tall grass can be cleared without collectible drops.
 
 `SimulationClock.advance(seconds)` returns elapsed simulated minutes.
 `Main` advances the clock and each actor's reserves on unpaused physics ticks.

@@ -1,4 +1,4 @@
-# Good Blocks — Milestone 3.1.2
+# Good Blocks — Milestone 3.1.3
 
 Good Blocks is an original, lightweight 3D voxel sandbox built with **Godot 4.7**
 (GDScript, **Compatibility / OpenGL renderer**). The player and three villagers
@@ -16,20 +16,23 @@ validated (see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)).
 
 1. Hold **left click** on a visible trunk block until the log enters your bag.
    Bare hands work. An equipped axe is faster. Each swing cuts one block.
-2. Gather two logs. Press **I**, select **Plank**, set **Batches** to 2 and
-   craft. One batch of sticks uses two planks. A wooden pickaxe costs three
-   planks and two sticks. Select the pickaxe in the bag and press **Equip / use selected**.
-3. Mine the exposed stone bordering the blue spring, four blocks east and four
+2. Gather three logs. Press **I**, select **Plank**, set **Batches** to 3 and
+   craft. Make one batch of sticks and a crafting table. Move the table into
+   the hotbar, select its slot, and right-click a block face to place it.
+3. Aim at the table and press **E**. Craft a wooden pickaxe from three planks
+   and two sticks. Move it into the hotbar and select it to equip.
+4. Mine the exposed stone bordering the blue spring, four blocks east and four
    north of spawn. Stone also lies beneath the soil. Dirt and leaves clear by
    hand. Stone tools use three stone and two sticks each.
-4. Harvest bushes for berries. Eat or drink from the inventory. Drinking leaves
+5. Harvest bushes for berries. Eat or drink from the inventory. Drinking leaves
    an empty flask. Use **Refill flask** beside the spring. **Rest** takes three
    seconds of standing still. Movement interrupts it.
-5. Approach a villager and press **E**. Ask them to gather two logs or mine
+6. Approach a villager and press **E**. Ask them to gather two logs or mine
    stone, collect a log they own, or give them berries. A busy villager can
    finish the current job or you can cancel it in the dialogue.
 
-The bag has 16 slots. Matching items stack automatically. A full bag leaves the
+The bag has 24 slots, with eight in the hotbar and sixteen in the backpack.
+Matching items stack automatically. A full bag leaves the
 resource in the world. The HUD shows food, water and energy reserves from 0 to
 100, plus the day and time. Sprinting requires all three reserves above 12.
 A day takes 20 real minutes by default. Escape opens a pause menu and freezes
@@ -43,9 +46,9 @@ structure tool. Legacy worlds open in creative mode.
   icons, quantities and a selected-slot highlight; bottom-left hunger, thirst
   and energy bars; a compact top-right day/time pill; crosshair-adjacent
   interaction prompts; and stacked harvest/craft/save/task notifications.
-- Press `1`–`8` to equip a tool or select a placeable item. Use **Assign to hotbar**
-  in the bag to pin items to numbered slots. Assignments are saved with the world.
-  Eat, drink, refill and craft from the inventory.
+- Press `1`–`8` or scroll the mouse wheel to select one of the eight real hotbar
+  slots. The active slot equips a tool, selects a block or consumable, or leaves
+  the player with bare hands. Right-click uses selected berries or a flask.
 - Survival harvests provide dirt from grass and dirt, plus leaves, logs, stone,
   planks and cobblestone from matching blocks. Stone and cobblestone require a
   pickaxe. Right click to place a selected block and spend one item. Paid blocks
@@ -55,10 +58,15 @@ structure tool. Legacy worlds open in creative mode.
 - `F1` hides the HUD; `F3` shows an optional FPS/frame/chunk/position overlay.
   Both preferences, V-Sync, FPS cap and display mode persist in
   `user://settings.cfg` (machine-level, not per world).
-- The inventory panel now shows selected-item detail, equipped state, recipe
-  availability, missing ingredient counts, craftable/unavailable colouring and
-  clear success/failure feedback. Crafting validation still lives in
-  `Recipes`/`Inventory`.
+- In the inventory, left-click to pick up, place, merge or swap stacks.
+  Right-click picks up the larger half or places one item. Shift-click transfers
+  between the hotbar and backpack, merging first. With keyboard focus on a slot,
+  Enter or Space performs the left-click action. Add Alt to split or Shift to
+  quick-transfer. Closing returns a held stack to its reserved slot.
+- The recipe book shows ingredients, availability and batch output. Planks,
+  sticks, and the crafting table use personal crafting. Axes and pickaxes
+  require a reachable table. Villagers keep field crafting for their existing
+  jobs.
 - World rendering is prepared incrementally after deterministic data
   generation: chunk meshes and collision commit in bounded frame slices with a
   progress overlay, and cancellation is safe on teardown/save/load.
@@ -137,9 +145,10 @@ structure tool. Legacy worlds open in creative mode.
 - Solid leaves use outward-facing collision triangles on all six sides.
   Placement and teleport checks use the actual centered body footprint. Hold
   Ctrl to crawl under a low canopy. The player stands again when clear.
-- Save format 3 stores both actors’ inventories, tools and needs, player
-  posture and mode, time, builder-placed resources and villager task progress.
-  The loader accepts formats 1 and 2.
+- Save format 4 stores the player’s ordered stacks and active hotbar slot.
+  Loading format 3 converts its shortcut assignments into real stacks and
+  preserves equipment and quantities. Formats 1 and 2 still load, and villager
+  inventories, needs, task progress and world edits are preserved.
 - Restored villager positions are validated and relocated to safe ground.
 
 ## Requirements
@@ -184,13 +193,12 @@ godot --headless --path . --script res://tests/run_tests.gd
 | Ctrl (hold) | Crouch and crawl. Standing requires headroom |
 | I | Open or close inventory, crafting, supplies and mode selection |
 | Escape | Pause or resume gameplay, close inventory or dialogue |
-| Hold left click / right click | Harvest / place the selected item in survival |
-| 1–8 | Select survival hotbar slot |
+| Hold left click / right click | Harvest / place or use the selected item in survival |
+| Mouse wheel / 1–8 | Select hotbar slot in either mode |
 | Left click / right click | Break / place in creative. Left places the preview in structure mode |
-| Mouse wheel / 1–7 | Select creative hotbar block |
 | B | Toggle creative structure mode |
 | R | Rotate structure 90° (structure mode) |
-| E | Talk to a nearby villager / close dialogue |
+| E | Use an aimed crafting table, talk to a nearby villager, or close dialogue |
 | V | Show / hide the first-person viewmodel |
 | F1 | Show / hide the HUD |
 | F3 | Toggle the FPS/performance overlay |
@@ -250,7 +258,7 @@ godot --headless --path . --script res://tests/run_social.gd      # focused soci
 godot --path . --resolution 1280x720 --script res://tests/bench_survival.gd
 ```
 
-The current suite reports **955 checks, 0 failures**; the focused social suite
+The current suite reports **1,006 checks, 0 failures**; the focused social suite
 reports **97 checks, 0 failures**. It covers coordinate math,
 chunk storage, deterministic terrain,
 meshing/culling, collision, edits, selective rebuilds, edit profiling, world
@@ -266,7 +274,7 @@ validation, hearing boundaries, inbox bounds/deduplication, explicit task
 suspend/resume and activity-feed deduplication. Survival suites
 exercise actual crouch movement and held-click harvesting, transactions,
 crafting, pausing, needs, interruption and resumption, physical NPC work, and
-v1/v2/v3 save loading.
+v1–v4 save loading, cursor reservations, hotbar cycling and workstation access.
 
 The graphical survival benchmark runs for 20 seconds after warm-up. On Windows
 with a GTX 750 Ti, OpenGL 3.3, a 1280×720 window, Medium world (seed 2026),
@@ -315,7 +323,7 @@ Saves use Godot's `user://` directory:
 - Linux: `~/.local/share/godot/app_userdata/Good Blocks/saves/world_save.json`
 
 `world_save.json.bak` holds the previous save. The loader regenerates unchanged
-terrain from the seed. Migrating actors receive two berry servings, one filled
+terrain from the seed. Actors from formats 1 and 2 receive two berry servings, one filled
 flask and full reserves. Old worlds start on day 1 at 08:00. The spring is
 installed on eligible grass at the village plateau. Machine preferences live
 separately in `user://settings.cfg` (`user://display.cfg` is still read for
@@ -326,6 +334,9 @@ backwards compatibility).
 - Finite worlds up to 8×8 chunks; no streaming, no infinite terrain, no vertical
   chunk sections (navigation is already independent of rendered chunks).
 - One save slot. World size is fixed at creation.
+- A split-stack swap needs a free slot when the original slot still contains
+  items. The bag keeps both stacks if there is no room.
+- Sand is deferred. World generation is unchanged.
 - Older saves only record provenance for the resources they marked as
   player-built. Unmarked blocks from those saves use the ordinary harvest rules.
 - Procedural block-data generation is synchronous; render/collision preparation

@@ -219,10 +219,10 @@ func _inventory_and_input() -> void:
 	tf.equal(world.get_block(cell), Blocks.AIR, "collected log is absent from authoritative terrain")
 	_press("inventory")
 	var ui: InventoryPanel = main.inventory_ui
-	ui._recipes.select(Recipes.DEFINITIONS.keys().find("plank"))
+	ui.select_recipe("plank")
 	ui._craft()
 	tf.equal(bag.count("plank"), 4, "inventory recipe button crafts into the player's bag")
-	tf.check(ui._bag.item_count == bag.stacks().size(), "visible inventory reflects the resulting stacks")
+	tf.check(ui._slots.filter(func(slot: HotbarSlot) -> bool: return slot.item_id != "").size() == bag.stacks().size(), "visible inventory reflects the resulting stacks")
 	player.survival.needs.energy = 20.0
 	ui.rest_requested.emit()
 	tf.check(not ui.visible and player.rest_remaining > 0.0, "rest leaves the menu and starts a timed action")
@@ -319,7 +319,7 @@ func _persistence() -> void:
 	player.teleport_to(low_position)
 	tf.equal(main.save_world(), "", "full survival session saved to isolated test path")
 	var saved := SaveManager.load_file(main.save_path)
-	tf.check(saved.ok and saved.data.format_version == 3, "session file validates as format three")
+	tf.check(saved.ok and saved.data.format_version == 4, "session file validates as format four")
 	bag.remove("stone_axe")
 	player.teleport_to(world.spawn_position)
 	player.set_body_height(Player.BODY_SIZE.y)

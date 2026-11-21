@@ -12,8 +12,8 @@ const HELP_TEXT := """WASD — move        Mouse — look
 Space — jump       Shift — sprint       Ctrl — crouch
 I — inventory, crafting, rest, game mode
 Survival: hold left to harvest, right to place
-1–8 — select survival hotbar slot
-Creative: left breaks, right places, 1–7 / wheel selects
+1–8 / wheel — select hotbar slot
+Creative: left breaks, right places
 B — structure mode        R — rotate structure
 E — talk to a nearby villager
 V — show / hide first-person viewmodel
@@ -22,8 +22,7 @@ F5 — save world           F9 — reload saved world
 H — toggle this help      ` — developer console
 Escape — pause"""
 
-const HOTBAR_SLOT_COUNT := 8
-const CREATIVE_SLOT_COUNT := 7
+const HOTBAR_SLOT_COUNT := Inventory.HOTBAR_SIZE
 const TOAST_LIMIT := 4
 const TOAST_COOLDOWN_MS := 1200
 const TOAST_SECONDS := 3.0
@@ -38,12 +37,10 @@ var _clock_panel: PanelContainer
 var _clock_day: Label
 var _clock_time: Label
 var _mode_label: Label
-var _bag_hint: Label
 var _hotbar: HBoxContainer
 var _slots: Array[HotbarSlot] = []
 var _selected_index := 0
 var _selected_block_id := Blocks.GRASS
-var _survival_ids: Array[String] = []
 var _survival_panel: PanelContainer
 var _survival_bars: Dictionary = {}
 var _survival_values := {"satiety": 100.0, "hydration": 100.0, "energy": 100.0}
@@ -438,10 +435,6 @@ func _build_hotbar() -> void:
 		_hotbar.add_child(slot)
 		_slots.append(slot)
 
-	_bag_hint = _make_label("", 10, HudTheme.MUTED)
-	_bag_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_bag_hint.visible = false
-	bottom.add_child(_bag_hint)
 
 func _build_toasts() -> void:
 	_toast_stack = VBoxContainer.new()
@@ -592,8 +585,8 @@ func _refresh_mode() -> void:
 				progress = roundi(100.0 * (1.0 - float(tool.work.remaining) / float(tool.work.duration)))
 			_mode_label.text = "Harvesting %s   %d%%" % [Blocks.get_display_name(tool.work.block), progress]
 		else:
-			var equipped: String = player.survival.inventory.equipped
-			var tool_name := Items.label(equipped) if equipped != "" else "Bare hands"
+			var active: String = player.survival.inventory.active_item()
+			var tool_name := Items.label(active) if active != "" else "Bare hands"
 			_mode_label.text = "Survival   ·   %s   ·   I  Inventory" % tool_name
 	else:
 		if tool != null and is_instance_valid(tool) and tool.structure_mode:
@@ -601,63 +594,24 @@ func _refresh_mode() -> void:
 		else:
 			_mode_label.text = "Creative   ·   %s" % Blocks.get_display_name(_selected_block_id)
 
-func refresh_hotbar() -> void:
-	_refresh_hotbar()
-
 func _refresh_hotbar() -> void:
 	if _slots.is_empty() or player == null or not is_instance_valid(player):
 		return
-	if _is_survival():
-		var inventory: Inventory = player.survival.inventory
-		var stacks: Array = inventory.stacks()
-		var available: Array[String] = []
-		var assigned: Array = player.hotbar_assignments.values()
-		for stack: Dictionary in stacks:
-			var id := String(stack.item)
-			if not available.has(id) and not assigned.has(id):
-				available.append(id)
-		var next := 0
-		_survival_ids.clear()
-		var equipped_index := -1
-		for index in range(HOTBAR_SLOT_COUNT):
-			var slot: HotbarSlot = _slots[index]
-			slot.visible = true
-			slot.set_key(str(index + 1))
-			var id := String(player.hotbar_assignments.get(index, ""))
-			if id == "" and next < available.size():
-				id = available[next]
-				next += 1
-			if id != "" and inventory.count(id) > 0:
-				slot.set_item(id, inventory.count(id))
-				_survival_ids.append(id)
-				if id == inventory.equipped:
-					equipped_index = index
+	var survival := _is_survival()
+	var bag: Inventory = player.survival.inventory
+	for index in range(HOTBAR_SLOT_COUNT):
+		var slot: HotbarSlot = _slots[index]
+		slot.set_key(str(index + 1))
+		if survival:
+			var stack := bag.slot_at(index)
+			if stack.is_empty():
+				slot.set_empty(index)
 			else:
-				slot.set_empty(index + 1)
-				_survival_ids.append("")
-		var block_index := -1
-		if tool != null and tool.selected_survival_item != "":
-			block_index = _survival_ids.find(tool.selected_survival_item)
-			if block_index == -1:
-				tool.selected_survival_item = ""
-		var selected := block_index if block_index >= 0 else equipped_index
-		for index in range(HOTBAR_SLOT_COUNT):
-			_slots[index].set_selected(index == selected)
-		if _bag_hint != null:
-			var hidden := available.size() - next
-			_bag_hint.visible = hidden > 0
-			_bag_hint.text = ("+%d more in the bag   ·   I opens the inventory" % hidden) if hidden > 0 else ""
-	else:
-		_survival_ids.clear()
-		for index in range(HOTBAR_SLOT_COUNT):
-			var slot: HotbarSlot = _slots[index]
-			slot.visible = index < CREATIVE_SLOT_COUNT
-			if index < CREATIVE_SLOT_COUNT:
-				slot.set_key(str(index + 1))
-				slot.set_block(Blocks.PLACEABLE[index])
-				slot.set_selected(index == _selected_index)
-		if _bag_hint != null:
-			_bag_hint.visible = false
+				slot.set_item(stack.item, stack.count)
+			slot.set_selected(index == bag.selected_slot)
+		else:
+			slot.set_block(int(Blocks.PLACEABLE[index]))
+			slot.set_selected(index == _selected_index)
 
 func _refresh_prompt() -> void:
 	if _prompt_panel == null:
@@ -694,53 +648,6 @@ func _update_toasts(delta: float) -> void:
 			continue
 		if float(entry["time"]) < 0.6:
 			node.modulate.a = clampf(float(entry["time"]) / 0.6, 0.0, 1.0)
-
-# ---------------------------------------------------------------------------
-# Input (display-only selection; mutations go through gameplay APIs)
-# ---------------------------------------------------------------------------
-
-func _unhandled_input(event: InputEvent) -> void:
-	if get_tree().paused or player == null or not is_instance_valid(player):
-		return
-	if not _is_survival() or not player.has_method("is_controlling") or not player.is_controlling():
-		return
-	if not (event is InputEventKey) or not event.pressed or event.echo:
-		return
-	var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
-	var index := key - KEY_1
-	if index < 0 or index >= _survival_ids.size():
-		return
-	if _survival_ids[index] == "":
-		return
-	_activate_survival_slot(index)
-	get_viewport().set_input_as_handled()
-
-func _activate_survival_slot(index: int) -> void:
-	if index < 0 or index >= _survival_ids.size():
-		return
-	var id := _survival_ids[index]
-	if id == "":
-		return
-	var inventory: Inventory = player.survival.inventory
-	if Items.placeable_block(id) != Blocks.AIR and tool != null:
-		tool.selected_survival_item = id
-		_refresh_hotbar()
-		return
-	if Items.is_equippable(id):
-		if tool != null:
-			tool.selected_survival_item = ""
-		var error := inventory.equip(id)
-		_refresh_hotbar()
-		if error == "":
-			show_notification("Equipped %s." % Items.label(id), 1.8, "success")
-		else:
-			show_notification(error, 2.5, "warning")
-		return
-	var category := String(Items.DEFINITIONS.get(id, {}).get("category", ""))
-	if category in ["food", "drink", "container"]:
-		show_notification("Open the inventory (I) to use %s." % Items.label(id), 2.8)
-	else:
-		show_notification("Use %s in a crafting recipe (I)." % Items.label(id), 2.8)
 
 # ---------------------------------------------------------------------------
 # Signal handlers

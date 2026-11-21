@@ -141,7 +141,7 @@ static func validate_payload(payload: Dictionary) -> String:
 		return "invalid player look"
 	if player.has("hotbar"):
 		var hotbar: Variant = player.hotbar
-		if not hotbar is Array or hotbar.size() != Hud.HOTBAR_SLOT_COUNT:
+		if not hotbar is Array or hotbar.size() != Inventory.HOTBAR_SIZE:
 			return "invalid saved hotbar"
 		var assigned := {}
 		for id: Variant in hotbar:
@@ -155,7 +155,11 @@ static func validate_payload(payload: Dictionary) -> String:
 			return clock_error
 		if player.get("mode") not in ["creative", "survival"] or not player.get("crouched") is bool:
 			return "invalid player mode or posture"
-		var actor_error := SurvivalState.new().restore(player.get("survival"))
+		var saved_actor: Variant = player.get("survival")
+		var saved_bag: Variant = saved_actor.get("inventory") if saved_actor is Dictionary else null
+		if not saved_bag is Dictionary or (version >= 4 and not saved_bag.has("slots")) or (version == 3 and not saved_bag.has("stacks")):
+			return "invalid saved player inventory format"
+		var actor_error := SurvivalState.new(Inventory.PLAYER_CAPACITY).restore(saved_actor, player.get("hotbar", []))
 		if actor_error != "":
 			return actor_error
 	if version >= 3 or payload.has("placed_resources"):

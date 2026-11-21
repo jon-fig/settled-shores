@@ -4,6 +4,7 @@ extends RefCounted
 ## edits commit on the main thread in one tick. No dropped-body nodes are needed.
 
 const REACH := 4.5
+const WORKBENCH_REACH := 3.4
 var cell: Vector3i
 var block: int
 var tool: String
@@ -12,14 +13,14 @@ var duration := 0.0
 var active := false
 var natural_only := false
 
-static func can_reach(world: VoxelWorld, eye: Vector3, target: Vector3i) -> bool:
+static func can_reach(world: VoxelWorld, eye: Vector3, target: Vector3i, reach := REACH) -> bool:
 	if not world.is_inside(target):
 		return false
 	var corner := Vector3(target)
 	var nearest := eye.clamp(corner + Vector3.ONE * 0.01, corner + Vector3.ONE * 0.99)
 	for point: Vector3 in [nearest, corner + Vector3.ONE * 0.5]:
 		var offset := point - eye
-		if offset.length_squared() <= REACH * REACH and world.raycast_blocks(eye, offset, REACH).get("position") == target:
+		if offset.length_squared() <= reach * reach and world.raycast_blocks(eye, offset, reach).get("position") == target:
 			return true
 	return false
 
@@ -68,8 +69,8 @@ func advance(world: VoxelWorld, bag: Inventory, eye: Vector3, seconds: float) ->
 		return {"status": "failed", "reason": "Target disappeared."}
 	return {"status": "completed", "item": item, "collected": 0 if item == "" else 1}
 
-static func refill(world: VoxelWorld, bag: Inventory, eye: Vector3) -> String:
+static func refill(world: VoxelWorld, bag: Inventory, eye: Vector3, debit_slot := -1) -> String:
 	var spring := world.spring_cell()
 	if world.get_block(spring) != Blocks.SPRING or not can_reach(world, eye, spring):
 		return "Stand beside the blue village spring to refill."
-	return bag.exchange({"empty_flask": 1}, {"water": 1})
+	return bag.exchange({"empty_flask": 1}, {"water": 1}, debit_slot)
