@@ -11,6 +11,8 @@ var player: Player = null
 var hud: Hud = null
 var menu: MainMenu = null
 var dev_console: DevConsole = null
+var inventory_ui: InventoryPanel
+var display := DisplaySettings.new()
 
 var _console_was_captured := false
 
@@ -35,12 +37,24 @@ func _ready() -> void:
 	dialogue.name = "Dialogue"
 	ui_layer.add_child(dialogue)
 	dialogue.closed.connect(_on_dialogue_closed)
+	dialogue.order_requested.connect(_on_villager_order)
+
+	inventory_ui = InventoryPanel.new()
+	ui_layer.add_child(inventory_ui)
+	inventory_ui.closed.connect(_on_inventory_closed)
+	inventory_ui.rest_requested.connect(_on_rest_requested)
 
 	menu = MainMenu.new()
 	ui_layer.add_child(menu)
 	menu.new_world_requested.connect(_on_new_world_requested)
 	menu.continue_requested.connect(_on_continue_requested)
 	menu.quit_requested.connect(_on_quit_requested)
+	display.restore(get_window())
+	menu.select_display(display.selected)
+	menu.display_requested.connect(func(mode: String) -> void:
+		var error := change_display(mode)
+		if error != "":
+			menu.show_status(error))
 	menu.set_continue_available(FileAccess.file_exists(save_path))
 
 	# Player-only developer tool. It is never exposed through the world API.
@@ -108,10 +122,7 @@ func start_new_game(
 		if apply_error != "":
 			_fail_start(apply_error)
 			return
-		var saved_position := _to_vector3(_player_field(data, "position"), world.spawn_position)
-		var look: Variant = _player_field(data, "look")
-		player.apply_saved_transform(saved_position, look if typeof(look) == TYPE_ARRAY else [0.0, 0.0])
-		npc_manager.apply_save_array(_saved_npcs(data))
+		_restore_actors(data)
 		player.activate()
 		hud.show_message("Loaded saved world (seed %d, %d x %d chunks)." % [
 			world.world_seed, world.chunks_x, world.chunks_z,
@@ -119,12 +130,11 @@ func start_new_game(
 	else:
 		var dims := WorldConfig.preset_chunks(preset_key)
 		world.generate(seed_value, dims.x, dims.y)
+		world.establish_spring()
 		player.apply_saved_transform(world.spawn_position, [0.0, 0.0])
 		npc_manager.spawn_default_villagers()
 		player.activate()
-		hud.show_message("New %d x %d chunk world generated (seed %d). Press H for controls." % [
-			dims.x, dims.y, world.world_seed,
-		], 5.0)
+		hud.show_message("Hold left click on a trunk for logs. Press I to craft or switch to creative.", 6.0)
 
 func _fail_start(message: String) -> void:
 	if dialogue != null and dialogue.is_open:
@@ -135,6 +145,8 @@ func _fail_start(message: String) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _teardown_session() -> void:
+	if inventory_ui != null:
+		inventory_ui.close()
 	if dialogue != null and dialogue.is_open:
 		dialogue.close()
 	_talking_to = null
@@ -154,12 +166,19 @@ func _teardown_session() -> void:
 
 func _on_mouse_capture_changed(captured: bool) -> void:
 	hud.set_paused(not captured)
+	if world != null:
+		world.simulation_paused = not captured
 
 func _unhandled_input(event: InputEvent) -> void:
 	if world == null or player == null:
 		return
 	# While the console is open every key belongs to the console input line.
 	if dev_console != null and dev_console.is_open:
+		return
+	if inventory_ui.visible:
+		if event.is_action_pressed("inventory") or event.is_action_pressed("release_mouse") or event.is_action_pressed("ui_cancel"):
+			inventory_ui.close()
+			get_viewport().set_input_as_handled()
 		return
 
 	# A dialogue freezes gameplay input but stays dismissable with E/Escape.
@@ -173,6 +192,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 
+	if event.is_action_pressed("inventory") and player.is_controlling():
+		player.set_controls_enabled(false)
+		player.set_mouse_captured(false)
+		hud.set_paused(false)
+		hud.set_interaction_prompt("")
+		hud.hide()
+		inventory_ui.open(player, world)
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("interact"):
 		_try_interact()
 		get_viewport().set_input_as_handled()
@@ -207,7 +235,7 @@ func _reload_saved_game() -> void:
 func save_world() -> String:
 	if world == null or player == null:
 		return "no world is loaded"
-	var payload := world.to_save_data(player.global_position, player.get_look_angles())
+	var payload := world.to_save_data(player.global_position, player.get_look_angles(), player.survival, player.survival_mode, player.crouched)
 	if npc_manager != null:
 		payload["npcs"] = npc_manager.to_save_array()
 	var error := SaveManager.write_payload(payload, save_path)
@@ -228,12 +256,60 @@ func reload_world() -> String:
 	var apply_error := world.apply_save_data(data)
 	if apply_error != "":
 		return apply_error
-	var saved_position := _to_vector3(_player_field(data, "position"), world.spawn_position)
-	var look: Variant = _player_field(data, "look")
-	player.apply_saved_transform(saved_position, look if typeof(look) == TYPE_ARRAY else [0.0, 0.0])
-	if npc_manager != null:
-		npc_manager.apply_save_array(_saved_npcs(data))
+	_restore_actors(data)
 	return ""
+
+func _restore_actors(data: Dictionary) -> void:
+	var entry: Dictionary = data.get("player", {})
+	var modern := int(data.format_version) >= 3
+	player.survival = SurvivalState.new()
+	if modern:
+		player.survival.restore(entry.survival)
+	player.set_survival_mode(modern and entry.get("mode") == "survival")
+	player.set_body_height(Player.CROUCH_HEIGHT if modern and entry.crouched else Player.BODY_SIZE.y)
+	player.rest_remaining = 0.0
+	var position_value := _to_vector3(entry.get("position"), world.spawn_position)
+	var resolved := PlayerSafety.resolve_teleport(world, position_value, player.get_body_size())
+	if not resolved.ok:
+		resolved = PlayerSafety.find_safe_position(world, world.spawn_position, player.get_body_size())
+	player.apply_saved_transform(resolved.get("position", world.spawn_position), entry.get("look", [0.0, 0.0]))
+	npc_manager.apply_save_array(_saved_npcs(data), not modern or not data.has("npcs"))
+
+func change_display(mode: String) -> String:
+	var error := display.apply(get_window(), mode)
+	menu.select_display(display.selected)
+	call_deferred("_restore_display_mouse")
+	return error
+
+func _restore_display_mouse() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if player != null and player.controls_active and player.mouse_captured else Input.MOUSE_MODE_VISIBLE
+
+func _on_inventory_closed() -> void:
+	hud.visible = is_playing()
+	if player != null and not dev_console.is_open:
+		player.set_controls_enabled(true)
+		player.set_mouse_captured(true)
+
+func _on_rest_requested() -> void:
+	if not player.is_on_floor():
+		inventory_ui.show_message("Stand on firm ground to rest.")
+		return
+	if player.survival.needs.energy >= 99.99:
+		inventory_ui.show_message("Energy is already full.")
+		return
+	inventory_ui.close()
+	player.rest_remaining = SurvivalState.REST_SECONDS
+	hud.show_message("Resting. Move to get up.")
+
+func _physics_process(delta: float) -> void:
+	if world == null or player == null or world.simulation_paused:
+		return
+	var minutes := world.clock.advance(delta)
+	if player.survival_mode:
+		player.survival.advance(minutes)
+	for npc: Villager in npc_manager.npcs:
+		npc.survival.advance(minutes)
+	world.update_daylight()
 
 ## True while a world and player are active (used by the developer console).
 func is_playing() -> bool:
@@ -242,11 +318,14 @@ func is_playing() -> bool:
 func _on_console_opened() -> void:
 	# The console takes over input; close dialogue so the player is not left in
 	# two "frozen" states with conflicting mouse handling.
+	_console_was_captured = player != null and (player.mouse_captured or dialogue.is_open or inventory_ui.visible)
+	if inventory_ui.visible:
+		inventory_ui.close()
 	if dialogue != null and dialogue.is_open:
 		dialogue.close()
-	_console_was_captured = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	if player != null and is_instance_valid(player):
 		player.set_controls_enabled(false)
+		player.set_mouse_captured(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if hud != null:
 		hud.set_paused(false)
@@ -279,7 +358,7 @@ func _process(delta: float) -> void:
 	if dev_console != null and dev_console.is_open:
 		hud.set_interaction_prompt("")
 		return
-	if player == null or not player.controls_active or npc_manager == null:
+	if player == null or not player.is_controlling() or npc_manager == null:
 		hud.set_interaction_prompt("")
 		return
 	var nearest := npc_manager.find_nearest(player.global_position, INTERACT_RANGE)
@@ -287,7 +366,7 @@ func _process(delta: float) -> void:
 
 ## Opens the dialogue of the closest villager inside interaction range.
 func _try_interact() -> void:
-	if npc_manager == null or player == null or not player.controls_active:
+	if npc_manager == null or player == null or not player.is_controlling():
 		return
 	var nearest := npc_manager.find_nearest(player.global_position, INTERACT_RANGE)
 	if nearest == null:
@@ -296,7 +375,7 @@ func _try_interact() -> void:
 	var text := nearest.begin_interaction(player.global_position)
 	dialogue.open(nearest.npc_id, nearest.display_name, text)
 	player.set_controls_enabled(false)
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	player.set_mouse_captured(false)
 	hud.set_paused(false)
 	hud.set_interaction_prompt("")
 
@@ -319,11 +398,26 @@ func _saved_npcs(data: Dictionary) -> Array:
 		return []
 	return data["npcs"]
 
-func _player_field(data: Dictionary, key: String) -> Variant:
-	if not data.has("player") or typeof(data["player"]) != TYPE_DICTIONARY:
-		return null
-	var player_data: Dictionary = data["player"]
-	return player_data.get(key, null)
+func _on_villager_order(choice: String) -> void:
+	if not dialogue.is_open or not is_instance_valid(_talking_to):
+		return
+	var npc := _talking_to
+	if npc.get_world_position().distance_to(player.global_position) > INTERACT_RANGE:
+		dialogue.close()
+		return
+	var result := {}
+	match choice:
+		"Gather logs":
+			result = npc.request_task({"action": "gather", "resource": "wood", "quantity": 2})
+		"Mine stone":
+			result = npc.request_task({"action": "gather", "resource": "stone"})
+		"Cancel task":
+			result = npc.cancel_task()
+		"Give berries", "Take log":
+			var error := player.survival.inventory.transfer(npc.survival.inventory, "food", 1) if choice == "Give berries" else npc.survival.inventory.transfer(player.survival.inventory, "log", 1)
+			dialogue.set_text(error if error != "" else "Transferred one item.")
+			return
+	dialogue.set_text(result.get("reason", "I’ll get started." if result.get("status") == "pending" else "Done."))
 
 func _to_vector3(values: Variant, fallback: Vector3) -> Vector3:
 	if typeof(values) != TYPE_ARRAY:

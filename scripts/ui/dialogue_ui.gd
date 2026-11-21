@@ -9,6 +9,7 @@ extends Control
 
 signal closed
 signal opened(speaker_id: String, speaker_name: String)
+signal order_requested(choice: String)
 
 const HINT_TEXT := "E or Esc — close"
 
@@ -57,7 +58,7 @@ func _build() -> void:
 	_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	_panel.offset_left = -380.0
 	_panel.offset_right = 380.0
-	_panel.offset_top = -260.0
+	_panel.offset_top = -340.0
 	_panel.offset_bottom = -150.0
 	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
@@ -85,6 +86,14 @@ func _build() -> void:
 	_text_label.add_theme_font_size_override("font_size", 16)
 	_text_label.add_theme_color_override("font_color", Color(0.94, 0.95, 0.97))
 	column.add_child(_text_label)
+
+	var actions := HBoxContainer.new()
+	column.add_child(actions)
+	for choice: String in ["Gather logs", "Mine stone", "Take log", "Give berries", "Cancel task"]:
+		var button := Button.new()
+		button.text = choice
+		button.pressed.connect(func() -> void: order_requested.emit(choice))
+		actions.add_child(button)
 
 	var hint := Label.new()
 	hint.text = HINT_TEXT

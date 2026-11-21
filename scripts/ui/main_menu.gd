@@ -9,14 +9,16 @@ extends Control
 signal new_world_requested(seed_value: int, preset_key: String)
 signal continue_requested
 signal quit_requested
+signal display_requested(mode: String)
 
-const CONTROLS_HINT := """Move: WASD    Jump: Space    Sprint: Shift
-Break: left click    Place: right click
-Blocks: 1-7 / mouse wheel    Structure: B (R rotates)
+const CONTROLS_HINT := """Move: WASD    Jump: Space    Sprint: Shift    Crouch: Ctrl
+Hold left click to gather    Inventory & crafting: I    Talk: E
+Switch to creative in the inventory for building
 Viewmodel: V    Save: F5    Reload: F9    Help: H    Console: `"""
 
 var _seed_input: LineEdit
 var _size_option: OptionButton
+var _display_option: OptionButton
 var _continue_button: Button
 var _status_label: Label
 var _confirm: ConfirmationDialog
@@ -80,6 +82,14 @@ func _build() -> void:
 	_size_option.select(maxi(0, WorldConfig.PRESET_ORDER.find(WorldConfig.DEFAULT_PRESET)))
 	column.add_child(_size_option)
 
+	_display_option = OptionButton.new()
+	for mode: String in DisplaySettings.MODES:
+		_display_option.add_item("Display · " + ("Borderless fullscreen" if mode == "borderless" else mode.capitalize()))
+		_display_option.set_item_metadata(_display_option.item_count - 1, mode)
+	_display_option.item_selected.connect(func(index: int) -> void:
+		display_requested.emit(_display_option.get_item_metadata(index)))
+	column.add_child(_display_option)
+
 	var new_button := Button.new()
 	new_button.text = "Play / Create World"
 	new_button.custom_minimum_size = Vector2(0, 42)
@@ -142,6 +152,9 @@ func _selected_preset() -> String:
 	if typeof(metadata) != TYPE_STRING:
 		return WorldConfig.DEFAULT_PRESET
 	return String(metadata)
+
+func select_display(mode: String) -> void:
+	_display_option.select(DisplaySettings.MODES.keys().find(mode))
 
 func _parse_seed() -> int:
 	var text := _seed_input.text.strip_edges()
