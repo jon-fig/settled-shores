@@ -17,6 +17,7 @@ func run(tf: TestFramework, main: Node) -> void:
 	await tree.process_frame
 	tf.equal(bag.equipped, "wooden_axe", "number key equips the axe")
 	tf.check(player.viewmodel._held != null and player.viewmodel._held.visible, "equipped axe is rendered")
+	_check_work_poses(tf, player)
 	_press_key(tree, KEY_I)
 	tf.check(main.inventory_ui.visible and player.is_viewmodel_visible(), "inventory freezes input while keeping the arm")
 	main.inventory_ui.close()
@@ -126,6 +127,32 @@ func run(tf: TestFramework, main: Node) -> void:
 	_press_key(tree, KEY_ESCAPE)
 	main.pause_menu.leave_requested.emit(false)
 	tf.check(not tree.paused and not main.is_playing() and main.menu.visible, "return to main menu tears down the session and unpauses")
+
+func _check_work_poses(tf: TestFramework, player: Player) -> void:
+	var arm := player.viewmodel
+	var work := player.building_tool.work
+	var bag := player.survival.inventory
+	bag.add("wooden_pickaxe")
+	for id: String in ["wooden_axe", "wooden_pickaxe", ""]:
+		bag.equip(id)
+		work.tool = bag.equipped
+		work.duration = 2.0
+		work.remaining = 2.0
+		work.active = true
+		arm._process(0.016)
+		var start := arm.position
+		work.remaining -= Viewmodel.HARVEST_PERIOD * 0.5
+		arm._process(0.016)
+		tf.check(arm.position.distance_to(start) > 0.15, "harvest advances through a visible strike with " + id)
+		var strike := arm.position
+		work.remaining -= Viewmodel.HARVEST_PERIOD
+		arm._process(0.016)
+		tf.check(arm.position.is_equal_approx(strike), "strike repeats during the same work unit")
+		player.building_tool.cancel_harvest()
+		arm._process(0.016)
+		tf.check(arm.stance not in ["mine", "chop", "punch"], "cancelled harvest releases the pose")
+	bag.equip("wooden_axe")
+	bag.remove("wooden_pickaxe", 1)
 
 func _render_occlusion(tf: TestFramework, tree: SceneTree) -> void:
 	var viewport := SubViewport.new()

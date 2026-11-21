@@ -9,11 +9,12 @@ extends Node3D
 ## briefly when a block is broken or placed. No skeletal animation, external
 ## assets or textures.
 
-const BASE_POSITION := Vector3(0.46, -0.45, -0.88)
-const BASE_ROTATION := Vector3(-0.08, -0.50, 0.04)
+const BASE_POSITION := Vector3(0.42, -0.39, -0.73)
+const BASE_ROTATION := Vector3(-0.16, 0.38, -0.08)
 ## The parts are modelled at a comfortable arm's length, then scaled down so the
 ## arm sits in the lower-right corner instead of covering the view.
-const ARM_SCALE := 0.68
+const ARM_SCALE := 0.96
+const HARVEST_PERIOD := 0.52
 const SWING_DURATION := 0.32
 const SLEEVE_COLOR := Color(0.24, 0.36, 0.50)
 const CUFF_COLOR := Color(0.16, 0.25, 0.36)
@@ -23,12 +24,13 @@ const FINGER_COLOR := Color(0.82, 0.62, 0.45)
 
 var player: CharacterBody3D = null
 var _bob_time := 0.0
-var _idle_time := 0.0
 var _swing_time := 0.0
 var _equipped := ""
-var _held: Node3D
-var _head: MeshInstance3D
-var _edge: MeshInstance3D
+const ToolModel := preload("res://scripts/player/tool_model.gd")
+var _held: ToolModel
+var motion := 0.0
+var stance := "idle"
+var gesture := "swing"
 
 func _ready() -> void:
 	_build()
@@ -36,7 +38,8 @@ func _ready() -> void:
 func setup(p_player: CharacterBody3D) -> void:
 	player = p_player
 
-func play_swing() -> void:
+func play_swing(action := "swing") -> void:
+	gesture = action
 	_swing_time = SWING_DURATION
 
 func _build() -> void:
@@ -76,23 +79,41 @@ func _material(color: Color) -> ShaderMaterial:
 	return material
 
 func _process(delta: float) -> void:
-	var moving := false
-	if player != null and is_instance_valid(player):
-		moving = player.velocity.length() > 0.6 and player.is_on_floor()
-		var tool: String = player.survival.inventory.equipped if player.survival_mode else ""
-		if _equipped != tool:
-			_show_tool(tool)
-
-	_idle_time += delta
-	_bob_time += delta * (9.0 if moving else 1.5)
-	var bob := sin(_bob_time) * (0.018 if moving else 0.004)
-	var sway := cos(_bob_time * 0.5) * (0.012 if moving else 0.003)
-	var roll := sin(_bob_time * 0.5) * (0.02 if moving else 0.004)
-
+	if player == null:
+		return
+	var tool: String = player.survival.inventory.equipped if player.survival_mode else ""
+	if _equipped != tool:
+		_swing_time = 0.0
+		_show_tool(tool)
+	if not player.controls_active:
+		_swing_time = 0.0
+		stance = "idle"
+		position = BASE_POSITION
+		rotation = BASE_ROTATION
+		return
+	var speed := Vector2(player.velocity.x, player.velocity.z).length() if player.is_on_floor() else 0.0
+	motion = move_toward(motion, speed / Player.WALK_SPEED, delta * 4.0)
+	stance = "crouch" if player.crouched else ("sprint" if speed > Player.WALK_SPEED + 0.1 else ("walk" if speed > 0.1 else "idle"))
+	_bob_time += delta * (1.5 + motion * 6.0)
+	var bob := sin(_bob_time) * (0.004 + motion * 0.012)
+	var sway := cos(_bob_time * 0.5) * (0.003 + motion * 0.008)
+	var roll := sway
 	var offset := BASE_POSITION + Vector3(sway * ARM_SCALE, bob * ARM_SCALE, 0.0)
 	var angles := BASE_ROTATION + Vector3(0.0, sway * 0.15, roll)
 
-	if _swing_time > 0.0:
+	var work: HarvestAction = player.building_tool.work
+	if work.active and work.tool == tool:
+		_swing_time = 0.0
+		stance = "punch" if tool == "" else ("mine" if tool.ends_with("pickaxe") else "chop")
+		var strike := sin(fmod(work.duration - work.remaining, HARVEST_PERIOD) / HARVEST_PERIOD * PI)
+		offset = BASE_POSITION + Vector3(-0.09, 0.04, -0.19) * strike
+		angles = BASE_ROTATION
+		if stance == "chop":
+			angles += Vector3(-0.66, 0.18, -0.55) * strike
+		elif stance == "mine":
+			angles.x += 0.32 - 1.15 * strike
+	elif _swing_time > 0.0:
+		stance = gesture
 		_swing_time = maxf(0.0, _swing_time - delta)
 		var progress := 1.0 - _swing_time / SWING_DURATION
 		var arc := sin(progress * PI)
@@ -100,27 +121,18 @@ func _process(delta: float) -> void:
 		offset += Vector3(-0.035 * arc, -0.05 * arc, -0.10 * arc)
 		angles += Vector3(-0.75 * arc, 0.10 * arc, -0.08 * arc)
 
+		if gesture == "use":
+			offset += Vector3(-0.06, 0.17, 0.12) * arc
+
 	position = offset
 	rotation = angles
 
 func _show_tool(id: String) -> void:
 	_equipped = id
 	if _held == null:
-		_held = Node3D.new()
+		_held = ToolModel.new()
 		_held.position = Vector3(-0.05, 0.0, -0.54)
 		_held.rotation = Vector3(-0.34, -0.36, 0.10)
 		add_child(_held)
-		_box(Vector3(0.055, 0.53, 0.055), Vector3(0,0.14,0), Color(0.39,0.25,0.14), _held)
-		_head = _box(Vector3.ONE, Vector3(0,0.37,0), Color.WHITE, _held)
-		_edge = _box(Vector3.ONE, Vector3.ZERO, Color.WHITE, _held)
-	_held.visible = id != ""
-	if id == "":
-		return
-	var pick: bool = Items.DEFINITIONS[id].kind == "pickaxe"
-	var color := Color(0.49,0.54,0.56) if id.begins_with("stone_") else Color(0.67,0.47,0.28)
-	(_head.material_override as ShaderMaterial).set_shader_parameter("tint", color)
-	(_edge.material_override as ShaderMaterial).set_shader_parameter("tint", color.lightened(0.15))
-	_head.scale = Vector3(0.32,0.07,0.08) if pick else Vector3(0.16,0.13,0.08)
-	_edge.scale = Vector3(0.10,0.055,0.065) if pick else Vector3(0.075,0.17,0.06)
-	_edge.position = Vector3(-0.19,0.345,0) if pick else Vector3(-0.095,0.35,0)
-	_edge.rotation.z = 0.45 if pick else -0.12
+		_held.build(_box)
+	_held.equip(id)

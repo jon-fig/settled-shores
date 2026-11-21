@@ -202,6 +202,8 @@ func _inventory_and_input() -> void:
 	Input.parse_input_event(mouse)
 	await _frames(20)
 	tf.check(player.building_tool.work.active and world.get_block(cell) == Blocks.WOOD, "holding left starts timed work through the building tool")
+	tf.check(player.viewmodel.stance in ["punch", "chop"], "held harvest selects a work pose")
+	tf.check(is_instance_valid(player.building_tool.fragments), "held harvest produces contact fragments")
 	_press("inventory")
 	tf.check(main.inventory_ui.visible and not player.building_tool._is_active(), "inventory captures gameplay input")
 	await _frames(3)
