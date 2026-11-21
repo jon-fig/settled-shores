@@ -189,12 +189,15 @@ func _tasks(tf: TestFramework) -> void:
 	tf.equal(jobs.current.collected, 1, "partial gather tracks committed units")
 	npc.survival.needs.satiety = 20.0
 	jobs.tick(npc, 0.1)
+	tf.equal(jobs.visual_activity(), "wood", "executor exposes chopping only during resource work")
 	tf.equal(jobs.current.request.action, "gather", "moderate hunger allows work to continue")
 	npc.survival.needs.satiety = 4.0
 	jobs.tick(npc, 0.1)
+	tf.equal(jobs.visual_activity(), "", "need interruption clears the previous work pose")
 	tf.equal(jobs.last_need_result.get("action"), "eat", "critical hunger triggers a local meal")
 	tf.equal(jobs.current.collected, 1, "suspended job resumes with committed progress")
 	jobs.tick(npc, 2.0)
+	tf.equal(jobs.visual_activity(), "", "completed task releases work pose")
 	tf.equal(jobs.last_result.get("status"), "completed", "resumed gather completes")
 	tf.equal(npc.survival.inventory.count("log"), 2, "interruption never duplicates a log")
 	jobs.tick(npc, 0.1)
@@ -204,6 +207,7 @@ func _tasks(tf: TestFramework) -> void:
 	tf.equal(npc.survival.inventory.count("plank"), 8, "NPC uses the same recipe transaction")
 	jobs.submit(npc, {"action":"gather","resource":"stone"})
 	jobs.tick(npc, 0.1)
+	tf.equal(jobs.visual_activity(), "", "failed stone task has no mining pose")
 	tf.equal(jobs.last_result.get("status"), "failed", "missing NPC pickaxe yields a bounded failure")
 	npc.survival.needs.satiety = 0.0
 	jobs.tick(npc, 0.1)

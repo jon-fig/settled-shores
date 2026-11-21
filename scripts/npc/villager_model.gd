@@ -24,8 +24,12 @@ var _head: Node3D
 var _torso: MeshInstance3D
 var _name_label: Label3D
 
+var _stride := 0.0
 var _walk_time := 0.0
 var _idle_time := 0.0
+const ToolModel := preload("res://scripts/player/tool_model.gd")
+var tool: ToolModel
+var shown_tool := ""
 var _built := false
 
 func _init() -> void:
@@ -49,12 +53,28 @@ func set_name_text(value: String) -> void:
 		_name_label.text = value
 
 ## [param moving] drives the walk cycle; [param speed] scales its pace.
-func animate(delta: float, moving: bool, speed: float) -> void:
+var _gesture := ""
+var _gesture_left := 0.0
+
+func on_task_finished(result: Dictionary) -> void:
+	if result.status == "completed" and result.action in ["craft", "eat", "drink"]:
+		_gesture = result.action
+		_gesture_left = 0.48
+	else:
+		_gesture_left = 0.0
+
+func animate(delta: float, moving: bool, speed: float, activity := "") -> void:
 	_ensure_built()
 	_idle_time += delta
+	_gesture_left = maxf(0.0, _gesture_left - delta)
+	if moving or activity != "" or delta == 0.0:
+		_gesture_left = 0.0
+	elif _gesture_left > 0.0:
+		activity = _gesture
+	_stride = move_toward(_stride, 1.0 if moving else 0.0, delta * 6.0)
 	if moving:
 		_walk_time += delta * clampf(3.6 + speed * 1.1, 3.6, 9.0)
-		var swing := sin(_walk_time) * WALK_SWING
+		var swing := sin(_walk_time) * WALK_SWING * _stride
 		_leg_left.rotation.x = swing
 		_leg_right.rotation.x = -swing
 		_arm_left.rotation.x = -swing * 0.8
@@ -69,6 +89,42 @@ func animate(delta: float, moving: bool, speed: float) -> void:
 		_arm_right.rotation.x = lerp_angle(_arm_right.rotation.x, -idle, clampf(delta * 6.0, 0.0, 1.0))
 		_torso.position.y = 0.85 + sin(_idle_time * 1.4) * 0.004
 		_head.rotation.y = sin(_idle_time * 0.7) * 0.07
+
+	var beat := sin(_idle_time * 10.0)
+	match activity:
+		"wood", "stone", "food":
+			_arm_right.rotation.x = 0.85 + beat * 0.65
+			_arm_right.rotation.z = -0.18 - beat * 0.30 if activity == "wood" else -0.05
+		"craft":
+			_arm_left.rotation.x = 0.8 + beat * 0.3
+			_arm_right.rotation.x = 0.8 - beat * 0.3
+		"eat", "drink":
+			_arm_right.rotation.x = 2.45 * sin(PI * _gesture_left / 0.48)
+		"rest":
+			_leg_left.rotation.x = 0.75
+			_leg_right.rotation.x = 0.75
+			_head.rotation.x = 0.16
+	if activity != "wood":
+		_arm_right.rotation.z = -0.05
+	if activity != "rest":
+		_head.rotation.x = 0.0
+
+func show_tool(id: String) -> void:
+	if id == shown_tool:
+		return
+	shown_tool = id
+	if tool == null:
+		tool = ToolModel.new()
+		_arm_right.add_child(tool)
+		tool.position = Vector3(0, -0.54, -0.03)
+		tool.rotation.x = -1.25
+		tool.build(_tool_box)
+	tool.equip(id)
+
+func _tool_box(size: Vector3, offset: Vector3, color: Color, parent: Node3D) -> MeshInstance3D:
+	var part := _add_box(parent, "ToolPart", size, offset, color)
+	part.material_override = part.material_override.duplicate()
+	return part
 
 func _ensure_built() -> void:
 	if _built:
