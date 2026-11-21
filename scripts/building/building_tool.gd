@@ -1,0 +1,350 @@
+class_name BuildingTool
+extends Node
+## Hybrid building tool: single-block editing plus structure placement.
+##
+## Everything goes through VoxelWorld's validated API. This node only decides
+## *what* the player targets and renders the block highlight / structure preview.
+
+signal selection_changed(index: int, block_id: int)
+signal mode_changed(structure_mode: bool, description: String)
+signal feedback(message: String)
+
+const REACH := 6.0
+const HIGHLIGHT_COLOR := Color(0.05, 0.05, 0.05, 0.85)
+const WIREFRAME_VALID_COLOR := Color(0.35, 1.0, 0.45, 0.9)
+const WIREFRAME_INVALID_COLOR := Color(1.0, 0.35, 0.35, 0.9)
+
+const BLOCK_CORNERS := [
+	Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(1, 0, 1), Vector3(0, 0, 1),
+	Vector3(0, 1, 0), Vector3(1, 1, 0), Vector3(1, 1, 1), Vector3(0, 1, 1),
+]
+const BLOCK_EDGES := [
+	[0, 1], [1, 2], [2, 3], [3, 0],
+	[4, 5], [5, 6], [6, 7], [7, 4],
+	[0, 4], [1, 5], [2, 6], [3, 7],
+]
+
+var world: VoxelWorld = null
+var player: Node3D = null
+var hud: Node = null
+
+var selected_index := 0
+var structure_mode := false
+var structure_rotation := 0
+var template_id := StructureLibrary.SHELTER_ID
+
+var _highlight: MeshInstance3D = null
+var _preview: MeshInstance3D = null
+var _preview_valid := false
+var _preview_origin := Vector3i.ZERO
+var _preview_error := ""
+var _material_valid: StandardMaterial3D = null
+var _material_invalid: StandardMaterial3D = null
+var _wire_valid: StandardMaterial3D = null
+var _wire_invalid: StandardMaterial3D = null
+var _preview_meshes: Dictionary = {}
+var _wireframe_meshes: Dictionary = {}
+
+func setup(p_world: VoxelWorld, p_player: Node3D, p_hud: Node = null) -> void:
+	world = p_world
+	player = p_player
+	hud = p_hud
+	_build_visual_helpers()
+	selection_changed.emit(selected_index, get_selected_block())
+	mode_changed.emit(structure_mode, get_mode_description())
+
+func get_selected_block() -> int:
+	return Blocks.PLACEABLE[selected_index]
+
+func select_index(index: int) -> void:
+	var size := Blocks.PLACEABLE.size()
+	selected_index = posmod(index, size)
+	selection_changed.emit(selected_index, get_selected_block())
+
+func toggle_structure_mode() -> void:
+	structure_mode = not structure_mode
+	mode_changed.emit(structure_mode, get_mode_description())
+
+func rotate_structure() -> void:
+	structure_rotation = posmod(structure_rotation + 1, 4)
+	mode_changed.emit(structure_mode, get_mode_description())
+	feedback.emit("Structure rotation: %d degrees" % (structure_rotation * 90))
+
+func get_mode_description() -> String:
+	if structure_mode:
+		return "Structure: %s (R rotates)" % StructureLibrary.display_name(template_id)
+	return "Blocks: %s" % Blocks.get_display_name(get_selected_block())
+
+# ---------------------------------------------------------------------------
+# Frame update: highlight / preview
+# ---------------------------------------------------------------------------
+
+func _process(_delta: float) -> void:
+	if not _is_active():
+		_set_visuals_visible(false)
+		return
+
+	var hit := _current_target()
+	if hit.is_empty():
+		_set_visuals_visible(false)
+		return
+
+	if structure_mode:
+		_update_preview(hit)
+	else:
+		_update_highlight(hit)
+
+func _is_active() -> bool:
+	if world == null or player == null or not is_instance_valid(world) or not is_instance_valid(player):
+		return false
+	return player.has_method("is_controlling") and player.is_controlling()
+
+func _current_target() -> Dictionary:
+	if not _is_active():
+		return {}
+	var camera: Camera3D = player.get_camera()
+	if camera == null:
+		return {}
+	var origin := camera.global_position
+	var direction := -camera.global_transform.basis.z
+	return world.raycast_blocks(origin, direction, REACH)
+
+func _update_highlight(hit: Dictionary) -> void:
+	if _highlight == null or _preview == null:
+		return
+	_preview.visible = false
+	_highlight.visible = true
+	_highlight.global_position = Vector3(hit["position"])
+
+func _update_preview(hit: Dictionary) -> void:
+	if _highlight == null or _preview == null:
+		return
+	var origin: Vector3i = hit["position"] + hit["normal"]
+	var check := world.can_place_structure(template_id, origin, structure_rotation, _player_avoid_box())
+	_preview_valid = bool(check["ok"])
+	_preview_origin = origin
+	_preview_error = String(check["error"])
+
+	_highlight.visible = false
+	_preview.visible = true
+	_preview.global_position = Vector3(origin)
+
+	# A solid transparent hull seen from the inside floods the whole screen, so
+	# inside the footprint (or right next to it) use a readable wireframe.
+	var bounds: AABB = world.structure_bounds(template_id, origin, structure_rotation)
+	var camera: Camera3D = player.get_camera()
+	var camera_inside := camera != null and bounds.grow(0.35).has_point(camera.global_position)
+	if camera_inside:
+		_preview.mesh = _get_wireframe_mesh(template_id, structure_rotation)
+		_preview.material_override = _wire_valid if _preview_valid else _wire_invalid
+	else:
+		_preview.mesh = _get_preview_mesh(template_id, structure_rotation)
+		_preview.material_override = _material_valid if _preview_valid else _material_invalid
+
+func _set_visuals_visible(visible_state: bool) -> void:
+	if _highlight != null:
+		_highlight.visible = visible_state and not structure_mode
+	if _preview != null:
+		_preview.visible = visible_state and structure_mode
+
+# ---------------------------------------------------------------------------
+# Input
+# ---------------------------------------------------------------------------
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _is_active():
+		return
+
+	if event.is_action_pressed("toggle_structure_mode"):
+		toggle_structure_mode()
+		get_viewport().set_input_as_handled()
+		return
+
+	if structure_mode and event.is_action_pressed("rotate_structure"):
+		rotate_structure()
+		get_viewport().set_input_as_handled()
+		return
+
+	if event is InputEventKey and event.pressed and not event.echo:
+		var key: int = event.physical_keycode
+		if key >= KEY_1 and key < KEY_1 + Blocks.PLACEABLE.size():
+			select_index(key - KEY_1)
+			get_viewport().set_input_as_handled()
+		return
+
+	if event is InputEventMouseButton and event.pressed:
+		match event.button_index:
+			MOUSE_BUTTON_WHEEL_UP:
+				select_index(selected_index - 1)
+				get_viewport().set_input_as_handled()
+			MOUSE_BUTTON_WHEEL_DOWN:
+				select_index(selected_index + 1)
+				get_viewport().set_input_as_handled()
+			MOUSE_BUTTON_LEFT:
+				if structure_mode:
+					_place_structure()
+				else:
+					_break_block()
+				get_viewport().set_input_as_handled()
+			MOUSE_BUTTON_RIGHT:
+				if not structure_mode:
+					_place_block()
+					get_viewport().set_input_as_handled()
+
+func _break_block() -> void:
+	var hit := _current_target()
+	if hit.is_empty():
+		return
+	world.remove_block(hit["position"])
+	_swing()
+
+func _place_block() -> void:
+	var hit := _current_target()
+	if hit.is_empty():
+		return
+	var target: Vector3i = hit["position"] + hit["normal"]
+	if not world.is_inside(target) or world.get_block(target) != Blocks.AIR:
+		return
+	if world.block_intersects_aabb(target, _player_avoid_box()):
+		feedback.emit("You cannot place a block inside yourself.")
+		return
+	world.set_block(target, get_selected_block())
+	_swing()
+
+## Triggers the first-person arm animation (visual only) when the player has one.
+func _swing() -> void:
+	if player != null and is_instance_valid(player) and player.has_method("play_viewmodel_swing"):
+		player.play_viewmodel_swing()
+
+func _place_structure() -> void:
+	var hit := _current_target()
+	if hit.is_empty():
+		return
+	var origin: Vector3i = hit["position"] + hit["normal"]
+	var result := world.place_structure(template_id, origin, structure_rotation, _player_avoid_box())
+	if result["ok"]:
+		_swing()
+		feedback.emit("%s placed." % StructureLibrary.display_name(template_id))
+	else:
+		feedback.emit(String(_preview_error if _preview_error != "" else result["error"]))
+
+# ---------------------------------------------------------------------------
+# Visual helpers
+# ---------------------------------------------------------------------------
+
+func _build_visual_helpers() -> void:
+	if world == null:
+		return
+
+	_material_valid = _make_preview_material(Color(0.35, 1.0, 0.45, 0.28))
+	_material_invalid = _make_preview_material(Color(1.0, 0.35, 0.35, 0.28))
+	_wire_valid = _make_preview_material(WIREFRAME_VALID_COLOR)
+	_wire_invalid = _make_preview_material(WIREFRAME_INVALID_COLOR)
+
+	_highlight = MeshInstance3D.new()
+	_highlight.name = "BlockHighlight"
+	_highlight.mesh = _build_outline_mesh()
+	_highlight.material_override = _make_outline_material()
+	_highlight.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_highlight.visible = false
+	world.add_child(_highlight)
+
+	_preview = MeshInstance3D.new()
+	_preview.name = "StructurePreview"
+	_preview.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_preview.visible = false
+	world.add_child(_preview)
+
+func _make_outline_material() -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = HIGHLIGHT_COLOR
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return material
+
+func _make_preview_material(color: Color) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.albedo_color = color
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.disable_receive_shadows = true
+	return material
+
+func _build_outline_mesh() -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_LINES)
+	var e := 0.003
+	var corners := [
+		Vector3(-e, -e, -e), Vector3(1.0 + e, -e, -e),
+		Vector3(1.0 + e, -e, 1.0 + e), Vector3(-e, -e, 1.0 + e),
+		Vector3(-e, 1.0 + e, -e), Vector3(1.0 + e, 1.0 + e, -e),
+		Vector3(1.0 + e, 1.0 + e, 1.0 + e), Vector3(-e, 1.0 + e, 1.0 + e),
+	]
+	var edges := [
+		[0, 1], [1, 2], [2, 3], [3, 0],
+		[4, 5], [5, 6], [6, 7], [7, 4],
+		[0, 4], [1, 5], [2, 6], [3, 7],
+	]
+	for edge: Array in edges:
+		surface.add_vertex(corners[edge[0]])
+		surface.add_vertex(corners[edge[1]])
+	return surface.commit()
+
+## The player's real collision box (falls back to an empty box).
+func _player_avoid_box() -> AABB:
+	if player == null or not is_instance_valid(player):
+		return AABB()
+	if player.has_method("get_body_aabb"):
+		return player.get_body_aabb()
+	return AABB()
+
+## Edge-only mesh of a structure, used when the camera is inside the preview.
+func _get_wireframe_mesh(structure_id: String, rotation: int) -> ArrayMesh:
+	var key := "%s_%d" % [structure_id, rotation]
+	if _wireframe_meshes.has(key):
+		return _wireframe_meshes[key]
+	var mesh := _build_wireframe_mesh(StructureLibrary.get_blocks(structure_id, rotation))
+	_wireframe_meshes[key] = mesh
+	return mesh
+
+func _build_wireframe_mesh(blocks: Array) -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_LINES)
+	var seen := {}
+	for entry: Dictionary in blocks:
+		var base := Vector3(entry["offset"])
+		for edge: Array in BLOCK_EDGES:
+			var a: Vector3 = base + BLOCK_CORNERS[edge[0]]
+			var b: Vector3 = base + BLOCK_CORNERS[edge[1]]
+			var key := _edge_key(a, b)
+			if seen.has(key):
+				continue
+			seen[key] = true
+			surface.add_vertex(a)
+			surface.add_vertex(b)
+	return surface.commit()
+
+func _edge_key(a: Vector3, b: Vector3) -> String:
+	var first := Vector3i(a)
+	var second := Vector3i(b)
+	var low := first
+	var high := second
+	var swap := second.x < first.x
+	if second.x == first.x:
+		if second.y < first.y:
+			swap = true
+		elif second.y == first.y and second.z < first.z:
+			swap = true
+	if swap:
+		low = second
+		high = first
+	return "%d,%d,%d|%d,%d,%d" % [low.x, low.y, low.z, high.x, high.y, high.z]
+
+func _get_preview_mesh(structure_id: String, rotation: int) -> ArrayMesh:
+	var key := "%s_%d" % [structure_id, rotation]
+	if _preview_meshes.has(key):
+		return _preview_meshes[key]
+	var mesh := ChunkMesher.build_structure_mesh(StructureLibrary.get_blocks(structure_id, rotation))
+	_preview_meshes[key] = mesh
+	return mesh

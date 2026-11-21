@@ -1,0 +1,33 @@
+extends SceneTree
+## Headless test runner.
+##
+## Run with:
+##   godot --headless --path . --script res://tests/run_tests.gd
+## Exit code is 0 when every check passes.
+
+const SUITES := [
+	preload("res://tests/test_chunk.gd"),
+	preload("res://tests/test_world.gd"),
+	preload("res://tests/test_mesh.gd"),
+	preload("res://tests/test_structures.gd"),
+	preload("res://tests/test_save.gd"),
+	preload("res://tests/test_console.gd"),
+	preload("res://tests/test_milestone12.gd"),
+	preload("res://tests/test_milestone2.gd"),
+]
+const SMOKE_TEST := preload("res://tests/smoke_test.gd")
+
+func _initialize() -> void:
+	print("=== Good Blocks test suite ===")
+	InputActions.setup()
+
+	var tf := TestFramework.new()
+	for suite_script: GDScript in SUITES:
+		var suite: RefCounted = suite_script.new()
+		suite.run(tf)
+
+	# The smoke test needs a running scene tree, so it reports the final result
+	# and exits the process.
+	var smoke: Node = SMOKE_TEST.new()
+	smoke.framework = tf
+	root.add_child(smoke)

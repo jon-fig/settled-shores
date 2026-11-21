@@ -1,0 +1,186 @@
+class_name Player
+extends CharacterBody3D
+## First-person player: walking, sprinting, jumping and mouse look.
+## Block editing lives in BuildingTool, a child node of this scene.
+
+signal mouse_capture_changed(captured: bool)
+
+const WALK_SPEED := 5.2
+const SPRINT_SPEED := 8.6
+const GRAVITY := 26.0
+const JUMP_VELOCITY := 8.4
+const MOUSE_SENSITIVITY := 0.0022
+const PITCH_LIMIT := 1.5533430342749535 # ~89 degrees in radians
+const FALL_LIMIT := -16.0
+const EYE_HEIGHT := 1.55
+const BODY_SIZE := Vector3(0.7, 1.7, 0.7)
+## Horizontal slack when validating edits, so a block cannot clip the capsule.
+const BODY_SAFETY_MARGIN := 0.05
+
+@onready var camera: Camera3D = $Camera
+@onready var building_tool: BuildingTool = $BuildingTool
+
+var world: VoxelWorld = null
+var hud: Hud = null
+var controls_active := false
+var viewmodel: Viewmodel = null
+var viewmodel_enabled := true
+var _pitch := 0.0
+
+func _ready() -> void:
+	InputActions.setup()
+	viewmodel = Viewmodel.new()
+	viewmodel.name = "Viewmodel"
+	camera.add_child(viewmodel)
+	viewmodel.setup(self)
+	viewmodel.visible = false
+
+func setup(p_world: VoxelWorld, p_hud: Hud) -> void:
+	world = p_world
+	hud = p_hud
+	if building_tool != null:
+		building_tool.setup(world, self, hud)
+
+## Called when a world becomes playable.
+func activate() -> void:
+	set_controls_enabled(true)
+	set_mouse_captured(true)
+
+func deactivate() -> void:
+	set_controls_enabled(false)
+	set_mouse_captured(false)
+
+## Freezes movement without changing mouse capture (used by the developer
+## console so typing cannot move the player).
+func set_controls_enabled(enabled: bool) -> void:
+	controls_active = enabled
+	if not enabled:
+		velocity = Vector3.ZERO
+	if viewmodel != null:
+		viewmodel.visible = enabled and viewmodel_enabled
+
+## Toggles the first-person arm (V by default, or `viewmodel on|off`).
+func set_viewmodel_visible(enabled: bool) -> void:
+	viewmodel_enabled = enabled
+	if viewmodel != null:
+		viewmodel.visible = enabled and controls_active
+
+func is_viewmodel_visible() -> bool:
+	return viewmodel != null and viewmodel.visible
+
+## Plays the brief placement/breaking animation (purely visual).
+func play_viewmodel_swing() -> void:
+	if viewmodel != null and viewmodel.visible:
+		viewmodel.play_swing()
+
+func set_mouse_captured(captured: bool) -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if captured else Input.MOUSE_MODE_VISIBLE
+	mouse_capture_changed.emit(captured)
+
+func is_controlling() -> bool:
+	return controls_active and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+
+func get_camera() -> Camera3D:
+	return camera
+
+## Size of the real collision capsule (width, height, depth).
+func get_body_size() -> Vector3:
+	var shape_node := get_node_or_null("Collision") as CollisionShape3D
+	if shape_node != null and shape_node.shape is CapsuleShape3D:
+		var capsule := shape_node.shape as CapsuleShape3D
+		return Vector3(capsule.radius * 2.0, capsule.height, capsule.radius * 2.0)
+	return BODY_SIZE
+
+## World-space box of the player's collision capsule, derived from the real
+## CollisionShape3D (not from the origin point alone) with a small horizontal
+## safety margin so edits cannot clip the capsule.
+func get_body_aabb() -> AABB:
+	var shape_node := get_node_or_null("Collision") as CollisionShape3D
+	var size := get_body_size()
+	var feet := global_position
+	if shape_node != null and shape_node.shape is CapsuleShape3D:
+		var capsule := shape_node.shape as CapsuleShape3D
+		var center := global_transform * shape_node.position
+		feet = center - Vector3(0.0, capsule.height * 0.5, 0.0)
+	var margin := BODY_SAFETY_MARGIN
+	return AABB(
+		feet + Vector3(-margin, 0.0, -margin),
+		size + Vector3(margin * 2.0, 0.0, margin * 2.0)
+	)
+
+## Kept for callers that only need the player's occupying box.
+func get_block_aabb() -> AABB:
+	return get_body_aabb()
+
+## Moves the player without changing the look direction. Callers are
+## responsible for validating the destination (see PlayerSafety).
+func teleport_to(position_value: Vector3) -> void:
+	global_position = position_value
+	velocity = Vector3.ZERO
+
+func get_look_angles() -> Vector2:
+	return Vector2(rotation.y, _pitch)
+
+func apply_saved_transform(position_value: Vector3, look_values: Array) -> void:
+	global_position = position_value
+	velocity = Vector3.ZERO
+	var yaw := 0.0
+	var pitch := 0.0
+	if look_values.size() > 0:
+		yaw = float(look_values[0])
+	if look_values.size() > 1:
+		pitch = clampf(float(look_values[1]), -PITCH_LIMIT, PITCH_LIMIT)
+	rotation = Vector3(0.0, yaw, 0.0)
+	_pitch = pitch
+	camera.rotation.x = _pitch
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not controls_active:
+		return
+
+	if event.is_action_pressed("toggle_viewmodel"):
+		set_viewmodel_visible(not viewmodel_enabled)
+		if hud != null:
+			hud.show_message("Viewmodel %s." % ("visible" if viewmodel_enabled else "hidden"), 1.5)
+		get_viewport().set_input_as_handled()
+		return
+
+	if event.is_action_pressed("release_mouse"):
+		set_mouse_captured(false)
+		get_viewport().set_input_as_handled()
+		return
+
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		if event is InputEventMouseButton and event.pressed:
+			set_mouse_captured(true)
+			get_viewport().set_input_as_handled()
+		return
+
+	if event is InputEventMouseMotion:
+		_look(event.relative)
+
+func _look(relative: Vector2) -> void:
+	rotate_y(-relative.x * MOUSE_SENSITIVITY)
+	_pitch = clampf(_pitch - relative.y * MOUSE_SENSITIVITY, -PITCH_LIMIT, PITCH_LIMIT)
+	camera.rotation.x = _pitch
+
+func _physics_process(delta: float) -> void:
+	if not is_controlling():
+		velocity = Vector3.ZERO
+		return
+
+	if is_on_floor():
+		if Input.is_action_just_pressed("jump"):
+			velocity.y = JUMP_VELOCITY
+	else:
+		velocity.y -= GRAVITY * delta
+
+	var input_vector := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var direction := (transform.basis * Vector3(input_vector.x, 0.0, input_vector.y)).normalized()
+	var speed := SPRINT_SPEED if Input.is_action_pressed("sprint") else WALK_SPEED
+	velocity.x = direction.x * speed
+	velocity.z = direction.z * speed
+	move_and_slide()
+
+	if global_position.y < FALL_LIMIT and world != null:
+		apply_saved_transform(world.spawn_position, [0.0, 0.0])

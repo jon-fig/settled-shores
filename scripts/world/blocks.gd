@@ -1,0 +1,191 @@
+class_name Blocks
+extends RefCounted
+## Block registry.
+##
+## Blocks are plain integer ids stored in chunk data. All properties live here so
+## new block types only need an entry in DEFINITIONS and a constant.
+## Colors are original hand-picked values; no third-party texture is used.
+
+const AIR := 0
+const GRASS := 1
+const DIRT := 2
+const STONE := 3
+const WOOD := 4
+const LEAVES := 5
+const PLANKS := 6
+const COBBLESTONE := 7
+
+## Decorative (non-solid) vegetation. They are stored as block ids so they
+## generate deterministically and save with the world, but they are rendered as
+## instanced quads instead of cubes and never produce collision.
+const TALL_GRASS := 8
+const FLOWER_RED := 9
+const FLOWER_YELLOW := 10
+const FLOWER_BLUE := 11
+const BUSH := 12
+
+## Block ids the player can select in the hotbar, in hotbar order.
+const PLACEABLE := [GRASS, DIRT, STONE, WOOD, LEAVES, PLANKS, COBBLESTONE]
+
+const GRASS_TOP_COLOR := Color(0.35, 0.63, 0.28)
+const GRASS_SIDE_COLOR := Color(0.42, 0.55, 0.27)
+
+const DEFINITIONS := {
+	AIR: {
+		"id": AIR,
+		"name": "Air",
+		"solid": false,
+		"opaque": false,
+		"placeable": false,
+		"color": Color(0.0, 0.0, 0.0, 0.0),
+	},
+	GRASS: {
+		"id": GRASS,
+		"name": "Grass",
+		"solid": true,
+		"opaque": true,
+		"placeable": true,
+		"color": GRASS_TOP_COLOR,
+	},
+	DIRT: {
+		"id": DIRT,
+		"name": "Dirt",
+		"solid": true,
+		"opaque": true,
+		"placeable": true,
+		"color": Color(0.47, 0.35, 0.23),
+	},
+	STONE: {
+		"id": STONE,
+		"name": "Stone",
+		"solid": true,
+		"opaque": true,
+		"placeable": true,
+		"color": Color(0.52, 0.53, 0.55),
+	},
+	WOOD: {
+		"id": WOOD,
+		"name": "Wood",
+		"solid": true,
+		"opaque": true,
+		"placeable": true,
+		"color": Color(0.42, 0.30, 0.17),
+	},
+	LEAVES: {
+		"id": LEAVES,
+		"name": "Leaves",
+		"solid": true,
+		"opaque": true,
+		"placeable": true,
+		"color": Color(0.22, 0.49, 0.22),
+	},
+	PLANKS: {
+		"id": PLANKS,
+		"name": "Wooden Planks",
+		"solid": true,
+		"opaque": true,
+		"placeable": true,
+		"color": Color(0.70, 0.54, 0.32),
+	},
+	COBBLESTONE: {
+		"id": COBBLESTONE,
+		"name": "Cobblestone",
+		"solid": true,
+		"opaque": true,
+		"placeable": true,
+		"color": Color(0.44, 0.45, 0.46),
+	},
+	TALL_GRASS: {
+		"id": TALL_GRASS,
+		"name": "Tall Grass",
+		"solid": false,
+		"opaque": false,
+		"placeable": false,
+		"decoration": true,
+		"color": Color(0.31, 0.60, 0.24),
+	},
+	FLOWER_RED: {
+		"id": FLOWER_RED,
+		"name": "Red Flower",
+		"solid": false,
+		"opaque": false,
+		"placeable": false,
+		"decoration": true,
+		"color": Color(0.82, 0.28, 0.32),
+	},
+	FLOWER_YELLOW: {
+		"id": FLOWER_YELLOW,
+		"name": "Yellow Flower",
+		"solid": false,
+		"opaque": false,
+		"placeable": false,
+		"decoration": true,
+		"color": Color(0.92, 0.82, 0.35),
+	},
+	FLOWER_BLUE: {
+		"id": FLOWER_BLUE,
+		"name": "Blue Flower",
+		"solid": false,
+		"opaque": false,
+		"placeable": false,
+		"decoration": true,
+		"color": Color(0.42, 0.55, 0.88),
+	},
+	BUSH: {
+		"id": BUSH,
+		"name": "Bush",
+		"solid": false,
+		"opaque": false,
+		"placeable": false,
+		"decoration": true,
+		"color": Color(0.24, 0.47, 0.25),
+	},
+}
+
+static func is_valid(block_id: int) -> bool:
+	return DEFINITIONS.has(block_id)
+
+static func get_display_name(block_id: int) -> String:
+	if not DEFINITIONS.has(block_id):
+		return "Unknown"
+	return String(DEFINITIONS[block_id]["name"])
+
+static func is_solid(block_id: int) -> bool:
+	if not DEFINITIONS.has(block_id):
+		return false
+	return bool(DEFINITIONS[block_id]["solid"])
+
+static func is_opaque(block_id: int) -> bool:
+	if not DEFINITIONS.has(block_id):
+		return false
+	return bool(DEFINITIONS[block_id]["opaque"])
+
+## Decorations are non-solid vegetation rendered as instanced quads.
+static func is_decoration(block_id: int) -> bool:
+	if not DEFINITIONS.has(block_id):
+		return false
+	return bool(DEFINITIONS[block_id].get("decoration", false))
+
+## Air and decorations can be walked through.
+static func is_passable(block_id: int) -> bool:
+	return block_id == AIR or is_decoration(block_id)
+
+static func is_placeable(block_id: int) -> bool:
+	if not DEFINITIONS.has(block_id):
+		return false
+	return bool(DEFINITIONS[block_id]["placeable"])
+
+static func get_color(block_id: int) -> Color:
+	if not DEFINITIONS.has(block_id):
+		return Color.MAGENTA
+	return DEFINITIONS[block_id]["color"]
+
+## Grass uses a green top, dirt-ish sides and a dirt bottom for a bit of variety.
+static func get_face_color(block_id: int, face_normal: Vector3i) -> Color:
+	if block_id == GRASS:
+		if face_normal.y > 0:
+			return GRASS_TOP_COLOR
+		if face_normal.y < 0:
+			return get_color(DIRT)
+		return GRASS_SIDE_COLOR
+	return get_color(block_id)

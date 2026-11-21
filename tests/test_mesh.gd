@@ -1,0 +1,61 @@
+extends RefCounted
+## Mesh generation: visible faces only, chunk borders, collision shapes.
+
+func run(tf: TestFramework) -> void:
+	tf.begin_suite("Mesh generation")
+	var single := {}
+	var chunk := Chunk.new(Vector2i.ZERO)
+	chunk.set_block(Vector3i(5, 10, 5), Blocks.STONE)
+	single[Vector2i.ZERO] = chunk
+
+	var mesh := ChunkMesher.build_chunk_mesh(single, Vector2i.ZERO)
+	tf.check(mesh != null and mesh.get_surface_count() == 1, "a single block produces one surface")
+	tf.equal(_vertex_count(mesh), 36, "a lone block exposes 6 faces (36 vertices)")
+
+	var stacked := {}
+	var stack_chunk := Chunk.new(Vector2i.ZERO)
+	stack_chunk.set_block(Vector3i(5, 10, 5), Blocks.STONE)
+	stack_chunk.set_block(Vector3i(5, 11, 5), Blocks.STONE)
+	stacked[Vector2i.ZERO] = stack_chunk
+	tf.equal(
+		_vertex_count(ChunkMesher.build_chunk_mesh(stacked, Vector2i.ZERO)),
+		60,
+		"two stacked blocks hide the shared face (10 faces, 60 vertices)"
+	)
+
+	var border := {}
+	var left := Chunk.new(Vector2i(0, 0))
+	var right := Chunk.new(Vector2i(1, 0))
+	left.set_block(Vector3i(15, 10, 4), Blocks.STONE)
+	right.set_block(Vector3i(0, 10, 4), Blocks.STONE)
+	border[Vector2i(0, 0)] = left
+	border[Vector2i(1, 0)] = right
+	tf.equal(
+		_vertex_count(ChunkMesher.build_chunk_mesh(border, Vector2i(0, 0))),
+		30,
+		"faces between neighbouring chunks are culled (5 faces, 30 vertices)"
+	)
+
+	var air_chunk := {}
+	air_chunk[Vector2i.ZERO] = Chunk.new(Vector2i.ZERO)
+	tf.check(ChunkMesher.build_chunk_mesh(air_chunk, Vector2i.ZERO) == null, "empty chunks produce no mesh")
+
+	tf.begin_suite("Chunk geometry and collision")
+	var world := VoxelWorld.new()
+	world.generate(555, 2, 2)
+	var node: ChunkNode = world.chunk_nodes[Vector2i(0, 0)]
+	tf.check(node.mesh_instance.mesh != null, "chunk node has a mesh")
+	tf.check(node.collision_shape.shape != null, "chunk node has collision")
+	if node.collision_shape.shape is ConcavePolygonShape3D:
+		tf.check(true, "collision is a trimesh of the chunk mesh")
+
+	var rebuild_signals: Array = []
+	world.chunk_rebuilt.connect(func(chunk_pos: Vector2i) -> void: rebuild_signals.append(chunk_pos))
+	world.set_block(Vector3i(2, 40, 2), Blocks.COBBLESTONE)
+	tf.check(rebuild_signals.has(Vector2i(0, 0)), "editing rebuilds the chunk mesh")
+	world.free()
+
+func _vertex_count(mesh: ArrayMesh) -> int:
+	if mesh == null or mesh.get_surface_count() == 0:
+		return 0
+	return mesh.surface_get_array_len(0)

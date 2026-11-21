@@ -1,0 +1,412 @@
+class_name Villager
+extends CharacterBody3D
+## One autonomous villager: a blocky body, a navigation path and a controller.
+##
+## Responsibilities are deliberately split:
+##   - [VillagerModel] draws the character and its idle/walk animation;
+##   - [VoxelNavigation] validates destinations and produces bounded paths;
+##   - this node executes movement with real physics and owns state transitions;
+##   - an [NpcController] decides *where* to go (see WanderController).
+##
+## Controllers only issue high-level intentions (`move_to_cell`, `stop_moving`).
+## Every intention is validated here against authoritative world data, so a
+## future scripted or LLM controller cannot move a villager through blocks.
+##
+## The developer console is not reachable from this class: villagers have no
+## access to input, UI or console objects.
+
+signal state_changed(npc_id: String, state: int)
+signal path_failed(npc_id: String, reason: String)
+signal arrived(npc_id: String)
+
+const STATE_IDLE := 0
+const STATE_WANDERING := 1
+const STATE_INTERACTING := 2
+const STATE_BLOCKED := 3
+const STATE_NAMES := ["idle", "wandering", "interacting", "blocked"]
+
+const SPEED := 2.4
+const GRAVITY := 24.0
+const STEP_JUMP_VELOCITY := 8.0
+const WAYPOINT_RADIUS := 0.30
+const MAX_REPLANS_PER_GOAL := 2
+const STUCK_INTERVAL := 0.7
+const STUCK_MIN_TRAVEL := 0.06
+const STUCK_STRIKES := 2
+const BODY_SIZE := Vector3(0.6, 1.6, 0.6)
+
+var npc_id := ""
+var display_name := "Villager"
+var appearance: Dictionary = {}
+var world: VoxelWorld = null
+var controller: NpcController = null
+var model: VillagerModel = null
+
+var state := STATE_IDLE
+var destination := Vector3i.ZERO
+var path: Array[Vector3i] = []
+var last_failure := ""
+var replan_count := 0
+var home_cell := Vector3i.ZERO
+var debug_visible := false
+
+var _path_index := 0
+var _path_valid := true
+var _replan_cooldown := 0.0
+var _stuck_time := 0.0
+var _stuck_anchor := Vector3.ZERO
+var _stuck_strikes := 0
+var _dialogue_lines: Array[String] = []
+var _dialogue_index := 0
+var _rng := RandomNumberGenerator.new()
+
+func _ready() -> void:
+	_ensure_model()
+	model.set_appearance(appearance)
+	model.set_name_text(display_name)
+
+## Called by [NpcManager] right after the node enters the scene.
+func setup(
+	p_world: VoxelWorld,
+	p_id: String,
+	p_name: String,
+	p_appearance: Dictionary,
+	seed_value := 0,
+	p_home := Vector3i.ZERO
+) -> void:
+	world = p_world
+	npc_id = p_id
+	display_name = p_name
+	appearance = NpcDefinition.sanitize_appearance(p_appearance)
+	_rng.seed = seed_value
+	home_cell = p_home if p_home != Vector3i.ZERO else VoxelNavigation.cell_of(get_world_position())
+	if home_cell == Vector3i.ZERO:
+		home_cell = VoxelNavigation.cell_of(get_world_position())
+	_ensure_model()
+	model.set_appearance(appearance)
+	model.set_name_text(display_name)
+	if controller == null:
+		var wander := WanderController.new()
+		wander.setup(seed_value, home_cell)
+		controller = wander
+
+func _ensure_model() -> void:
+	if model != null and is_instance_valid(model):
+		return
+	model = VillagerModel.new()
+	model.name = "Model"
+	add_child(model)
+
+func set_controller(value: NpcController) -> void:
+	controller = value
+	if controller != null and controller.has_method("setup"):
+		controller.setup(_rng.randi(), home_cell)
+
+# ---------------------------------------------------------------------------
+# Intentions (validated actions)
+# ---------------------------------------------------------------------------
+
+## Requests a walk to a (possibly snapped) walkable cell.
+## Returns false when the destination is unreachable within the search bound.
+func move_to_cell(goal: Vector3i) -> bool:
+	if world == null or state == STATE_INTERACTING:
+		return false
+	var result := VoxelNavigation.find_path(world, get_cell(), goal)
+	replan_count = 0
+	if not bool(result["ok"]):
+		last_failure = String(result["error"])
+		return false
+	destination = result["goal"]
+	path = result["path"]
+	_path_index = 0
+	_path_valid = true
+	last_failure = ""
+	_stuck_strikes = 0
+	_stuck_time = 0.0
+	_stuck_anchor = global_position
+	if path.is_empty():
+		_set_state(STATE_IDLE)
+		destination = get_cell()
+		return true
+	_set_state(STATE_WANDERING)
+	return true
+
+func stop_moving() -> void:
+	path.clear()
+	_path_index = 0
+	_path_valid = true
+	velocity.x = 0.0
+	velocity.z = 0.0
+	if state == STATE_WANDERING:
+		_set_state(STATE_IDLE)
+
+## World position that also works before the node enters the scene tree, which
+## keeps navigation and persistence headless-testable.
+func get_world_position() -> Vector3:
+	return global_position if is_inside_tree() else position
+
+func get_cell() -> Vector3i:
+	return VoxelNavigation.cell_of(get_world_position())
+
+func is_walking() -> bool:
+	return state == STATE_WANDERING and not path.is_empty()
+
+func is_path_valid() -> bool:
+	return _path_valid
+
+## Remaining waypoints (used by the optional debug overlay).
+func get_remaining_path() -> Array[Vector3i]:
+	var remaining: Array[Vector3i] = []
+	for index in range(_path_index, path.size()):
+		remaining.append(path[index])
+	return remaining
+
+func get_state_name() -> String:
+	return STATE_NAMES[clampi(state, 0, STATE_NAMES.size() - 1)]
+
+## A world edit near the remaining route invalidates it; the villager replans
+## once instead of blindly walking into the new geometry.
+func notify_block_changed(world_pos: Vector3i) -> void:
+	if state != STATE_WANDERING or path.is_empty():
+		return
+	for index in range(_path_index, path.size()):
+		var waypoint: Vector3i = path[index]
+		if waypoint == world_pos:
+			_path_valid = false
+			return
+		if (
+			absi(waypoint.x - world_pos.x) <= 1
+			and absi(waypoint.z - world_pos.z) <= 1
+			and absi(waypoint.y - world_pos.y) <= 2
+		):
+			_path_valid = false
+			return
+
+# ---------------------------------------------------------------------------
+# Interaction
+# ---------------------------------------------------------------------------
+
+func begin_interaction(player_position: Vector3) -> String:
+	stop_moving()
+	_set_state(STATE_INTERACTING)
+	_face_towards(player_position)
+	if model != null:
+		model.animate(0.0, false, 0.0)
+	return get_dialogue_text()
+
+func end_interaction() -> void:
+	if state == STATE_INTERACTING:
+		_set_state(STATE_IDLE)
+	if controller != null:
+		controller.on_interaction_finished(self)
+
+## Scripted, data-driven line. A future dialogue controller can replace the
+## text without changing the UI (DialogueUi accepts plain strings).
+func get_dialogue_text() -> String:
+	if _dialogue_lines.is_empty():
+		return "%s nods at you." % display_name
+	var text := _dialogue_lines[_dialogue_index % _dialogue_lines.size()]
+	_dialogue_index += 1
+	return text
+
+func set_dialogue_lines(lines: Array) -> void:
+	_dialogue_lines.clear()
+	for line: Variant in lines:
+		_dialogue_lines.append(String(line))
+
+func set_debug_visible(enabled: bool) -> void:
+	debug_visible = enabled
+	if model != null:
+		model.set_name_text(_label_text())
+
+func _label_text() -> String:
+	if not debug_visible:
+		return display_name
+	return "%s [%s]" % [display_name, get_state_name()]
+
+# ---------------------------------------------------------------------------
+# Physics execution
+# ---------------------------------------------------------------------------
+
+func _physics_process(delta: float) -> void:
+	if world == null:
+		return
+
+	if not is_on_floor():
+		velocity.y -= GRAVITY * delta
+
+	if state == STATE_WANDERING:
+		_tick_walk(delta)
+	else:
+		velocity.x = move_toward(velocity.x, 0.0, SPEED * 10.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, SPEED * 10.0 * delta)
+
+	move_and_slide()
+
+	if state == STATE_WANDERING:
+		_tick_stuck(delta)
+
+func _tick_walk(delta: float) -> void:
+	if not _path_valid:
+		_replan_cooldown -= delta
+		if _replan_cooldown > 0.0:
+			velocity.x = 0.0
+			velocity.z = 0.0
+			return
+		_replan_cooldown = 0.25
+		if not _replan_current():
+			_fail("path was blocked by a world edit")
+			return
+
+	if path.is_empty() or _path_index >= path.size():
+		_arrive()
+		return
+
+	var target: Vector3i = path[_path_index]
+	var dx := float(target.x) + 0.5 - global_position.x
+	var dz := float(target.z) + 0.5 - global_position.z
+	var distance := sqrt(dx * dx + dz * dz)
+
+	if distance < WAYPOINT_RADIUS:
+		_path_index += 1
+		if _path_index >= path.size():
+			_arrive()
+			return
+		target = path[_path_index]
+		dx = float(target.x) + 0.5 - global_position.x
+		dz = float(target.z) + 0.5 - global_position.z
+		distance = sqrt(dx * dx + dz * dz)
+
+	if distance < 0.0001:
+		velocity.x = 0.0
+		velocity.z = 0.0
+		return
+
+	var direction := Vector2(dx / distance, dz / distance)
+
+	# A one-block rise is climbed with a small hop, matching what the navigation
+	# graph allowed. Headroom was validated by is_walkable().
+	if (
+		float(target.y) > global_position.y + 0.2
+		and is_on_floor()
+		and distance < 1.15
+	):
+		velocity.y = STEP_JUMP_VELOCITY
+
+	velocity.x = direction.x * SPEED
+	velocity.z = direction.y * SPEED
+	_face(direction, delta)
+
+func _tick_stuck(delta: float) -> void:
+	_stuck_time += delta
+	if _stuck_time < STUCK_INTERVAL:
+		return
+	var travelled := Vector2(
+		global_position.x - _stuck_anchor.x,
+		global_position.z - _stuck_anchor.z
+	).length()
+	_stuck_anchor = global_position
+	_stuck_time = 0.0
+	if travelled >= STUCK_MIN_TRAVEL:
+		_stuck_strikes = 0
+		return
+	_stuck_strikes += 1
+	if _stuck_strikes < STUCK_STRIKES:
+		return
+	_stuck_strikes = 0
+	if not _replan_current():
+		_fail("stuck against terrain")
+
+func _replan_current() -> bool:
+	if world == null:
+		return false
+	replan_count += 1
+	if replan_count > MAX_REPLANS_PER_GOAL:
+		return false
+	var result := VoxelNavigation.find_path(world, get_cell(), destination)
+	if not bool(result["ok"]):
+		last_failure = String(result["error"])
+		return false
+	path = result["path"]
+	_path_index = 0
+	_path_valid = true
+	if path.is_empty():
+		_arrive()
+		return true
+	return true
+
+func _arrive() -> void:
+	path.clear()
+	_path_index = 0
+	_path_valid = true
+	velocity.x = 0.0
+	velocity.z = 0.0
+	destination = get_cell()
+	_set_state(STATE_IDLE)
+	arrived.emit(npc_id)
+
+func _fail(reason: String) -> void:
+	path.clear()
+	_path_index = 0
+	last_failure = reason
+	velocity.x = 0.0
+	velocity.z = 0.0
+	_set_state(STATE_BLOCKED)
+	path_failed.emit(npc_id, reason)
+
+func _face(direction: Vector2, delta: float) -> void:
+	var target_yaw := atan2(-direction.x, -direction.y)
+	rotation.y = lerp_angle(rotation.y, target_yaw, clampf(delta * 10.0, 0.0, 1.0))
+
+func _face_towards(target_position: Vector3) -> void:
+	var here := get_world_position()
+	var dx := target_position.x - here.x
+	var dz := target_position.z - here.z
+	if absf(dx) < 0.001 and absf(dz) < 0.001:
+		return
+	rotation.y = atan2(-dx, -dz)
+
+func _set_state(value: int) -> void:
+	if state == value:
+		return
+	state = value
+	if model != null:
+		model.set_name_text(_label_text())
+	state_changed.emit(npc_id, state)
+
+func _process(delta: float) -> void:
+	if world == null:
+		return
+	if controller != null and state != STATE_INTERACTING:
+		controller.update(self, delta)
+	if model != null:
+		var horizontal_speed := Vector2(velocity.x, velocity.z).length()
+		model.animate(delta, state == STATE_WANDERING and horizontal_speed > 0.15, horizontal_speed)
+
+# ---------------------------------------------------------------------------
+# Diagnostics / persistence
+# ---------------------------------------------------------------------------
+
+func get_debug_info() -> Dictionary:
+	return {
+		"id": npc_id,
+		"name": display_name,
+		"state": get_state_name(),
+		"position": get_world_position(),
+		"destination": destination,
+		"path_length": path.size(),
+		"path_index": _path_index,
+		"path_valid": _path_valid,
+		"replans": replan_count,
+		"last_failure": last_failure,
+		"controller": controller.controller_id() if controller != null else "none",
+	}
+
+func to_save_entry() -> Dictionary:
+	return {
+		"id": npc_id,
+		"name": display_name,
+		"appearance": NpcDefinition.to_hex(appearance),
+		"position": [get_world_position().x, get_world_position().y, get_world_position().z],
+		"state": get_state_name(),
+	}

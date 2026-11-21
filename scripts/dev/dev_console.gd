@@ -1,0 +1,491 @@
+class_name DevConsole
+extends Control
+## In-game developer console opened with the backtick/tilde key.
+##
+## This is a player/developer UI feature only. It is not part of the world
+## simulation API: future NPCs and LLM agents never receive a way to run these
+## commands. The console parses text with [ConsoleCommandRegistry] and only
+## calls commands registered here; it never evaluates arbitrary code.
+
+signal opened
+signal closed
+
+const NO_SESSION := "Error: no game session is running."
+const MAX_HISTORY := 100
+
+var main: Node = null
+var registry := ConsoleCommandRegistry.new()
+var is_open := false
+
+var _panel: PanelContainer = null
+var _scroll: ScrollContainer = null
+var _output: RichTextLabel = null
+var _input_line: LineEdit = null
+var _history: Array[String] = []
+var _history_index := 0
+var _headless_vsync := true
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_build()
+	_register_commands()
+	visible = false
+
+func setup(p_main: Node) -> void:
+	main = p_main
+
+# ---------------------------------------------------------------------------
+# Open / close
+# ---------------------------------------------------------------------------
+
+func toggle() -> void:
+	if is_open:
+		close()
+	else:
+		open()
+
+func open() -> void:
+	if is_open:
+		return
+	if main != null and main.has_method("is_playing") and not bool(main.is_playing()):
+		return
+	is_open = true
+	visible = true
+	_history_index = _history.size()
+	_input_line.text = ""
+	_input_line.grab_focus()
+	opened.emit()
+
+func close() -> void:
+	if not is_open:
+		return
+	is_open = false
+	visible = false
+	_input_line.release_focus()
+	closed.emit()
+
+## Runs one console line without touching the on-screen history.
+func execute(line: String) -> String:
+	return registry.execute(line)
+
+## Runs a line and appends the echo plus the output to the scrollable history.
+func submit(line: String) -> String:
+	var trimmed := line.strip_edges()
+	if trimmed.is_empty():
+		return ""
+	if _history.is_empty() or _history[_history.size() - 1] != trimmed:
+		_history.append(trimmed)
+		if _history.size() > MAX_HISTORY:
+			_history.pop_front()
+	_history_index = _history.size()
+	_append_line("> " + trimmed)
+	var output := execute(trimmed)
+	if output != "":
+		_append_output(output)
+	return output
+
+func clear_history() -> void:
+	if _output != null:
+		_output.clear()
+
+func get_output_text() -> String:
+	if _output == null:
+		return ""
+	return _output.get_parsed_text()
+
+func is_using_mouse() -> bool:
+	return is_open
+
+# ---------------------------------------------------------------------------
+# Input
+# ---------------------------------------------------------------------------
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.physical_keycode == KEY_QUOTELEFT:
+			if is_open or _can_open():
+				toggle()
+				get_viewport().set_input_as_handled()
+			return
+		if is_open and event.keycode == KEY_ESCAPE:
+			close()
+			get_viewport().set_input_as_handled()
+
+func _can_open() -> bool:
+	if main == null:
+		return false
+	if main.has_method("is_playing"):
+		return bool(main.is_playing())
+	return true
+
+func _on_submitted(text: String) -> void:
+	_input_line.text = ""
+	submit(text)
+	_input_line.grab_focus()
+
+func _on_input_gui_input(event: InputEvent) -> void:
+	if not (event is InputEventKey) or not event.pressed or event.echo:
+		return
+	if event.keycode == KEY_UP:
+		_recall_history(-1)
+		accept_event()
+	elif event.keycode == KEY_DOWN:
+		_recall_history(1)
+		accept_event()
+
+func _recall_history(direction: int) -> void:
+	if _history.is_empty():
+		return
+	_history_index = clampi(_history_index + direction, 0, _history.size())
+	if _history_index >= _history.size():
+		_input_line.text = ""
+	else:
+		_input_line.text = _history[_history_index]
+		_input_line.caret_column = _input_line.text.length()
+
+# ---------------------------------------------------------------------------
+# Output
+# ---------------------------------------------------------------------------
+
+func _append_line(text: String) -> void:
+	if _output == null:
+		return
+	_output.append_text(_escape(text) + "\n")
+	_scroll_to_bottom()
+
+func _append_output(text: String) -> void:
+	if _output == null:
+		return
+	for line: String in text.split("\n"):
+		if line.begins_with("Error"):
+			_output.append_text("[color=#ff9d9d]%s[/color]\n" % _escape(line))
+		else:
+			_output.append_text(_escape(line) + "\n")
+	_scroll_to_bottom()
+
+func _escape(text: String) -> String:
+	return text.replace("[", "[lb]")
+
+func _scroll_to_bottom() -> void:
+	# Layout is updated at the end of the frame, so defer the scroll.
+	call_deferred("_apply_scroll_bottom")
+
+func _apply_scroll_bottom() -> void:
+	if _scroll == null:
+		return
+	_scroll.scroll_vertical = int(_scroll.get_v_scroll_bar().max_value)
+
+# ---------------------------------------------------------------------------
+# Commands (UI-level handlers; validation lives in the registry / PlayerSafety)
+# ---------------------------------------------------------------------------
+
+func _register_commands() -> void:
+	registry.register("help", "help", "List available commands", 0, 0, _cmd_help)
+	registry.register("pos", "pos", "Show the player position", 0, 0, _cmd_pos)
+	registry.register("tp", "tp x y z", "Teleport the player", 3, 3, _cmd_tp)
+	registry.register("unstuck", "unstuck", "Move to a nearby safe position", 0, 0, _cmd_unstuck)
+	registry.register("spawn", "spawn", "Return to the world spawn", 0, 0, _cmd_spawn)
+	registry.register("fps", "fps", "Show FPS, FPS cap and V-Sync", 0, 0, _cmd_fps)
+	registry.register("vsync", "vsync on|off", "Enable or disable V-Sync", 1, 1, _cmd_vsync)
+	registry.register("fps_limit", "fps_limit N", "Set the FPS cap (0 = uncapped)", 1, 1, _cmd_fps_limit)
+	registry.register("chunks", "chunks", "Show chunk count and world size", 0, 0, _cmd_chunks)
+	registry.register("seed", "seed", "Show the world seed", 0, 0, _cmd_seed)
+	registry.register("edit_stats", "edit_stats", "Show recent block-edit timings", 0, 0, _cmd_edit_stats)
+	registry.register("viewmodel", "viewmodel on|off", "Show or hide the first-person arm", 1, 1, _cmd_viewmodel)
+	registry.register("npcs", "npcs", "List active villagers and their states", 0, 0, _cmd_npcs)
+	registry.register("npc_info", "npc_info ID", "Inspect one villager", 1, 1, _cmd_npc_info)
+	registry.register("npc_debug", "npc_debug on|off", "Toggle villager navigation diagnostics", 1, 1, _cmd_npc_debug)
+	registry.register("npc_spawn", "npc_spawn", "Spawn a villager near the player", 0, 0, _cmd_npc_spawn)
+	registry.register("visuals", "visuals on|off", "Toggle optional sky and sun polish", 1, 1, _cmd_visuals)
+	registry.register("save", "save", "Save the world", 0, 0, _cmd_save)
+	registry.register("load", "load", "Reload the saved world", 0, 0, _cmd_load)
+	registry.register("clear", "clear", "Clear the console output", 0, 0, _cmd_clear)
+
+func _cmd_help(_args: PackedStringArray) -> String:
+	return registry.help_text()
+
+func _cmd_pos(_args: PackedStringArray) -> String:
+	var player := _player()
+	if player == null:
+		return NO_SESSION
+	var position: Vector3 = player.global_position
+	return "Position: %.2f, %.2f, %.2f" % [position.x, position.y, position.z]
+
+func _cmd_tp(args: PackedStringArray) -> String:
+	var player := _player()
+	var world := _world()
+	if player == null or world == null:
+		return NO_SESSION
+
+	var values: Array[float] = []
+	for arg: String in args:
+		var parsed := ConsoleCommandRegistry.parse_number(arg)
+		if not parsed["ok"]:
+			return "Error: " + String(parsed["error"])
+		values.append(float(parsed["value"]))
+
+	var result := PlayerSafety.resolve_teleport(world, Vector3(values[0], values[1], values[2]), _body_size())
+	if not result["ok"]:
+		return "Error: " + String(result["error"])
+
+	player.teleport_to(result["position"])
+	var text := "Teleported to %.2f, %.2f, %.2f." % [
+		result["position"].x, result["position"].y, result["position"].z
+	]
+	if bool(result["adjusted"]):
+		text += " That spot was solid, so the nearest safe position was used."
+	return text
+
+func _cmd_unstuck(_args: PackedStringArray) -> String:
+	var player := _player()
+	var world := _world()
+	if player == null or world == null:
+		return NO_SESSION
+
+	var feet: Vector3 = player.global_position
+	var size := _body_size()
+	if PlayerSafety.is_safe_standing_position(world, feet, size):
+		return "Already standing safely at %.2f, %.2f, %.2f." % [feet.x, feet.y, feet.z]
+
+	var found := PlayerSafety.find_safe_position(world, feet, size, 8, 8)
+	if not found["ok"]:
+		return "Error: " + String(found["error"])
+
+	player.teleport_to(found["position"])
+	var spot: Vector3 = found["position"]
+	return "Moved to a safe spot at %.2f, %.2f, %.2f." % [spot.x, spot.y, spot.z]
+
+func _cmd_spawn(_args: PackedStringArray) -> String:
+	var player := _player()
+	var world := _world()
+	if player == null or world == null:
+		return NO_SESSION
+	player.teleport_to(world.spawn_position)
+	return "Returned to the world spawn."
+
+func _cmd_fps(_args: PackedStringArray) -> String:
+	var cap := Engine.max_fps
+	return "FPS: %d   cap: %s   vsync: %s" % [
+		Engine.get_frames_per_second(),
+		"uncapped" if cap == 0 else str(cap),
+		_vsync_state(),
+	]
+
+func _cmd_vsync(args: PackedStringArray) -> String:
+	var mode := String(args[0]).to_lower()
+	if mode != "on" and mode != "off":
+		return "Error: usage: vsync on|off"
+	var enabled := mode == "on"
+	if DisplayServer.get_name() == "headless":
+		_headless_vsync = enabled
+		return "VSync %s (headless; no window to apply it to)." % ("on" if enabled else "off")
+	DisplayServer.window_set_vsync_mode(
+		DisplayServer.VSYNC_ENABLED if enabled else DisplayServer.VSYNC_DISABLED
+	)
+	return "VSync %s." % _vsync_state()
+
+func _cmd_fps_limit(args: PackedStringArray) -> String:
+	var text := String(args[0]).strip_edges()
+	if not text.is_valid_int():
+		return "Error: fps_limit expects a whole number (0 = uncapped)"
+	var cap := text.to_int()
+	if cap < 0 or cap > 10000:
+		return "Error: fps_limit must be between 0 and 10000"
+	Engine.max_fps = cap
+	return "FPS cap set to %s." % ("uncapped" if cap == 0 else str(cap))
+
+func _cmd_chunks(_args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	var state: Dictionary = world.get_world_state()
+	return "Chunks: %d (%dx%d), world %dx%d blocks, height %d, %d modified." % [
+		int(state["chunks_loaded"]),
+		int(state["chunks_x"]),
+		int(state["chunks_z"]),
+		int(state["chunks_x"]) * int(state["chunk_size"]),
+		int(state["chunks_z"]) * int(state["chunk_size"]),
+		int(state["height"]),
+		int(state["chunks_modified"]),
+	]
+
+func _cmd_seed(_args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	return "World seed: %d" % world.world_seed
+
+func _cmd_edit_stats(_args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	return world.edit_profiler.report()
+
+func _cmd_viewmodel(args: PackedStringArray) -> String:
+	var mode := String(args[0]).to_lower()
+	if mode != "on" and mode != "off":
+		return "Error: usage: viewmodel on|off"
+	var player := _player()
+	if player == null:
+		return NO_SESSION
+	player.set_viewmodel_visible(mode == "on")
+	return "Viewmodel %s." % mode
+
+func _cmd_npcs(_args: PackedStringArray) -> String:
+	var manager := _manager()
+	if manager == null:
+		return NO_SESSION
+	return manager.list_report()
+
+func _cmd_npc_info(args: PackedStringArray) -> String:
+	var manager := _manager()
+	if manager == null:
+		return NO_SESSION
+	return manager.info_report(String(args[0]))
+
+func _cmd_npc_debug(args: PackedStringArray) -> String:
+	var mode := String(args[0]).to_lower()
+	if mode != "on" and mode != "off":
+		return "Error: usage: npc_debug on|off"
+	var manager := _manager()
+	if manager == null:
+		return NO_SESSION
+	manager.set_debug(mode == "on")
+	return "Villager navigation debug %s." % mode
+
+func _cmd_npc_spawn(_args: PackedStringArray) -> String:
+	var manager := _manager()
+	var player := _player()
+	if manager == null or player == null:
+		return NO_SESSION
+	var result: Dictionary = manager.spawn_extra(player.global_position + Vector3(2.0, 0.0, 0.0))
+	if not bool(result["ok"]):
+		return "Error: " + String(result["error"])
+	var villager: Villager = result["villager"]
+	return "Spawned %s (%s) nearby." % [villager.display_name, villager.npc_id]
+
+func _cmd_visuals(args: PackedStringArray) -> String:
+	var mode := String(args[0]).to_lower()
+	if mode != "on" and mode != "off":
+		return "Error: usage: visuals on|off"
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	world.set_enhanced_visuals(mode == "on")
+	return "Visual enhancements %s." % mode
+
+func _cmd_save(_args: PackedStringArray) -> String:
+	if main == null:
+		return NO_SESSION
+	var error: String = main.save_world()
+	if error != "":
+		return "Error: save failed: %s" % error
+	return "World saved."
+
+func _cmd_load(_args: PackedStringArray) -> String:
+	if main == null:
+		return NO_SESSION
+	var error: String = main.reload_world()
+	if error != "":
+		return "Error: load failed: %s" % error
+	return "World reloaded from save."
+
+func _cmd_clear(_args: PackedStringArray) -> String:
+	clear_history()
+	return ""
+
+func _player() -> Node:
+	if main == null:
+		return null
+	var node: Node = main.player
+	if node == null or not is_instance_valid(node):
+		return null
+	return node
+
+func _world() -> VoxelWorld:
+	if main == null:
+		return null
+	var node: VoxelWorld = main.world
+	if node == null or not is_instance_valid(node):
+		return null
+	return node
+
+func _manager() -> NpcManager:
+	if main == null:
+		return null
+	var node: NpcManager = main.npc_manager
+	if node == null or not is_instance_valid(node):
+		return null
+	return node
+
+func _body_size() -> Vector3:
+	var player := _player()
+	if player != null and player.has_method("get_body_size"):
+		return player.get_body_size()
+	return PlayerSafety.DEFAULT_BODY_SIZE
+
+func _vsync_state() -> String:
+	if DisplayServer.get_name() == "headless":
+		return "on" if _headless_vsync else "off"
+	match DisplayServer.window_get_vsync_mode():
+		DisplayServer.VSYNC_ENABLED:
+			return "on"
+		DisplayServer.VSYNC_DISABLED:
+			return "off"
+		_:
+			return "adaptive"
+
+# ---------------------------------------------------------------------------
+# Layout
+# ---------------------------------------------------------------------------
+
+func _build() -> void:
+	_panel = PanelContainer.new()
+	_panel.name = "ConsolePanel"
+	_panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_panel.offset_left = 24.0
+	_panel.offset_right = -24.0
+	_panel.offset_top = 20.0
+	_panel.offset_bottom = 356.0
+	_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.03, 0.04, 0.05, 0.9)
+	style.set_border_width_all(1)
+	style.border_color = Color(0.6, 0.7, 0.8, 0.55)
+	style.set_corner_radius_all(4)
+	style.set_content_margin_all(10)
+	_panel.add_theme_stylebox_override("panel", style)
+	add_child(_panel)
+
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 6)
+	_panel.add_child(column)
+
+	var title := Label.new()
+	title.text = "Developer console — ` closes — Up/Down recall history"
+	title.add_theme_font_size_override("font_size", 13)
+	title.add_theme_color_override("font_color", Color(0.75, 0.8, 0.85))
+	column.add_child(title)
+
+	_scroll = ScrollContainer.new()
+	_scroll.custom_minimum_size = Vector2(0, 272)
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(_scroll)
+
+	_output = RichTextLabel.new()
+	_output.bbcode_enabled = true
+	_output.fit_content = true
+	_output.scroll_active = false
+	_output.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_output.custom_minimum_size = Vector2(0, 260)
+	_scroll.add_child(_output)
+
+	_input_line = LineEdit.new()
+	_input_line.placeholder_text = "Command (help lists commands)"
+	_input_line.custom_minimum_size = Vector2(0, 32)
+	_input_line.text_submitted.connect(_on_submitted)
+	_input_line.gui_input.connect(_on_input_gui_input)
+	column.add_child(_input_line)

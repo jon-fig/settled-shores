@@ -1,0 +1,29 @@
+# Godot 4 caches and generated files
+.godot/
+.import/
+*.translation
+
+# Exported builds
+build/
+dist/
+export_presets.cfg
+*.exe
+*.pck
+*.zip
+
+# Local tooling (engine downloads used for testing)
+tools/
+
+# Local user data / save files (saves live in user://, never in the repo)
+saves/
+*.save
+*.bak
+
+# Editor / OS noise
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Manual render-check output
+tests/render_check.png

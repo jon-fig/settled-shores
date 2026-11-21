@@ -1,0 +1,542 @@
+class_name VoxelWorld
+extends Node3D
+## Authoritative voxel world state and the only writer of block data.
+##
+## Rendering and collision are derived from this data: set_block()/set_blocks()
+## update the chunk, rebuild the affected meshes (plus any neighbouring chunk
+## whose border faces changed) and emit signals. Nothing else may mutate chunks.
+##
+## Public operations are intentionally usable by future AI villagers:
+##   get_block(position), set_block(position, block_id), remove_block(position),
+##   is_walkable(position), get_world_state(), place_structure(template, origin)
+
+signal block_changed(world_pos: Vector3i, block_id: int)
+signal chunk_rebuilt(chunk_pos: Vector2i)
+signal structure_placed(template_id: String, origin: Vector3i)
+
+const CHUNK_SIZE := WorldConfig.CHUNK_SIZE
+const WORLD_HEIGHT := WorldConfig.WORLD_HEIGHT
+
+var world_seed: int = 0
+var chunks_x: int = WorldConfig.DEFAULT_CHUNKS_X
+var chunks_z: int = WorldConfig.DEFAULT_CHUNKS_Z
+var spawn_position: Vector3 = Vector3(8.5, 30.0, 8.5)
+
+## Vector2i chunk position -> Chunk (data)
+var chunks: Dictionary = {}
+## Vector2i chunk position -> ChunkNode (rendering + collision)
+var chunk_nodes: Dictionary = {}
+
+var _material: StandardMaterial3D = null
+var _environment_node: WorldEnvironment = null
+var _sun: DirectionalLight3D = null
+## Optional sky/sun polish. Terrain and characters are unshaded, so this costs
+## no shadow or lighting work on blocks; `visuals off` restores the flat colour
+## sky and hides the sun for low-end machines.
+var _enhanced_visuals := true
+
+## Rolling timings of the most recent block edits (see `edit_stats`).
+var edit_profiler := EditProfiler.new()
+
+func _ready() -> void:
+	_ensure_environment()
+
+# ---------------------------------------------------------------------------
+# Setup
+# ---------------------------------------------------------------------------
+
+func _ensure_environment() -> void:
+	if _material == null:
+		_material = StandardMaterial3D.new()
+		_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_material.vertex_color_use_as_albedo = true
+		_material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+		# Double-sided: internal faces are already culled by the mesher, and
+		# disabling back-face culling removes hairline sky slivers where a top
+		# face meets a side face at block corners on some rasterizers.
+		_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_material.disable_receive_shadows = true
+
+	if _environment_node == null:
+		var environment := Environment.new()
+		environment.background_mode = Environment.BG_COLOR
+		environment.background_color = Color(0.53, 0.71, 0.92)
+		environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		environment.ambient_light_color = Color(0.62, 0.70, 0.80)
+		environment.ambient_light_energy = 0.9
+		_environment_node = WorldEnvironment.new()
+		_environment_node.name = "Environment"
+		_environment_node.environment = environment
+		add_child(_environment_node)
+
+		# The sky needs a directional light to place a sun; shadows stay off.
+		_sun = DirectionalLight3D.new()
+		_sun.name = "Sun"
+		_sun.rotation_degrees = Vector3(-52.0, 38.0, 0.0)
+		_sun.light_energy = 0.55
+		_sun.light_color = Color(1.0, 0.96, 0.88)
+		_sun.shadow_enabled = false
+		_sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
+		add_child(_sun)
+
+	_apply_visuals()
+
+## Toggles the optional sky/sun treatment. Everything gameplay-related is
+## unaffected; only the environment background and sun visibility change.
+func set_enhanced_visuals(enabled: bool) -> void:
+	_enhanced_visuals = enabled
+	_ensure_environment()
+
+func get_enhanced_visuals() -> bool:
+	return _enhanced_visuals
+
+func _apply_visuals() -> void:
+	if _environment_node == null or _environment_node.environment == null:
+		return
+	var environment := _environment_node.environment
+	if _enhanced_visuals:
+		var sky_material := ProceduralSkyMaterial.new()
+		sky_material.sky_top_color = Color(0.25, 0.45, 0.78)
+		sky_material.sky_horizon_color = Color(0.71, 0.83, 0.94)
+		sky_material.sky_curve = 0.12
+		sky_material.ground_bottom_color = Color(0.28, 0.40, 0.28)
+		sky_material.ground_horizon_color = Color(0.56, 0.68, 0.60)
+		sky_material.sun_angle_max = 12.0
+		sky_material.sun_curve = 0.1
+		var sky := Sky.new()
+		sky.sky_material = sky_material
+		environment.sky = sky
+		environment.background_mode = Environment.BG_SKY
+	else:
+		environment.sky = null
+		environment.background_mode = Environment.BG_COLOR
+		environment.background_color = Color(0.53, 0.71, 0.92)
+	if _sun != null:
+		_sun.visible = _enhanced_visuals
+
+## Generates (or regenerates) the whole world from a seed.
+## [param p_rebuild] is false only for save loading, which replaces chunk data
+## first and then rebuilds everything once instead of twice.
+func generate(
+	p_seed: int,
+	p_chunks_x := WorldConfig.DEFAULT_CHUNKS_X,
+	p_chunks_z := WorldConfig.DEFAULT_CHUNKS_Z,
+	p_rebuild := true
+) -> void:
+	_ensure_environment()
+	clear()
+	world_seed = p_seed
+	chunks_x = maxi(1, p_chunks_x)
+	chunks_z = maxi(1, p_chunks_z)
+
+	for cx in range(chunks_x):
+		for cz in range(chunks_z):
+			var chunk_pos := Vector2i(cx, cz)
+			chunks[chunk_pos] = Chunk.new(chunk_pos)
+
+	spawn_position = WorldGenerator.generate(chunks, world_seed, chunks_x, chunks_z)
+
+	# Terrain generation is not a player edit: chunks start unmodified so saves
+	# only contain real edits.
+	for chunk: Chunk in chunks.values():
+		chunk.modified = false
+
+	_create_chunk_nodes()
+	if p_rebuild:
+		rebuild_all()
+
+## Drops all chunk data and rendering nodes.
+func clear() -> void:
+	for node: Node in chunk_nodes.values():
+		_destroy_node(node)
+	chunk_nodes.clear()
+	chunks.clear()
+
+func _create_chunk_nodes() -> void:
+	for chunk_pos: Vector2i in chunks.keys():
+		var node := ChunkNode.new(chunk_pos)
+		chunk_nodes[chunk_pos] = node
+		add_child(node)
+
+# ---------------------------------------------------------------------------
+# World queries
+# ---------------------------------------------------------------------------
+
+func is_inside(world_pos: Vector3i) -> bool:
+	return (
+		world_pos.x >= 0 and world_pos.x < chunks_x * CHUNK_SIZE
+		and world_pos.z >= 0 and world_pos.z < chunks_z * CHUNK_SIZE
+		and world_pos.y >= 0 and world_pos.y < WORLD_HEIGHT
+	)
+
+func has_chunk(chunk_pos: Vector2i) -> bool:
+	return chunks.has(chunk_pos)
+
+func get_chunk(chunk_pos: Vector2i) -> Chunk:
+	return chunks.get(chunk_pos)
+
+func get_chunks() -> Dictionary:
+	return chunks
+
+func get_active_chunk_count() -> int:
+	return chunk_nodes.size()
+
+## Returns the block id at a world position; air for anything out of bounds.
+func get_block(world_pos: Vector3i) -> int:
+	if not is_inside(world_pos):
+		return Blocks.AIR
+	var chunk: Chunk = chunks.get(WorldConfig.world_to_chunk(world_pos))
+	if chunk == null:
+		return Blocks.AIR
+	return chunk.get_block(WorldConfig.local_from_world(world_pos))
+
+## True when an NPC-sized entity can stand in this cell: the cell and the one
+## above it are air and the block below is solid.
+func is_walkable(world_pos: Vector3i) -> bool:
+	if not is_inside(world_pos):
+		return false
+	if not is_inside(world_pos + Vector3i.UP):
+		return false
+	# Decorations (grass, flowers, bushes) are walk-through.
+	if not Blocks.is_passable(get_block(world_pos)) or not Blocks.is_passable(get_block(world_pos + Vector3i.UP)):
+		return false
+	return Blocks.is_solid(get_block(world_pos + Vector3i.DOWN))
+
+func get_world_state() -> Dictionary:
+	var modified := 0
+	var non_air := 0
+	for chunk: Chunk in chunks.values():
+		if chunk.modified:
+			modified += 1
+		non_air += chunk.get_non_air_count()
+	return {
+		"seed": world_seed,
+		"chunks_x": chunks_x,
+		"chunks_z": chunks_z,
+		"chunk_size": CHUNK_SIZE,
+		"height": WORLD_HEIGHT,
+		"chunks_loaded": chunks.size(),
+		"chunks_modified": modified,
+		"non_air_blocks": non_air,
+		"spawn": spawn_position,
+	}
+
+# ---------------------------------------------------------------------------
+# Editing
+# ---------------------------------------------------------------------------
+
+func set_block(world_pos: Vector3i, block_id: int) -> bool:
+	return set_blocks([{"position": world_pos, "block": block_id}])
+
+func remove_block(world_pos: Vector3i) -> bool:
+	return set_block(world_pos, Blocks.AIR)
+
+## Applies a batch of {"position": Vector3i, "block": int} edits atomically.
+## All edits are validated first; if any is invalid nothing is written.
+func set_blocks(edits: Array) -> bool:
+	if edits.is_empty():
+		return false
+
+	var writes: Array = []
+	var dirty: Dictionary = {}
+	for edit: Dictionary in edits:
+		var world_pos: Vector3i = edit.get("position", Vector3i.ZERO)
+		var block_id := int(edit.get("block", Blocks.AIR))
+		if not is_inside(world_pos) or not Blocks.is_valid(block_id):
+			return false
+		var chunk_pos := WorldConfig.world_to_chunk(world_pos)
+		var chunk: Chunk = chunks.get(chunk_pos)
+		if chunk == null:
+			return false
+		var local := WorldConfig.local_from_world(world_pos)
+		writes.append({"chunk": chunk, "local": local, "block": block_id, "position": world_pos})
+
+	var changed_positions: Array[Vector3i] = []
+	var changed: Array[Dictionary] = []
+	for write: Dictionary in writes:
+		var chunk: Chunk = write["chunk"]
+		var local: Vector3i = write["local"]
+		var previous := chunk.get_block(local)
+		if chunk.set_block(local, write["block"]):
+			changed_positions.append(write["position"])
+			changed.append({
+				"position": write["position"],
+				"local": local,
+				"previous": previous,
+				"block": int(write["block"]),
+			})
+
+	if changed_positions.is_empty():
+		return false
+
+	# Decorations cannot float: removing whatever supported one removes it too.
+	_remove_dangling_decorations(changed, changed_positions)
+
+	# A neighbouring chunk only needs a rebuild when the opacity of the edited
+	# border block changed (that is the only way its visible faces can change).
+	var vegetation_dirty: Dictionary = {}
+	for change: Dictionary in changed:
+		var local: Vector3i = change["local"]
+		var chunk_pos := WorldConfig.world_to_chunk(change["position"])
+		dirty[chunk_pos] = true
+		if Blocks.is_decoration(change["previous"]) or Blocks.is_decoration(change["block"]):
+			vegetation_dirty[chunk_pos] = true
+		if Blocks.is_opaque(change["previous"]) == Blocks.is_opaque(change["block"]):
+			continue
+		if local.x == 0:
+			_add_if_loaded(dirty, chunk_pos + Vector2i.LEFT)
+		elif local.x == CHUNK_SIZE - 1:
+			_add_if_loaded(dirty, chunk_pos + Vector2i.RIGHT)
+		if local.z == 0:
+			_add_if_loaded(dirty, chunk_pos + Vector2i.UP)
+		elif local.z == CHUNK_SIZE - 1:
+			_add_if_loaded(dirty, chunk_pos + Vector2i.DOWN)
+
+	var started_us := Time.get_ticks_usec()
+	var mesh_us := 0
+	var collision_us := 0
+	for chunk_pos: Vector2i in dirty.keys():
+		var timings := _rebuild_chunk(chunk_pos, vegetation_dirty.has(chunk_pos))
+		mesh_us += int(timings["mesh_us"])
+		collision_us += int(timings["collision_us"])
+	edit_profiler.record(Time.get_ticks_usec() - started_us, mesh_us, collision_us, dirty.size())
+
+	for position: Vector3i in changed_positions:
+		block_changed.emit(position, get_block(position))
+	return true
+
+## Removes decorations whose supporting block was just removed, so plants never
+## hang in the air after an edit.
+func _remove_dangling_decorations(changed: Array[Dictionary], changed_positions: Array[Vector3i]) -> void:
+	var dangling: Array[Vector3i] = []
+	for change: Dictionary in changed:
+		if Blocks.is_solid(change["block"]):
+			continue
+		var position: Vector3i = change["position"]
+		var above := position + Vector3i.UP
+		if is_inside(above) and Blocks.is_decoration(get_block(above)):
+			dangling.append(above)
+
+	for position: Vector3i in dangling:
+		var chunk: Chunk = chunks.get(WorldConfig.world_to_chunk(position))
+		if chunk == null:
+			continue
+		var local := WorldConfig.local_from_world(position)
+		var previous := chunk.get_block(local)
+		if chunk.set_block(local, Blocks.AIR):
+			changed.append({
+				"position": position,
+				"local": local,
+				"previous": previous,
+				"block": Blocks.AIR,
+			})
+			changed_positions.append(position)
+
+func _add_if_loaded(dirty: Dictionary, chunk_pos: Vector2i) -> void:
+	if chunk_nodes.has(chunk_pos):
+		dirty[chunk_pos] = true
+
+## Rebuilds one chunk's render mesh + collision (and optionally its vegetation).
+## Returns timing data.
+func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false) -> Dictionary:
+	var chunk: Chunk = chunks.get(chunk_pos)
+	var node: ChunkNode = chunk_nodes.get(chunk_pos)
+	if chunk == null or node == null:
+		return {"mesh_us": 0, "collision_us": 0}
+	var started_us := Time.get_ticks_usec()
+	var geometry := ChunkMesher.build_chunk_geometry(chunks, chunk_pos)
+	var mesh_us := Time.get_ticks_usec() - started_us
+	var timings := node.set_geometry(geometry["mesh"], _material, geometry["faces"])
+	timings["mesh_us"] = mesh_us + int(timings["mesh_us"])
+	if rebuild_vegetation:
+		var veg_started := Time.get_ticks_usec()
+		node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos))
+		timings["mesh_us"] = int(timings["mesh_us"]) + (Time.get_ticks_usec() - veg_started)
+	chunk_rebuilt.emit(chunk_pos)
+	return timings
+
+## Rebuilds every chunk including its vegetation (generation and save loading).
+func rebuild_all() -> void:
+	for chunk_pos: Vector2i in chunks.keys():
+		_rebuild_chunk(chunk_pos, true)
+
+# ---------------------------------------------------------------------------
+# Voxel ray casting (used by building tools and available to future agents)
+# ---------------------------------------------------------------------------
+
+## Amanatides & Woo voxel traversal from [param origin] along [param direction].
+## Returns {} or {position: Vector3i, normal: Vector3i, block_id: int, distance: float}.
+func raycast_blocks(origin: Vector3, direction: Vector3, max_distance: float) -> Dictionary:
+	if direction.length_squared() < 0.000001:
+		return {}
+
+	var dir := direction.normalized()
+	var cell := Vector3i(floori(origin.x), floori(origin.y), floori(origin.z))
+	var step := Vector3i(
+		1 if dir.x > 0.0 else (-1 if dir.x < 0.0 else 0),
+		1 if dir.y > 0.0 else (-1 if dir.y < 0.0 else 0),
+		1 if dir.z > 0.0 else (-1 if dir.z < 0.0 else 0)
+	)
+
+	var components := [dir.x, dir.y, dir.z]
+	var cell_components := [cell.x, cell.y, cell.z]
+	var t_max := [INF, INF, INF]
+	var t_delta := [INF, INF, INF]
+	for axis in range(3):
+		var component: float = components[axis]
+		if is_zero_approx(component):
+			continue
+		t_delta[axis] = absf(1.0 / component)
+		var fraction: float = origin[axis] - float(cell_components[axis])
+		t_max[axis] = (1.0 - fraction) / component if component > 0.0 else (-fraction) / component
+
+	var normal := Vector3i.ZERO
+	var distance := 0.0
+	var guard := 0
+	while distance <= max_distance and guard < 512:
+		guard += 1
+		var block_id := get_block(cell)
+		if block_id != Blocks.AIR:
+			return {
+				"position": cell,
+				"normal": normal,
+				"block_id": block_id,
+				"distance": distance,
+			}
+
+		var axis := 0
+		if t_max[1] < t_max[axis]:
+			axis = 1
+		if t_max[2] < t_max[axis]:
+			axis = 2
+		if t_max[axis] == INF:
+			return {}
+
+		distance = t_max[axis]
+		cell_components[axis] += step[axis]
+		t_max[axis] += t_delta[axis]
+		normal = Vector3i.ZERO
+		normal[axis] = -step[axis]
+		cell = Vector3i(cell_components[0], cell_components[1], cell_components[2])
+
+	return {}
+
+# ---------------------------------------------------------------------------
+# Structures
+# ---------------------------------------------------------------------------
+
+## Validates a structure placement without writing anything.
+func can_place_structure(template_id: String, origin: Vector3i, rotation := 0, avoid := AABB()) -> Dictionary:
+	var blocks := StructureLibrary.get_blocks(template_id, rotation)
+	if blocks.is_empty():
+		return {"ok": false, "error": "unknown structure template"}
+
+	for entry: Dictionary in blocks:
+		var world_pos: Vector3i = origin + entry["offset"]
+		if not is_inside(world_pos):
+			return {"ok": false, "error": "structure does not fit inside the world here"}
+		if avoid.has_volume() and block_intersects_aabb(world_pos, avoid):
+			return {"ok": false, "error": "structure would overlap the player"}
+
+	# The shelter is hollow, so checking its block cells is not enough: a player
+	# standing in the empty interior would otherwise build the hut around
+	# themselves and be trapped. Reject placements whose footprint the player
+	# occupies.
+	if avoid.has_volume():
+		var placed_bounds := structure_bounds(template_id, origin, rotation)
+		if placed_bounds.has_volume() and avoid.intersects(placed_bounds):
+			return {"ok": false, "error": "you are standing inside the structure footprint"}
+
+	return {"ok": true, "error": "", "cells": blocks.size()}
+
+## World-space bounding box of a structure placement (footprint + height).
+func structure_bounds(template_id: String, origin: Vector3i, rotation := 0) -> AABB:
+	var local_bounds := StructureLibrary.get_bounds(template_id, rotation)
+	return AABB(local_bounds.position + Vector3(origin), local_bounds.size)
+
+## Places a structure using the same set_blocks() API as manual edits.
+## Returns {ok: bool, error: String, cells: int}.
+func place_structure(template_id: String, origin: Vector3i, rotation := 0, avoid := AABB()) -> Dictionary:
+	var check := can_place_structure(template_id, origin, rotation, avoid)
+	if not check["ok"]:
+		return check
+
+	var edits: Array = []
+	for entry: Dictionary in StructureLibrary.get_blocks(template_id, rotation):
+		edits.append({"position": origin + entry["offset"], "block": entry["block"]})
+
+	if not set_blocks(edits):
+		return {"ok": false, "error": "could not write the structure blocks", "cells": 0}
+
+	structure_placed.emit(template_id, origin)
+	return {"ok": true, "error": "", "cells": edits.size()}
+
+func block_intersects_aabb(world_pos: Vector3i, box: AABB) -> bool:
+	return VoxelWorld.block_overlaps(world_pos, box)
+
+static func block_overlaps(world_pos: Vector3i, box: AABB) -> bool:
+	var block_min := Vector3(world_pos)
+	var block_max := block_min + Vector3.ONE
+	return (
+		block_max.x > box.position.x and block_min.x < box.end.x
+		and block_max.y > box.position.y and block_min.y < box.end.y
+		and block_max.z > box.position.z and block_min.z < box.end.z
+	)
+
+# ---------------------------------------------------------------------------
+# Persistence helpers (format and IO live in SaveManager)
+# ---------------------------------------------------------------------------
+
+func to_save_data(player_position: Vector3, player_look: Vector2) -> Dictionary:
+	return SaveManager.build_payload(
+		world_seed, chunks_x, chunks_z, spawn_position, player_position, player_look, chunks
+	)
+
+## Validates the payload first, so a rejected save never mutates the world.
+func apply_save_data(payload: Dictionary) -> String:
+	var validation_error := SaveManager.validate_payload(payload)
+	if validation_error != "":
+		return validation_error
+
+	var decoded := SaveManager.decode_chunks(payload)
+	if not decoded["ok"]:
+		return String(decoded["error"])
+
+	var loaded: Dictionary = decoded["chunks"]
+	for chunk_pos: Vector2i in loaded.keys():
+		var chunk_index: Vector2i = chunk_pos
+		if chunk_index.x < 0 or chunk_index.x >= int(payload["chunks_x"]):
+			return "save contains a chunk outside the world"
+		if chunk_index.y < 0 or chunk_index.y >= int(payload["chunks_z"]):
+			return "save contains a chunk outside the world"
+
+	# Skip the first build: loaded chunks are swapped in below and rebuilt once.
+	generate(int(payload["seed"]), int(payload["chunks_x"]), int(payload["chunks_z"]), false)
+
+	for chunk_pos: Vector2i in loaded.keys():
+		var chunk: Chunk = chunks.get(chunk_pos)
+		if chunk == null:
+			continue
+		chunk.replace_all(loaded[chunk_pos])
+
+	if payload.has("spawn"):
+		spawn_position = _vector3_from_array(payload["spawn"], spawn_position)
+
+	rebuild_all()
+	return ""
+
+static func _vector3_from_array(values: Array, fallback: Vector3) -> Vector3:
+	if values.size() < 3:
+		return fallback
+	return Vector3(float(values[0]), float(values[1]), float(values[2]))
+
+static func _destroy_node(node: Node) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	if node.is_inside_tree():
+		node.queue_free()
+		return
+	var parent := node.get_parent()
+	if parent != null:
+		parent.remove_child(node)
+	node.free()

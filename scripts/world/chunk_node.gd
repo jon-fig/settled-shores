@@ -1,0 +1,88 @@
+class_name ChunkNode
+extends Node3D
+## Scene representation of one chunk: a single MeshInstance3D plus a single
+## StaticBody3D. There is never one node per block.
+##
+## Decorative vegetation is drawn with one MultiMeshInstance3D per plant type
+## (created on demand), so even a densely decorated chunk costs a couple of draw
+## calls and no collision bodies.
+
+var chunk_pos: Vector2i
+var mesh_instance: MeshInstance3D
+var static_body: StaticBody3D
+var collision_shape: CollisionShape3D
+
+var _vegetation_nodes: Dictionary = {}
+
+func _init(p_chunk_pos: Vector2i = Vector2i.ZERO) -> void:
+	chunk_pos = p_chunk_pos
+	name = "Chunk_%d_%d" % [chunk_pos.x, chunk_pos.y]
+
+	mesh_instance = MeshInstance3D.new()
+	mesh_instance.name = "Mesh"
+	mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mesh_instance)
+
+	static_body = StaticBody3D.new()
+	static_body.name = "Collision"
+	static_body.collision_layer = 1
+	static_body.collision_mask = 0
+	add_child(static_body)
+
+	collision_shape = CollisionShape3D.new()
+	collision_shape.name = "Shape"
+	static_body.add_child(collision_shape)
+
+## Swaps in freshly generated geometry. A null/empty mesh means "all air".
+## [param faces] is the triangle list from the mesher; passing it avoids
+## extracting the vertex data from the mesh again for the collision shape.
+## Returns timing data so the world can report edit costs without extra clocks.
+func set_geometry(mesh: ArrayMesh, material: Material, faces := PackedVector3Array()) -> Dictionary:
+	var started := Time.get_ticks_usec()
+	mesh_instance.mesh = mesh
+	mesh_instance.material_override = material
+	var mesh_us := Time.get_ticks_usec() - started
+
+	started = Time.get_ticks_usec()
+	if faces.size() >= 3:
+		var shape := ConcavePolygonShape3D.new()
+		shape.set_faces(faces)
+		collision_shape.shape = shape
+	elif mesh == null or mesh.get_surface_count() == 0:
+		collision_shape.shape = null
+	else:
+		collision_shape.shape = mesh.create_trimesh_shape()
+	var collision_us := Time.get_ticks_usec() - started
+	return {"mesh_us": mesh_us, "collision_us": collision_us}
+
+## Replaces the chunk's decorative vegetation. [param multimeshes] maps block
+## ids to MultiMesh instances; types that are absent are hidden.
+func set_vegetation(multimeshes: Dictionary) -> void:
+	for block_id: int in _vegetation_nodes.keys():
+		if multimeshes.has(block_id):
+			continue
+		var stale: MultiMeshInstance3D = _vegetation_nodes[block_id]
+		stale.multimesh = null
+		stale.visible = false
+
+	for block_id: int in multimeshes.keys():
+		var node: MultiMeshInstance3D = _vegetation_nodes.get(block_id)
+		if node == null:
+			node = MultiMeshInstance3D.new()
+			node.name = "Vegetation_%d" % block_id
+			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			node.material_override = Vegetation.material_for(block_id)
+			add_child(node)
+			_vegetation_nodes[block_id] = node
+		node.multimesh = multimeshes[block_id]
+		node.visible = true
+
+func get_vegetation_node(block_id: int) -> MultiMeshInstance3D:
+	return _vegetation_nodes.get(block_id)
+
+func clear_geometry() -> void:
+	mesh_instance.mesh = null
+	collision_shape.shape = null
+	for node: MultiMeshInstance3D in _vegetation_nodes.values():
+		node.multimesh = null
+		node.visible = false
