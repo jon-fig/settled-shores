@@ -42,7 +42,7 @@ func command_names() -> Array[String]:
 
 ## Parses a line into {ok, name, args, error}. Never runs anything.
 func parse(input: String) -> Dictionary:
-	var trimmed := input.strip_edges()
+	var trimmed := input.strip_edges().trim_prefix("/")
 	if trimmed.is_empty():
 		return {"ok": false, "error": "type a command (try \"help\")"}
 
@@ -76,7 +76,12 @@ func execute(input: String) -> String:
 		return ""
 	return String(result)
 
-func help_text() -> String:
+func help_text(topic := "") -> String:
+	if topic != "":
+		var key := topic.to_lower().trim_prefix("/")
+		if not _commands.has(key):
+			return "Error: unknown command '%s'." % topic
+		return "%s\nUsage: %s" % [_commands[key].description, _commands[key].usage]
 	var lines: Array[String] = ["Commands:"]
 	for name: String in command_names():
 		var command: Dictionary = _commands[name]

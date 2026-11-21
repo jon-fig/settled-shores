@@ -17,13 +17,15 @@ func _ready() -> void:
 		return
 
 	var main = packed.instantiate()
+	var save_path := "user://test_console_save.json"
+	var display_path := "user://test_display_%d.cfg" % OS.get_process_id()
+	main.save_path = save_path
+	main.display = DisplaySettings.new(display_path)
 	get_tree().root.add_child(main)
 	tf.check(main.hud != null and main.menu != null, "HUD and menu are created")
 	tf.check(main.dev_console != null, "developer console is created")
 
-	var save_path := "user://test_console_save.json"
 	_cleanup([save_path, save_path + ".bak", save_path + ".tmp"])
-	main.save_path = save_path
 
 	main.start_new_game(1234)
 	tf.check(main.world != null, "game session created")
@@ -47,11 +49,13 @@ func _ready() -> void:
 	_console_checks(tf, main)
 	_input_isolation_checks(tf, main)
 	await _villager_checks(tf, main)
+	await preload("res://tests/survival_smoke.gd").new().run(tf, main)
 
 	main.dev_console.close()
 	get_tree().root.remove_child(main)
 	main.free()
 	_cleanup([
+		display_path,
 		save_path, save_path + ".bak", save_path + ".tmp",
 		"user://test_console_blocked.json",
 		"user://test_console_blocked.json.bak",
@@ -149,6 +153,7 @@ func _console_checks(tf: TestFramework, main) -> void:
 	tf.check(console.execute("npc_info missing").begins_with("Error"), "npc_info rejects unknown ids")
 	tf.check(console.execute("npc_debug on").contains("on"), "npc_debug can be enabled")
 	tf.check(main.npc_manager.debug_enabled, "npc debug flag reaches the manager")
+	tf.check(main.npc_manager._debug_mesh.mesh == null, "idle villagers need no debug line mesh")
 	tf.check(console.execute("npc_debug off").contains("off"), "npc_debug can be disabled")
 	tf.check(not main.npc_manager.debug_enabled, "npc debug flag clears")
 	tf.check(console.execute("npc_debug maybe").begins_with("Error"), "npc_debug requires on or off")

@@ -181,7 +181,11 @@ func _apply_scroll_bottom() -> void:
 # ---------------------------------------------------------------------------
 
 func _register_commands() -> void:
-	registry.register("help", "help", "List available commands", 0, 0, _cmd_help)
+	registry.register("help", "help [COMMAND]", "List commands or show usage for one command", 0, 1, _cmd_help)
+	registry.register("time", "time [set HH:MM]", "Show the world clock or set its time of day", 0, 2, _cmd_time)
+	registry.register("day_length", "day_length [SECONDS]", "Show or set real seconds per simulated day", 0, 1, _cmd_day_length)
+	registry.register("mode", "mode survival|creative", "Choose player gathering or free building", 1, 1, _cmd_mode)
+	registry.register("display", "display [windowed|fullscreen|borderless]", "Show or save the display mode", 0, 1, _cmd_display)
 	registry.register("pos", "pos", "Show the player position", 0, 0, _cmd_pos)
 	registry.register("tp", "tp x y z", "Teleport the player", 3, 3, _cmd_tp)
 	registry.register("unstuck", "unstuck", "Move to a nearby safe position", 0, 0, _cmd_unstuck)
@@ -202,8 +206,53 @@ func _register_commands() -> void:
 	registry.register("load", "load", "Reload the saved world", 0, 0, _cmd_load)
 	registry.register("clear", "clear", "Clear the console output", 0, 0, _cmd_clear)
 
-func _cmd_help(_args: PackedStringArray) -> String:
-	return registry.help_text()
+func _cmd_help(args: PackedStringArray) -> String:
+	return registry.help_text(args[0] if not args.is_empty() else "")
+
+func _cmd_time(args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	if not args.is_empty():
+		if args.size() != 2 or args[0].to_lower() != "set":
+			return "Error: usage: time set HH:MM"
+		var parts := args[1].split(":")
+		if parts.size() != 2 or not parts[0].is_valid_int() or not parts[1].is_valid_int():
+			return "Error: expected HH:MM."
+		if not world.clock.set_time(int(parts[0]), int(parts[1])):
+			return "Error: time must be 00:00–23:59."
+		world.update_daylight()
+		main.hud.refresh_stats()
+	return world.clock.label()
+
+func _cmd_day_length(args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	if not args.is_empty():
+		var number := ConsoleCommandRegistry.parse_number(args[0])
+		if not number.ok or number.value < 1 or number.value > 86400:
+			return "Error: expected 1–86400 seconds."
+		world.clock.day_seconds = number.value
+	return "Day length: %.1f seconds." % world.clock.day_seconds
+
+func _cmd_mode(args: PackedStringArray) -> String:
+	if _player() == null:
+		return NO_SESSION
+	var mode := args[0].to_lower()
+	if mode not in ["survival", "creative"]:
+		return "Error: usage: mode survival|creative"
+	_player().set_survival_mode(mode == "survival")
+	return "Player mode: %s." % mode
+
+func _cmd_display(args: PackedStringArray) -> String:
+	if main == null:
+		return NO_SESSION
+	if not args.is_empty():
+		var error: String = main.change_display(args[0].to_lower())
+		if error != "":
+			return "Error: " + error
+	return "Display: %s." % main.display.selected
 
 func _cmd_pos(_args: PackedStringArray) -> String:
 	var player := _player()
@@ -244,11 +293,11 @@ func _cmd_unstuck(_args: PackedStringArray) -> String:
 		return NO_SESSION
 
 	var feet: Vector3 = player.global_position
-	var size := _body_size()
-	if PlayerSafety.is_safe_standing_position(world, feet, size):
+	var size := Player.BODY_SIZE
+	if PlayerSafety.is_safe_standing_position(world, feet, size) and PlayerSafety.has_exit(world, feet):
 		return "Already standing safely at %.2f, %.2f, %.2f." % [feet.x, feet.y, feet.z]
 
-	var found := PlayerSafety.find_safe_position(world, feet, size, 8, 8)
+	var found := PlayerSafety.find_safe_position(world, feet, size, 8, 8, true)
 	if not found["ok"]:
 		return "Error: " + String(found["error"])
 
@@ -261,7 +310,8 @@ func _cmd_spawn(_args: PackedStringArray) -> String:
 	var world := _world()
 	if player == null or world == null:
 		return NO_SESSION
-	player.teleport_to(world.spawn_position)
+	if not player.return_to_spawn():
+		return "Error: no safe position near the world spawn."
 	return "Returned to the world spawn."
 
 func _cmd_fps(_args: PackedStringArray) -> String:
