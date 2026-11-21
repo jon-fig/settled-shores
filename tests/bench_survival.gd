@@ -33,5 +33,6 @@ func measure() -> void:
 	print("20 s stationary at spawn: %.1f FPS, median %.2f ms, p95 %.2f ms, worst %.2f ms" % [
 		fps, samples[samples.size()/2], samples[floori(samples.size()*0.95)], samples[-1]])
 	print("Local task outcomes: ", outcomes)
-	main.free()
+	# Let the SceneTree own teardown; manually freeing a live scene while the
+	# renderer still references its textures produces false leak warnings.
 	quit()

@@ -4,6 +4,7 @@ extends CharacterBody3D
 ## Block editing lives in BuildingTool, a child node of this scene.
 
 signal mouse_capture_changed(captured: bool)
+signal survival_mode_changed(enabled: bool)
 
 const WALK_SPEED := 5.2
 const SPRINT_SPEED := 8.6
@@ -247,3 +248,4 @@ func set_survival_mode(enabled: bool) -> void:
 	building_tool.cancel_harvest()
 	building_tool.structure_mode = false
 	building_tool.mode_changed.emit(false, building_tool.get_mode_description())
+	survival_mode_changed.emit(enabled)

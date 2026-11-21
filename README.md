@@ -1,4 +1,4 @@
-# Good Blocks — Milestone 3
+# Good Blocks — Milestone 3.1
 
 Good Blocks is an original, lightweight 3D voxel sandbox built with **Godot 4.7**
 (GDScript, **Compatibility / OpenGL renderer**). The player and three villagers
@@ -36,6 +36,25 @@ A day takes 20 real minutes by default. Releasing
 the mouse or opening inventory, dialogue or the console pauses simulation.
 **Switch to creative** in the inventory restores the full block hotbar and
 structure tool. Legacy worlds open in creative mode.
+
+### HUD and usability
+
+- A modular code-built HUD: bottom-centre hotbar with procedural block/item
+  icons, quantities and a selected-slot highlight; bottom-left hunger, thirst
+  and energy bars; a compact top-right day/time pill; crosshair-adjacent
+  interaction prompts; and stacked harvest/craft/save/task notifications.
+- Survival hotbar shows up to eight bag stacks and equips a tool with the number
+  keys. The full inventory remains the place to eat, drink, refill and craft.
+- `F1` hides the HUD; `F3` shows an optional FPS/frame/chunk/position overlay.
+  Both preferences, V-Sync, FPS cap and display mode persist in
+  `user://settings.cfg` (machine-level, not per world).
+- The inventory panel now shows selected-item detail, equipped state, recipe
+  availability, missing ingredient counts, craftable/unavailable colouring and
+  clear success/failure feedback. Crafting validation still lives in
+  `Recipes`/`Inventory`.
+- World rendering is prepared incrementally after deterministic data
+  generation: chunk meshes and collision commit in bounded frame slices with a
+  progress overlay, and cancellation is safe on teardown/save/load.
 
 ### World and building
 
@@ -144,6 +163,8 @@ godot --headless --path . --script res://tests/run_tests.gd
 | R | Rotate structure 90° (structure mode) |
 | E | Talk to a nearby villager / close dialogue |
 | V | Show / hide the first-person viewmodel |
+| F1 | Show / hide the HUD |
+| F3 | Toggle the FPS/performance overlay |
 | F5 | Save world |
 | F9 | Reload saved world |
 | H | Toggle controls overlay |
@@ -195,10 +216,11 @@ godot --headless --path . --script res://tests/run_tests.gd       # full suite a
 godot --headless --path . --script res://tests/bench_edits.gd     # edit costs
 godot --headless --path . --script res://tests/bench_worlds.gd    # preset costs
 godot --headless --path . --script res://tests/bench_npcs.gd      # 3 villagers
+godot --headless --path . --script res://tests/bench_mesh.gd      # meshing evidence
 godot --path . --resolution 1280x720 --script res://tests/bench_survival.gd
 ```
 
-The current suite reports **667 checks, 0 failures**. It covers coordinate math,
+The current suite reports **813 checks, 0 failures**. It covers coordinate math,
 chunk storage, deterministic terrain,
 meshing/culling, collision, edits, selective rebuilds, edit profiling, world
 sizes, vegetation, save compatibility, structures, teleport safety, console
@@ -206,17 +228,29 @@ parsing/isolation, canopy collision regressions, NPC definitions/ids/spawns,
 navigation (flat, steps, obstacles, drops, bounds, unreachable), dynamic path
 invalidation, controller recovery, NPC save/load and dialogue. The smoke test
 also runs villagers under real physics, tests `E` interaction, physics rays on
-foliage and console commands. Survival suites exercise actual crouch movement
-and held-click harvesting, transactions, crafting, pausing, needs, interruption
-and resumption, physical NPC work, and v1/v2/v3 save loading.
+foliage and console commands. It also covers HUD state updates, hotbar equipping,
+inventory/craft feedback, three HUD resolutions, settings persistence and
+incremental preparation cancellation/save-load behaviour. Survival suites
+exercise actual crouch movement and held-click harvesting, transactions,
+crafting, pausing, needs, interruption and resumption, physical NPC work, and
+v1/v2/v3 save loading.
 
 The graphical survival benchmark runs for 20 seconds after warm-up. On Windows
 with a GTX 750 Ti, OpenGL 3.3, a 1280×720 window, Medium world (seed 2026),
-and three active villagers, a verification run averaged **603 FPS uncapped** at
-a stationary spawn view. Median frame time was 1.55 ms, p95 was 2.52 ms and the
-longest frame was 16.89 ms. Three local tasks finished during the run. Earlier
-runs on the same machine measured up to 742 FPS, so treat these figures as a
+and three active villagers, two Milestone 3.1 verification runs measured
+**456.5 and 412.8 FPS uncapped** at a stationary spawn view. Median frame time
+was 2.04–2.11 ms, p95 was 3.32–4.24 ms and the longest frame was 17.47–33.44 ms.
+Three local tasks finished during each run. Treat these figures as a
 representative range rather than a fixed target.
+
+`bench_mesh.gd` measured 17,468 visible quads (34,936 triangles) for the 4×4
+world. The current face-culled mesher took 117–365 ms for all 16 chunks
+(7.3–22.8 ms/chunk) and collision creation 25–33 ms. A greedy-meshing
+investigation found 79.5% fewer quads without tint preservation and 43.0% fewer
+with four tint buckets, but the GDScript analysis alone took 2.5–4.3 s. The
+mesher was therefore retained; see [`docs/MESHING.md`](docs/MESHING.md).
+Incremental preparation committed the same 16 chunks in 169 ms wall time with a
+15.9 ms worst step (10.7 ms median) after shared-resource warm-up.
 
 ## Project layout
 
@@ -231,10 +265,12 @@ scripts/npc/             villager scene script/model, navigation, controllers,
 scripts/player/          first-person controller + arm viewmodel
 scripts/survival/        items, inventory, recipes, needs and timed harvesting
 scripts/building/        block editing + structure tool
-scripts/ui/              HUD, crosshair, main menu, dialogue
+scripts/ui/              HUD, crosshair, main menu, dialogue, inventory
+scripts/ui/hud/          theme, item icons, bars, hotbar components
 scripts/dev/             developer console + command registry
 tests/                   headless suites, smoke test, manual benchmarks
 docs/ARCHITECTURE.md     storage, meshing, NPC/navigation design, AI-facing API
+docs/MESHING.md          meshing benchmark evidence and decision
 ```
 
 ## Save files
@@ -247,15 +283,20 @@ Saves use Godot's `user://` directory:
 `world_save.json.bak` holds the previous save. The loader regenerates unchanged
 terrain from the seed. Migrating actors receive two berry servings, one filled
 flask and full reserves. Old worlds start on day 1 at 08:00. The spring is
-installed on eligible grass at the village plateau. Display preferences live
-separately in `user://display.cfg`.
+installed on eligible grass at the village plateau. Machine preferences live
+separately in `user://settings.cfg` (`user://display.cfg` is still read for
+backwards compatibility).
 
 ## Known limitations
 
 - Finite worlds up to 8×8 chunks; no streaming, no infinite terrain, no vertical
   chunk sections (navigation is already independent of rendered chunks).
 - One save slot; world size cannot be changed after creation.
-- Generation is synchronous (status shown), ~1.5–1.8 s for a large world.
+- Procedural block-data generation is synchronous; render/collision preparation
+  is incremental with a progress overlay. A large world still spends several
+  seconds in deterministic generation on slower machines.
+- Greedy meshing is not implemented; the investigation and evidence are in
+  `docs/MESHING.md`. Edits still rebuild one chunk (and a neighbour at a border).
 - One structure template (wooden shelter).
 - Flat per-face colors, baked shading, unshaded terrain/characters, no textures,
   shadows or post-processing.
@@ -268,7 +309,10 @@ separately in `user://display.cfg`.
 - Collision is one trimesh per chunk rebuilt synchronously on edits.
 - The graphical benchmark samples a stationary view. Interactive frame times
   depend on camera motion, placement edits, rendering resolution and V-Sync.
-- V-Sync/FPS-cap changes are not persisted (V-Sync defaults on).
+- Windowed game sessions on this Godot/GLES3 build print two GPU texture leak
+  warnings at shutdown. Headless runs and menu-only shutdown are clean, and no
+  nodes, scripts or RIDs are reported leaked; this appears to be a renderer
+  shutdown-order warning rather than a gameplay lifecycle defect.
 
 ## Recommended next steps
 

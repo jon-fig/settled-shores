@@ -19,6 +19,8 @@ const BINDINGS := {
 	"save_world": [KEY_F5],
 	"reload_world": [KEY_F9],
 	"toggle_help": [KEY_H],
+	"toggle_hud": [KEY_F1],
+	"toggle_debug_overlay": [KEY_F3],
 	"toggle_structure_mode": [KEY_B],
 	"rotate_structure": [KEY_R],
 	"toggle_viewmodel": [KEY_V],

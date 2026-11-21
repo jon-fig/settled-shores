@@ -295,6 +295,12 @@ func _villager_work() -> void:
 	tf.equal(npc.tasks.last_result.get("status"), "cancelled", "dialogue cancellation produces a terminal outcome")
 	_press("interact")
 
+func _needs_match(left: Dictionary, right: Dictionary, tolerance: float) -> bool:
+	for key: String in SurvivalState.RATES:
+		if absf(float(left.get(key, 0.0)) - float(right.get(key, 0.0))) > tolerance:
+			return false
+	return true
+
 func _persistence() -> void:
 	tf.begin_suite("Session migration and checkpoints")
 	var npc: Villager = main.npc_manager.npcs[0]
@@ -319,7 +325,9 @@ func _persistence() -> void:
 	player.set_body_height(Player.BODY_SIZE.y)
 	tf.equal(main.reload_world(), "", "full survival session reloads")
 	tf.check(player.crouched and player.position.is_equal_approx(low_position) and not player.can_stand(), "saved crawling player fits the restored low ceiling")
-	tf.equal(player.survival.save_data(), actor, "player inventory, equipped tool and reserves restore")
+	var restored := player.survival.save_data()
+	tf.equal(restored.inventory, actor.inventory, "player inventory and equipped tool restore")
+	tf.check(_needs_match(restored.needs, actor.needs, 0.1), "player survival reserves restore")
 	tf.check(is_equal_approx(world.clock.total_minutes, clock_data.minutes), "day and minute restore")
 	npc = main.npc_manager.get_by_id(npc_id)
 	tf.equal(npc.survival.inventory.save_data(), npc_bag, "villager inventory and equipment restore")

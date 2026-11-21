@@ -53,6 +53,17 @@ func run(tf: TestFramework) -> void:
 	world.chunk_rebuilt.connect(func(chunk_pos: Vector2i) -> void: rebuild_signals.append(chunk_pos))
 	world.set_block(Vector3i(2, 40, 2), Blocks.COBBLESTONE)
 	tf.check(rebuild_signals.has(Vector2i(0, 0)), "editing rebuilds the chunk mesh")
+
+	# A border edit changes the neighbour's visible faces across the chunk seam.
+	rebuild_signals.clear()
+	world.set_block(Vector3i(15, 41, 6), Blocks.STONE)
+	tf.check(rebuild_signals.has(Vector2i(0, 0)), "border edit rebuilds its own chunk")
+	tf.check(rebuild_signals.has(Vector2i(1, 0)), "border edit rebuilds the neighbouring chunk")
+	var border_geometry := ChunkMesher.build_chunk_geometry(world.chunks, Vector2i(1, 0))
+	var border_shape := world.chunk_nodes[Vector2i(1, 0)].collision_shape.shape as ConcavePolygonShape3D
+	tf.check(border_shape != null, "neighbour chunk keeps collision after a border edit")
+	if border_shape != null:
+		tf.equal(border_shape.get_faces().size(), border_geometry.faces.size(), "neighbour collision matches its mesh after a border edit")
 	world.free()
 
 func _vertex_count(mesh: ArrayMesh) -> int:

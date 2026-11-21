@@ -3,6 +3,8 @@ extends RefCounted
 ## Identical items pack into the fewest slots. A transaction builds its final
 ## contents first, including any slots freed by the ingredients.
 
+signal changed
+
 const CAPACITY := 16
 var capacity: int
 var equipped := ""
@@ -44,6 +46,11 @@ func exchange(cost: Dictionary, gain: Dictionary) -> String:
 		_commit(plan.counts)
 	return plan.error
 
+## Validates a transaction without mutating the bag. The crafting UI uses this
+## so Recipe rules stay in the gameplay layer.
+func can_exchange(cost: Dictionary, gain: Dictionary) -> String:
+	return String(_plan(cost, gain).get("error", ""))
+
 func add(id: String, quantity: Variant = 1) -> String:
 	return exchange({}, {id: quantity})
 
@@ -67,11 +74,14 @@ func _commit(contents: Dictionary) -> void:
 	_counts = contents
 	if count(equipped) == 0:
 		equipped = ""
+	changed.emit()
 
 func equip(id: String) -> String:
 	if id != "" and (not Items.is_equippable(id) or count(id) < 1):
 		return "Choose a tool in your inventory."
-	equipped = id
+	if equipped != id:
+		equipped = id
+		changed.emit()
 	return ""
 
 func best_tool(kind: String) -> String:

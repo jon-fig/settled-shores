@@ -29,7 +29,9 @@ inventory transactions, resource checks and crafting recipes.
 | Actor state, items and recipes | `scripts/survival/` |
 | Simulation time | `scripts/world/simulation_clock.gd` |
 | Spawning, registry, debug, persistence | `scripts/npc/npc_manager.gd` (`NpcManager`) |
-| HUD / menu / dialogue | `scripts/ui/hud.gd`, `main_menu.gd`, `dialogue_ui.gd` |
+| HUD / menu / dialogue | `scripts/ui/hud.gd`, `scripts/ui/hud/`, `main_menu.gd`, `dialogue_ui.gd` |
+| Inventory / crafting panel | `scripts/ui/inventory_panel.gd` |
+| Machine settings persistence | `scripts/core/game_settings.gd` (`GameSettings`) |
 | Console UI + commands | `scripts/dev/dev_console.gd`, `console_registry.gd` |
 | Teleport / unstuck safety | `scripts/player/player_safety.gd` (`PlayerSafety`) |
 | Session flow, saves, interaction | `scripts/main.gd` |
@@ -66,6 +68,39 @@ or chunk nodes, so it remains valid with future chunk streaming.
   geometry and is replaced synchronously with the mesh.
 
 One `MeshInstance3D` and one `StaticBody3D` per chunk; no per-block nodes.
+
+Greedy meshing was investigated in Milestone 3.1 and **rejected** for now. The
+mesher's deterministic per-block tint is part of the visual identity; preserving
+it needs tint buckets, and a GDScript merge pass benchmarked far slower than the
+current build even though it would emit 43% fewer quads. Measurements, method
+and the localized-update trade-off are in
+[`MESHING.md`](MESHING.md). `ChunkMesher.warm_up()` only precompiles shared
+material/array resources; it does not change output.
+
+## 3b. Incremental chunk preparation
+
+World **data** generation stays synchronous and deterministic. Rendering and
+collision are committed through a bounded main-thread queue so a new game or a
+load does not freeze for the whole mesh build:
+
+- `VoxelWorld.begin_preparation()` snapshots the chunks that need meshes,
+  starts at 0% and records `geometry_revision`.
+- `step_preparation(budget_ms)` commits chunk nodes and vegetation until the
+  time budget (5 ms in `Main`) is exhausted, then returns progress and the
+  current step duration. `Main` shows this in the loading overlay and keeps
+  processing input.
+- Each chunk is still built by the unchanged `ChunkMesher`; there is no
+  threading, no partial mesh, and no change to collision layout.
+- `finish_preparation()` drains the queue synchronously. Edits call it first
+  when preparation is active so a raycast never hits stale collision.
+- `cancel_preparation()` clears the queue and revision. Save/load and shutdown
+  cancel before mutating or freeing the world; deferred save payloads are
+  applied only after the previous session is gone.
+- A stale prepared result is guarded by the revision counter and by the world
+  instance that owns the queue, so late steps cannot commit into a new world.
+
+Tests cover progress, budget bounds, cancellation, stale deferral and save/load
+during preparation (`tests/test_preparation.gd`).
 
 ## 4. World edits
 
@@ -288,14 +323,46 @@ reference to the console, so villagers and future agents cannot reach it.
   wrist band, hand, thumb, fingers) with idle/walk bob and a short swing. No
   collision, camera change or raycast involvement; `V`/`viewmodel` toggles it.
 
+## 9b. HUD and settings
+
+`Hud` is code-built (no textures) and split into reusable controls under
+`scripts/ui/hud/`: `HudTheme` (palette, spacing, panel and bar styles),
+`ItemIcon` and `NeedIcon` (procedural previews from `Blocks`/`Items` colours),
+`NeedMeter`, `SurvivalBar` and `HotbarSlot` (selection/quantity rendering).
+
+- Inventory and tool changes arrive through `Inventory.changed` and
+  `Player.survival_mode_changed`, so the HUD never owns a second copy of
+  authoritative state. Slow values (needs, clock) are polled at 5 Hz.
+- The survival hotbar mirrors up to eight bag stacks; number keys equip tools.
+  Food/drink stay in the inventory panel, which owns their full detail view.
+- Prompts, notifications and the loading overlay are transient and layered near
+  the crosshair; no permanent debug text is shown. `F1` toggles the whole HUD,
+  `F3` the FPS/frame/chunk/position overlay, and both choices persist.
+- Layout is anchored to viewport edges with size-aware wrapping, verified at
+  1280×720, 1920×1080 and 960×540 in `tests/hud_smoke.gd`.
+
+`GameSettings` writes machine preferences (V-Sync, FPS cap, display mode, HUD
+and debug-overlay visibility) to `user://settings.cfg`. It reads the legacy
+`user://display.cfg` when the new file is absent and still writes the legacy
+file for backward compatibility; world saves remain separate. Invalid or
+missing keys fall back to documented defaults.
+
 ## 10. Performance
 
 Measured headless debug builds (not a GTX 750 Ti gameplay test):
 
-- Block edits: interior 12 ms, border 22 ms, 96-cell shelter 9 ms (profiler:
-  `bench_edits.gd`).
-- Generation: ~0.4 s small, ~0.9 s medium, ~1.5–1.8 s large; save reloads
-  rebuild once.
+- Block edits (debug build, same unchanged edit path): interior 12–26 ms,
+  border 22–83 ms, 96-cell shelter 9–12 ms across runs. Run-to-run variance on
+  the development machine is large; the mesher itself did not change in 3.1
+  (`bench_edits.gd`).
+- Block-data generation: 1.6–3.6 s small, 3.6–7.0 s medium, 8.4–16.6 s large
+  in debug headless runs; these are not release timings (`bench_worlds.gd`).
+- Mesh preparation after warm-up (4×4 world): 169 ms wall time, 16 steps,
+  10.7 ms median and 15.9 ms worst step, so every step fits a frame budget.
+  Without warm-up the first step reached 92.7 ms.
+- Mesh build and collision for the 4×4 world: 17,468 quads, 34,936 triangles,
+  117–365 ms mesh creation, 25–33 ms collision setup, ~5.2 MB total geometry
+  (`bench_mesh.gd`).
 - Villager path planning (6×6 world, 120 goals, radius 11): median 2.3 ms,
   average 3.3 ms after the heap + walkability cache (was 7.4 ms average before
   those two changes). Searches are bounded at 1,500 expansions.
@@ -304,16 +371,23 @@ Measured headless debug builds (not a GTX 750 Ti gameplay test):
 - Debug overlays refresh at 4 Hz and use one `ImmediateMesh`; they are off by
   default.
 
-The Milestone 3 graphical benchmark (`tests/bench_survival.gd`) sampled a
+The Milestone 3.1 graphical benchmark (`tests/bench_survival.gd`) sampled a
 stationary Windows spawn view with three working villagers, 36 chunks and the
-GTX 750 Ti at 1280×720. A verification run over 20 uncapped seconds measured
-603 FPS, a 1.55 ms median frame time, 2.52 ms p95 and a 16.89 ms worst frame;
-three tasks completed. Earlier runs reached 742 FPS, so the result varies with
-background load. This benchmark includes rendering, voxel searches, work, clock
-updates and needs.
+GTX 750 Ti at 1280×720. Two verification runs over 20 uncapped seconds measured
+456.5 and 412.8 FPS, 2.04–2.11 ms median frame time, 3.32–4.24 ms p95 and
+17.47–33.44 ms worst frame; three tasks completed in each. Background load
+shifts these figures. This benchmark includes rendering, voxel searches, work,
+clock updates and needs.
 
 Collision and navigation stay on the main thread: no delayed invisible walls and
 no off-thread voxel mutation.
+
+Windowed game sessions on this Godot/GLES3 build report two
+`Texture with GL ID … leaked 349524 bytes` warnings at shutdown; a flat-sky probe
+reported four. Menu-only shutdown and the entire headless suite (which creates
+worlds, HUD instances and villagers) are clean, with no leaked nodes, scripts or
+RIDs. This points to renderer shutdown ordering rather than game-state lifetime
+and is documented as a known limitation.
 
 ## 11. Chunk streaming readiness
 
@@ -341,10 +415,17 @@ world existence remain separate concepts.
 - `survival_smoke`: real crouch movement and low ceilings, canopy landing
   regressions, held-click harvesting, inventory crafting, timed rest, physical
   NPC gathering/mining/refilling, dialogue transfers and orders, display
-  transitions, and v1/v2/v3 session reloads.
+  transitions, and v1/v2/v3 session reloads;
+- `test_settings`: defaults, persistence round-trip, legacy `display.cfg`
+  fallback and malformed values;
+- `test_preparation`: bounded steps, progress, cancellation, revision/stale
+  results and save/load ownership;
+- `hud_smoke`: HUD construction, inventory-driven hotbar updates, number-key
+  equipping, three viewport sizes and prompt/notification state.
 
-Benchmarks (`bench_edits.gd`, `bench_worlds.gd`, `bench_npcs.gd`,
-`bench_survival.gd`) are manual helpers, not pass/fail checks.
+The suite reports 813 checks with 0 failures. Benchmarks (`bench_edits.gd`,
+`bench_worlds.gd`, `bench_npcs.gd`, `bench_mesh.gd`, `bench_survival.gd`) are
+manual helpers, not pass/fail checks.
 
 ## 13. Survival and simulation
 

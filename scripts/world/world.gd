@@ -43,6 +43,15 @@ var simulation_paused := false
 var placed_resources: Dictionary = {}
 var _sky_minute := -1
 
+## Incremental render preparation. Geometry data is built on the main thread in
+## bounded slices; no scene-tree or physics work leaves the main thread.
+var geometry_revision := 0
+var _prep_queue: Array[Vector2i] = []
+var _prep_index := 0
+var _prep_total := 0
+var _prep_revision := 0
+var _preparing := false
+
 func _ready() -> void:
 	_ensure_environment()
 
@@ -171,6 +180,8 @@ func generate(
 	p_rebuild := true
 ) -> void:
 	_ensure_environment()
+	cancel_preparation()
+	geometry_revision += 1
 	clear()
 	world_seed = p_seed
 	chunks_x = maxi(1, p_chunks_x)
@@ -194,6 +205,7 @@ func generate(
 
 ## Drops all chunk data and rendering nodes.
 func clear() -> void:
+	cancel_preparation()
 	for node: Node in chunk_nodes.values():
 		_destroy_node(node)
 	chunk_nodes.clear()
@@ -285,6 +297,12 @@ func set_blocks(edits: Array, built := false) -> bool:
 	if edits.is_empty():
 		return false
 
+	# An edit during incremental preparation must never race a queued chunk.
+	# Complete the queued work synchronously first; player controls are disabled
+	# while a prepared session is loading, so this is an exceptional path.
+	if _preparing:
+		finish_preparation()
+
 	var writes: Array = []
 	var dirty: Dictionary = {}
 	for edit: Dictionary in edits:
@@ -317,6 +335,7 @@ func set_blocks(edits: Array, built := false) -> bool:
 
 	if changed_positions.is_empty():
 		return false
+	geometry_revision += 1
 
 	# Decorations cannot float: removing whatever supported one removes it too.
 	_remove_dangling_decorations(changed, changed_positions)
@@ -415,8 +434,77 @@ func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false) -> Diction
 
 ## Rebuilds every chunk including its vegetation (generation and save loading).
 func rebuild_all() -> void:
+	cancel_preparation()
 	for chunk_pos: Vector2i in chunks.keys():
 		_rebuild_chunk(chunk_pos, true)
+
+# ---------------------------------------------------------------------------
+# Incremental preparation
+# ---------------------------------------------------------------------------
+
+## Queues every chunk for a bounded, frame-by-frame geometry build. Deterministic
+## generation is unchanged; only render/collision construction is spread out.
+func begin_preparation() -> bool:
+	cancel_preparation()
+	if chunks.is_empty():
+		return false
+	_prep_queue.clear()
+	for chunk_pos: Vector2i in chunks.keys():
+		_prep_queue.append(chunk_pos)
+	_prep_total = _prep_queue.size()
+	_prep_index = 0
+	_prep_revision = geometry_revision
+	_preparing = _prep_total > 0
+	return _preparing
+
+## Builds chunks until [param budget_ms] is spent (at least one chunk per call).
+## Returns {preparing, done, completed, total, progress}.
+func step_preparation(budget_ms := 4.0) -> Dictionary:
+	if not _preparing:
+		return _preparation_state()
+	if _prep_revision != geometry_revision:
+		# A newer edit or world load superseded this queue.
+		cancel_preparation()
+		return _preparation_state()
+	var budget_us := maxi(0, int(maxf(0.0, budget_ms) * 1000.0))
+	var started := Time.get_ticks_usec()
+	while _prep_index < _prep_total:
+		var chunk_pos: Vector2i = _prep_queue[_prep_index]
+		_prep_index += 1
+		_rebuild_chunk(chunk_pos, true)
+		if Time.get_ticks_usec() - started >= budget_us:
+			break
+	if _prep_index >= _prep_total:
+		_preparing = false
+	return _preparation_state()
+
+## Finishes the queue synchronously. Used before an edit must apply.
+func finish_preparation() -> void:
+	while _preparing:
+		step_preparation(1000000000.0)
+
+## Drops queued work. Completed chunks keep their geometry; the caller either
+## rebuilds later or tears the world down.
+func cancel_preparation() -> void:
+	_preparing = false
+	_prep_queue.clear()
+	_prep_index = 0
+	_prep_total = 0
+
+func is_preparing() -> bool:
+	return _preparing
+
+func get_preparation_progress() -> Dictionary:
+	return _preparation_state()
+
+func _preparation_state() -> Dictionary:
+	return {
+		"preparing": _preparing,
+		"done": not _preparing,
+		"completed": _prep_index,
+		"total": _prep_total,
+		"progress": float(_prep_index) / float(_prep_total) if _prep_total > 0 else 1.0,
+	}
 
 # ---------------------------------------------------------------------------
 # Voxel ray casting (used by building tools and available to future agents)
@@ -559,7 +647,9 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 	return payload
 
 ## Validates the payload first, so a rejected save never mutates the world.
-func apply_save_data(payload: Dictionary) -> String:
+## [param defer_render] starts a bounded incremental preparation instead of
+## rebuilding every chunk synchronously; existing callers keep the old default.
+func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 	var validation_error := SaveManager.validate_payload(payload)
 	if validation_error != "":
 		return validation_error
@@ -610,9 +700,12 @@ func apply_save_data(payload: Dictionary) -> String:
 	if payload.has("spawn"):
 		spawn_position = _vector3_from_array(payload["spawn"], spawn_position)
 
-	rebuild_all()
 	if int(payload.format_version) < 3:
 		establish_spring()
+	if defer_render:
+		begin_preparation()
+	else:
+		rebuild_all()
 	return ""
 
 static func _vector3_from_array(values: Array, fallback: Vector3) -> Vector3:

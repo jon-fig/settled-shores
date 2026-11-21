@@ -13,8 +13,12 @@ var menu: MainMenu = null
 var dev_console: DevConsole = null
 var inventory_ui: InventoryPanel
 var display := DisplaySettings.new()
+## Machine-level preferences. Tests point this at an isolated file.
+var settings_path := GameSettings.PATH
+var settings: GameSettings = null
 
 var _console_was_captured := false
+var _settings_error := ""
 
 const INTERACT_RANGE := 3.4
 var npc_manager: NpcManager = null
@@ -29,9 +33,14 @@ func _ready() -> void:
 	randomize()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
+	settings = GameSettings.new(settings_path)
+	_settings_error = settings.load_settings()
+	settings.apply_engine_preferences()
+
 	hud = Hud.new()
 	hud.visible = false
 	ui_layer.add_child(hud)
+	hud.set_debug_visible(settings.debug_overlay_visible)
 
 	dialogue = DialogueUi.new()
 	dialogue.name = "Dialogue"
@@ -43,6 +52,7 @@ func _ready() -> void:
 	ui_layer.add_child(inventory_ui)
 	inventory_ui.closed.connect(_on_inventory_closed)
 	inventory_ui.rest_requested.connect(_on_rest_requested)
+	inventory_ui.action_feedback.connect(_on_inventory_feedback)
 
 	menu = MainMenu.new()
 	ui_layer.add_child(menu)
@@ -50,7 +60,11 @@ func _ready() -> void:
 	menu.continue_requested.connect(_on_continue_requested)
 	menu.quit_requested.connect(_on_quit_requested)
 	display.restore(get_window())
+	if settings.display_mode != display.selected:
+		display.apply(get_window(), settings.display_mode, false)
 	menu.select_display(display.selected)
+	if _settings_error != "":
+		menu.show_status("Settings: %s (using defaults)." % _settings_error)
 	menu.display_requested.connect(func(mode: String) -> void:
 		var error := change_display(mode)
 		if error != "":
@@ -68,8 +82,8 @@ func _ready() -> void:
 func _on_new_world_requested(seed_value: int, preset_key := WorldConfig.DEFAULT_PRESET) -> void:
 	_start_new_world(seed_value, preset_key)
 
-## Shows the generation status for two frames, then builds the world.
-## Generation itself is synchronous, so the status must be on screen first.
+## Shows the generation status for two frames, then builds the world with
+## incremental render preparation so the window keeps responding.
 func _start_new_world(seed_value: int, preset_key: String) -> void:
 	var dims := WorldConfig.preset_chunks(preset_key)
 	if menu != null:
@@ -78,40 +92,23 @@ func _start_new_world(seed_value: int, preset_key: String) -> void:
 		])
 	await get_tree().process_frame
 	await get_tree().process_frame
-	start_new_game(seed_value, false, preset_key)
+	await start_new_game_prepared(seed_value, false, preset_key)
 
 func _on_continue_requested() -> void:
-	start_new_game(int(Time.get_unix_time_from_system()), true)
+	await start_new_game_prepared(int(Time.get_unix_time_from_system()), true)
 
 func _on_quit_requested() -> void:
 	get_tree().quit()
 
-## Creates a fresh session. When [param load_save] is true the seed comes from
-## the save file and edits plus the player transform are restored.
+## Creates a fresh session synchronously. Tests and callers that need collision
+## immediately use this path; the menu uses start_new_game_prepared() instead.
 func start_new_game(
 	seed_value: int,
 	load_save := false,
 	preset_key := WorldConfig.DEFAULT_PRESET
 ) -> void:
-	_teardown_session()
-
-	world = WORLD_SCENE.instantiate()
-	add_child(world)
-
-	player = PLAYER_SCENE.instantiate()
-	add_child(player)
-	player.setup(world, hud)
-
-	hud.visible = true
-	hud.bind(world, player, player.building_tool)
-	player.mouse_capture_changed.connect(_on_mouse_capture_changed)
-	menu.visible = false
-
-	npc_manager = NpcManager.new()
-	npc_manager.name = "NpcManager"
-	world.add_child(npc_manager)
-	npc_manager.setup(world)
-
+	if not _create_session():
+		return
 	if load_save:
 		var loaded := SaveManager.load_file(save_path)
 		if not loaded["ok"]:
@@ -123,18 +120,115 @@ func start_new_game(
 			_fail_start(apply_error)
 			return
 		_restore_actors(data)
-		player.activate()
-		hud.show_message("Loaded saved world (seed %d, %d x %d chunks)." % [
+		_finish_start("Loaded saved world (seed %d, %d × %d chunks)." % [
 			world.world_seed, world.chunks_x, world.chunks_z,
-		])
+		], "success")
 	else:
-		var dims := WorldConfig.preset_chunks(preset_key)
-		world.generate(seed_value, dims.x, dims.y)
-		world.establish_spring()
-		player.apply_saved_transform(world.spawn_position, [0.0, 0.0])
+		_populate_new_world(seed_value, preset_key)
+		_finish_start("Hold left click on a trunk for logs. Press I to craft or switch to creative.", "info", 6.0)
+
+## Interactive entry point: generation data is created immediately, then chunk
+## meshes and collision are committed in small slices with a progress overlay.
+func start_new_game_prepared(
+	seed_value: int,
+	load_save := false,
+	preset_key := WorldConfig.DEFAULT_PRESET
+) -> void:
+	if not _create_session():
+		return
+	if load_save:
+		var loaded := SaveManager.load_file(save_path)
+		if not loaded["ok"]:
+			_fail_start(String(loaded["error"]))
+			return
+		var data: Dictionary = loaded["data"]
+		var apply_error := world.apply_save_data(data, true)
+		if apply_error != "":
+			_fail_start(apply_error)
+			return
+		await _prepare_render("Loading saved world")
+		if world == null or not is_instance_valid(world):
+			return
+		_restore_actors(data)
+		_finish_start("Loaded saved world (seed %d, %d × %d chunks)." % [
+			world.world_seed, world.chunks_x, world.chunks_z,
+		], "success")
+	else:
+		_populate_new_world_data(seed_value, preset_key)
+		var dims := world.get_world_state()
+		await _prepare_render("Preparing %d × %d world" % [int(dims["chunks_x"]), int(dims["chunks_z"])])
+		if world == null or not is_instance_valid(world):
+			return
 		npc_manager.spawn_default_villagers()
-		player.activate()
-		hud.show_message("Hold left click on a trunk for logs. Press I to craft or switch to creative.", 6.0)
+		_finish_start("Hold left click on a trunk for logs. Press I to craft or switch to creative.", "info", 6.0)
+
+## Shared session construction: teardown, nodes, HUD bindings and the NPC manager.
+func _create_session() -> bool:
+	_teardown_session()
+
+	world = WORLD_SCENE.instantiate()
+	add_child(world)
+
+	player = PLAYER_SCENE.instantiate()
+	add_child(player)
+	player.setup(world, hud)
+
+	# Loading progress needs a visible overlay even if the HUD preference is off.
+	hud.visible = true
+	hud.bind(world, player, player.building_tool)
+	hud.set_debug_visible(settings.debug_overlay_visible)
+	player.mouse_capture_changed.connect(_on_mouse_capture_changed)
+	menu.visible = false
+
+	npc_manager = NpcManager.new()
+	npc_manager.name = "NpcManager"
+	world.add_child(npc_manager)
+	npc_manager.setup(world)
+	npc_manager.npc_spawned.connect(_on_npc_spawned)
+	return true
+
+func _populate_new_world(seed_value: int, preset_key: String) -> void:
+	_populate_new_world_data(seed_value, preset_key)
+	world.rebuild_all()
+	npc_manager.spawn_default_villagers()
+
+## Generates deterministic voxel data without committing any chunk geometry.
+func _populate_new_world_data(seed_value: int, preset_key: String) -> void:
+	var dims := WorldConfig.preset_chunks(preset_key)
+	world.generate(seed_value, dims.x, dims.y, false)
+	world.establish_spring()
+	player.apply_saved_transform(world.spawn_position, [0.0, 0.0])
+
+## Steps the world's bounded preparation queue once per frame.
+func _prepare_render(title: String) -> void:
+	if world == null or not is_instance_valid(world):
+		return
+	world.simulation_paused = true
+	ChunkMesher.warm_up()
+	Vegetation.warm_up()
+	if not world.is_preparing():
+		world.begin_preparation()
+	var state := world.get_preparation_progress()
+	hud.visible = true
+	hud.show_loading(title, "0 / %d chunks" % int(state["total"]))
+	while world.is_preparing():
+		state = world.step_preparation(5.0)
+		hud.set_loading_progress(
+			float(state["progress"]),
+			"%d / %d chunks" % [int(state["completed"]), int(state["total"])]
+		)
+		await get_tree().process_frame
+		if world == null or not is_instance_valid(world):
+			return
+	hud.set_loading_progress(1.0, "Ready")
+	hud.hide_loading()
+
+func _finish_start(message: String, kind := "info", seconds := 4.0) -> void:
+	hud.hide_loading()
+	hud.visible = settings.hud_visible
+	player.activate()
+	world.simulation_paused = false
+	hud.show_notification(message, seconds, kind)
 
 func _fail_start(message: String) -> void:
 	if dialogue != null and dialogue.is_open:
@@ -158,6 +252,7 @@ func _teardown_session() -> void:
 		player.queue_free()
 		player = null
 	if world != null:
+		world.cancel_preparation()
 		world.queue_free()
 		world = null
 	npc_manager = null
@@ -192,6 +287,22 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 
+	if event.is_action_pressed("toggle_debug_overlay"):
+		var debug_enabled := not hud.is_debug_visible()
+		hud.set_debug_visible(debug_enabled)
+		if settings != null:
+			settings.set_debug_overlay_visible(debug_enabled)
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("toggle_hud") and is_playing():
+		var show_hud := (not settings.hud_visible) if settings != null else (not hud.visible)
+		if settings != null:
+			settings.set_hud_visible(show_hud)
+		hud.visible = show_hud
+		hud.set_paused(player != null and not player.mouse_captured)
+		get_viewport().set_input_as_handled()
+		return
+
 	if event.is_action_pressed("inventory") and player.is_controlling():
 		player.set_controls_enabled(false)
 		player.set_mouse_captured(false)
@@ -219,22 +330,24 @@ func _unhandled_input(event: InputEvent) -> void:
 func _save_game() -> void:
 	var error := save_world()
 	if error != "":
-		hud.show_message("Save failed: %s" % error, 5.0)
+		hud.show_notification("Save failed: %s" % error, 5.0, "error")
 		return
-	hud.show_message("World saved.", 2.5)
+	hud.show_notification("World saved.", 2.5, "success")
 
 func _reload_saved_game() -> void:
 	var error := reload_world()
 	if error != "":
-		hud.show_message("Load failed: %s" % error, 5.0)
+		hud.show_notification("Load failed: %s" % error, 5.0, "error")
 		return
-	hud.show_message("World reloaded from save.", 2.5)
+	hud.show_notification("World reloaded from save.", 2.5, "success")
 
 ## Saves the active session. Returns "" on success or an error message.
 ## Shared by the F5 hotkey and the developer console.
 func save_world() -> String:
 	if world == null or player == null:
 		return "no world is loaded"
+	if world.is_preparing():
+		return "the world is still preparing"
 	var payload := world.to_save_data(player.global_position, player.get_look_angles(), player.survival, player.survival_mode, player.crouched)
 	if npc_manager != null:
 		payload["npcs"] = npc_manager.to_save_array()
@@ -249,6 +362,8 @@ func save_world() -> String:
 func reload_world() -> String:
 	if world == null or player == null:
 		return "no world is loaded"
+	if world.is_preparing():
+		return "the world is still preparing"
 	var loaded := SaveManager.load_file(save_path)
 	if not loaded["ok"]:
 		return String(loaded["error"])
@@ -278,6 +393,8 @@ func _restore_actors(data: Dictionary) -> void:
 func change_display(mode: String) -> String:
 	var error := display.apply(get_window(), mode)
 	menu.select_display(display.selected)
+	if error == "" and settings != null:
+		error = settings.set_display_mode(display.selected)
 	call_deferred("_restore_display_mouse")
 	return error
 
@@ -285,10 +402,29 @@ func _restore_display_mouse() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if player != null and player.controls_active and player.mouse_captured else Input.MOUSE_MODE_VISIBLE
 
 func _on_inventory_closed() -> void:
-	hud.visible = is_playing()
+	hud.visible = is_playing() and (settings == null or settings.hud_visible)
 	if player != null and not dev_console.is_open:
 		player.set_controls_enabled(true)
 		player.set_mouse_captured(true)
+
+func _on_inventory_feedback(text: String, kind: String) -> void:
+	if hud != null and text != "":
+		hud.show_notification(text, 4.0, kind)
+
+## Applies and persists V-Sync. Shared by the console and future settings UI.
+func apply_vsync(enabled: bool) -> void:
+	if settings != null:
+		settings.set_vsync(enabled)
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_vsync_mode(
+			DisplayServer.VSYNC_ENABLED if enabled else DisplayServer.VSYNC_DISABLED
+		)
+
+## Applies and persists the FPS cap (0 = uncapped).
+func apply_fps_limit(cap: int) -> void:
+	Engine.max_fps = cap
+	if settings != null:
+		settings.set_fps_limit(cap)
 
 func _on_rest_requested() -> void:
 	if not player.is_on_floor():
@@ -302,7 +438,7 @@ func _on_rest_requested() -> void:
 	hud.show_message("Resting. Move to get up.")
 
 func _physics_process(delta: float) -> void:
-	if world == null or player == null or world.simulation_paused:
+	if world == null or player == null or npc_manager == null or world.simulation_paused or world.is_preparing():
 		return
 	var minutes := world.clock.advance(delta)
 	if player.survival_mode:
@@ -345,8 +481,59 @@ func _on_console_closed() -> void:
 # Villagers and dialogue
 # ---------------------------------------------------------------------------
 
+## Subscribes to every villager task result, including console and reload spawns.
+func _on_npc_spawned(npc_id: String) -> void:
+	if npc_manager == null:
+		return
+	var villager := npc_manager.get_by_id(npc_id)
+	if villager == null:
+		return
+	if not villager.tasks.finished.is_connected(_on_npc_task_finished):
+		villager.tasks.finished.connect(_on_npc_task_finished.bind(villager))
+
+## Compact, non-blocking notification for terminal villager outcomes.
+func _on_npc_task_finished(result: Dictionary, villager: Villager) -> void:
+	if hud == null or not is_instance_valid(villager):
+		return
+	var status := String(result.get("status", ""))
+	var who := villager.display_name
+	var text := ""
+	var kind := "info"
+	match status:
+		"completed":
+			text = "%s finished %s." % [who, _task_summary(result)]
+			kind = "success"
+		"cancelled":
+			text = "%s's task was cancelled." % who
+			kind = "warning"
+		"failed", "blocked":
+			text = "%s: %s" % [who, String(result.get("reason", "the task could not be completed"))]
+			kind = "warning"
+		_:
+			return
+	hud.show_notification(text, 4.0, kind)
+
+func _task_summary(result: Dictionary) -> String:
+	var action := String(result.get("action", "the task"))
+	match action:
+		"gather":
+			var resource := String(result.get("resource", "resources"))
+			var collected := int(result.get("collected", result.get("quantity", 1)))
+			return "gathering %d %s" % [collected, resource]
+		"craft":
+			return "crafting %s" % String(result.get("recipe", "an item"))
+		"move":
+			return "walking to the destination"
+		"eat", "drink", "rest":
+			return action
+		_:
+			return "the task"
+
 func _process(delta: float) -> void:
 	if not is_playing() or hud == null:
+		return
+	if world.is_preparing():
+		hud.set_interaction_prompt("")
 		return
 	_prompt_timer -= delta
 	if _prompt_timer > 0.0:

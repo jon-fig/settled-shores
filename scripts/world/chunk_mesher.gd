@@ -207,6 +207,11 @@ static func _at(blocks: PackedByteArray, index: int) -> int:
 		return Blocks.AIR
 	return int(blocks[index])
 
+## Builds the static block/geometry tables ahead of an incremental rebuild so
+## the first prepared chunk does not carry the one-time table cost.
+static func warm_up() -> void:
+	_ensure_tables()
+
 ## Builds the id-indexed tables once (block registry and face geometry are
 ## static for the lifetime of the process).
 static func _ensure_tables() -> void:

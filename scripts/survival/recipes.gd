@@ -12,6 +12,27 @@ const DEFINITIONS := {
 }
 const MAX_BATCH := 32
 
+## Read-only recipe inspection for the interface. Returns
+## {ok, error, missing, cost, output} so the UI never re-implements crafting
+## rules; Recipes.craft() remains the only mutation path.
+static func preview(bag: Inventory, recipe: String, batches: Variant = 1) -> Dictionary:
+	if not DEFINITIONS.has(recipe):
+		return {"ok": false, "error": "Unknown recipe.", "missing": {}, "cost": {}, "output": 0}
+	if not Items.whole(batches, 1, MAX_BATCH):
+		return {"ok": false, "error": "Choose 1–32 batches.", "missing": {}, "cost": {}, "output": 0}
+	var definition: Dictionary = DEFINITIONS[recipe]
+	var cost := {}
+	var missing := {}
+	for id: String in definition.cost:
+		var required := int(definition.cost[id]) * int(batches)
+		cost[id] = required
+		var shortfall := required - bag.count(id)
+		if shortfall > 0:
+			missing[id] = shortfall
+	var output := int(definition["yield"]) * int(batches)
+	var error := bag.can_exchange(cost, {recipe: output})
+	return {"ok": error == "", "error": error, "missing": missing, "cost": cost, "output": output}
+
 static func craft(bag: Inventory, recipe: String, batches: Variant = 1) -> String:
 	if not DEFINITIONS.has(recipe):
 		return "Unknown recipe."
