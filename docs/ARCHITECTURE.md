@@ -35,6 +35,7 @@ inventory transactions, resource checks and crafting recipes.
 | Event classification | `scripts/social/attention_policy.gd` |
 | HUD / menu / dialogue | `scripts/ui/hud.gd`, `scripts/ui/hud/`, `main_menu.gd`, `dialogue_ui.gd` |
 | Inventory / crafting panel | `scripts/ui/inventory_panel.gd` |
+| Pause and in-game preferences | `scripts/ui/pause_menu.gd`, `scripts/main.gd` |
 | Machine settings persistence | `scripts/core/game_settings.gd` (`GameSettings`) |
 | Console UI + commands | `scripts/dev/dev_console.gd`, `console_registry.gd` |
 | Teleport / unstuck safety | `scripts/player/player_safety.gd` (`PlayerSafety`) |
@@ -400,8 +401,12 @@ reference to the console, so villagers and future agents cannot reach it.
 - Inventory and tool changes arrive through `Inventory.changed` and
   `Player.survival_mode_changed`, so the HUD never owns a second copy of
   authoritative state. Slow values (needs, clock) are polled at 5 Hz.
-- The survival hotbar mirrors up to eight bag stacks; number keys equip tools.
-  Food/drink stay in the inventory panel, which owns their full detail view.
+- The survival hotbar fills from distinct inventory items and supports eight saved
+  item assignments. Number keys equip tools or select building items. The
+  inventory panel handles food, drink, crafting and assignment.
+- Survival edits use an inventory transaction around the voxel write. Protected
+  resource coordinates identify player-built blocks to NPCs. The optional format-3
+  `paid_resources` list identifies placements that can return survival drops.
 - Prompts, notifications and the loading overlay are transient and layered near
   the crosshair; no permanent debug text is shown. `F1` toggles the whole HUD,
   `F3` the FPS/frame/chunk/position overlay, and both choices persist.

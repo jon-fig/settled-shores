@@ -139,6 +139,16 @@ static func validate_payload(payload: Dictionary) -> String:
 		return "invalid player position"
 	if player.has("look") and not _valid_vector(player.look, 2):
 		return "invalid player look"
+	if player.has("hotbar"):
+		var hotbar: Variant = player.hotbar
+		if not hotbar is Array or hotbar.size() != Hud.HOTBAR_SLOT_COUNT:
+			return "invalid saved hotbar"
+		var assigned := {}
+		for id: Variant in hotbar:
+			if not id is String or (id != "" and (not Items.DEFINITIONS.has(id) or assigned.has(id))):
+				return "invalid saved hotbar item"
+			if id != "":
+				assigned[id] = true
 	if version >= 3:
 		var clock_error := SimulationClock.new().restore(payload.get("clock"))
 		if clock_error != "":
@@ -162,6 +172,17 @@ static func validate_payload(payload: Dictionary) -> String:
 			if seen.has(cell):
 				return "duplicate protected resource"
 			seen[cell] = true
+		var paid: Variant = payload.get("paid_resources", [])
+		if not paid is Array:
+			return "invalid paid resources"
+		for coords: Variant in paid:
+			if not _valid_vector(coords, 3) or coords[0] != floorf(coords[0]) or coords[1] != floorf(coords[1]) or coords[2] != floorf(coords[2]):
+				return "invalid paid resource coordinate"
+			var cell := Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
+			if not seen.erase(cell):
+				return "paid resource must match a unique protected resource"
+	elif payload.get("paid_resources", []) != []:
+		return "paid resources require protected resources"
 
 	if payload.has("chunk_size") and not Items.whole(payload.chunk_size, WorldConfig.CHUNK_SIZE, WorldConfig.CHUNK_SIZE):
 		return "incompatible saved chunk size"

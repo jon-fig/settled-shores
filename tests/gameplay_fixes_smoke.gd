@@ -1,0 +1,183 @@
+extends RefCounted
+
+func run(tf: TestFramework, main: Node) -> void:
+	tf.begin_suite("Gameplay fixes and pause menu")
+	if DisplayServer.get_name() != "headless":
+		await _render_occlusion(tf, main.get_tree())
+	main.start_new_game(312)
+	var tree := main.get_tree()
+	var player: Player = main.player
+	var world: VoxelWorld = main.world
+	var hud: Hud = main.hud
+	var bag := player.survival.inventory
+	var tool := player.building_tool
+	bag.add("wooden_axe")
+	var axe_slot := hud._survival_ids.find("wooden_axe")
+	_press_key(tree, KEY_1 + axe_slot)
+	await tree.process_frame
+	await tree.process_frame
+	tf.equal(bag.equipped, "wooden_axe", "number key equips the axe")
+	tf.check(player.viewmodel._held != null and player.viewmodel._held.visible, "equipped axe is rendered")
+	_press_key(tree, KEY_I)
+	tf.check(main.inventory_ui.visible and player.is_viewmodel_visible(), "inventory freezes input while keeping the arm")
+	main.inventory_ui.close()
+	player.set_survival_mode(false)
+	await tree.process_frame
+	await tree.process_frame
+	tf.check(player.is_viewmodel_visible() and (player.viewmodel._held == null or not player.viewmodel._held.visible), "creative keeps the arm and hides the survival tool")
+	player.set_survival_mode(true)
+	player.set_body_height(Player.CROUCH_HEIGHT)
+	player.play_viewmodel_swing()
+	await tree.process_frame
+	await tree.process_frame
+	tf.check(player.is_viewmodel_visible() and player.viewmodel._held != null and player.viewmodel._held.visible, "arm and axe survive mode changes and a crouching swing")
+
+	hud.clear_notifications()
+	for index in range(20):
+		hud.show_notification("Equip a pickaxe first.", 0.1)
+	tf.equal(hud._toast_stack.get_child_count(), 1, "repeat feedback creates exactly one card")
+	hud.hide()
+	hud._process(0.2)
+	tf.equal(hud._toast_stack.get_child_count(), 0, "feedback expires even while HUD is hidden")
+	hud.show_notification("Equip a pickaxe first.", 0.1)
+	tf.equal(hud._toast_stack.get_child_count(), 0, "expired feedback is throttled")
+	hud.show()
+	for index in range(10):
+		hud.show_notification("Message %d" % index)
+	tf.equal(hud._toast_stack.get_child_count(), Hud.TOAST_LIMIT, "burst feedback obeys the rendered card limit")
+
+	var cell := Vector3i(10, 43, 10)
+	var target := cell + Vector3i.BACK
+	world.set_block(cell, Blocks.DIRT)
+	player.apply_saved_transform(Vector3(10.5, 43.66 - player.camera.position.y, 13.5), [])
+	var eye := player.camera.global_position
+	var work := HarvestAction.new()
+	tf.equal(work.begin(world, bag, eye, cell), "", "dirt is harvestable")
+	tf.equal(work.advance(world, bag, eye, 1.0).item, "dirt", "a dirt voxel grants one normal inventory item")
+	world.set_block(cell, Blocks.DIRT)
+	var full := Inventory.new(1)
+	full.add("dirt", Items.DEFINITIONS.dirt.stack)
+	work.begin(world, full, eye, cell)
+	tf.equal(work.advance(world, full, eye, 1.0).reason, "Inventory is full.", "a full dirt stack respects bag capacity")
+	tf.equal(world.get_block(cell), Blocks.DIRT, "full inventory leaves the resource in the world")
+	var edit_error := bag.exchange_with_edit(
+		{"dirt": 1}, {}, world.set_block.bind(Vector3i(-1, 0, 0), Blocks.DIRT, true, true)
+	)
+	tf.check(edit_error != "" and bag.count("dirt") == 1, "failed voxel write rolls back the bag debit")
+	_press_key(tree, KEY_I)
+	var inventory_ui: InventoryPanel = main.inventory_ui
+	for row in range(inventory_ui._bag.item_count):
+		if inventory_ui._bag.get_item_metadata(row) == "dirt":
+			inventory_ui._bag.select(row)
+			inventory_ui._bag.item_selected.emit(row)
+			break
+	inventory_ui._hotbar_slot.select(7)
+	inventory_ui._assign_button.pressed.emit()
+	tf.equal(player.hotbar_assignments.get(7), "dirt", "inventory assigns the chosen item and slot")
+	inventory_ui.close()
+	_press_key(tree, KEY_8)
+	tf.equal(tool.selected_survival_item, "dirt", "assigned building item is selected by number")
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_RIGHT
+	click.pressed = true
+	var villager: Villager = main.npc_manager.npcs[0]
+	var villager_position := villager.global_position
+	villager.global_position = Vector3(target) + Vector3(0.5, 0, 0.5)
+	tree.root.push_input(click)
+	tf.equal([world.get_block(target), bag.count("dirt")], [Blocks.AIR, 1], "villager overlap leaves the bag and voxel intact")
+	villager.global_position = villager_position
+	player.apply_saved_transform(Vector3(10.5, 43.66 - player.camera.position.y, 11.5), [])
+	tree.root.push_input(click)
+	tf.equal([world.get_block(target), bag.count("dirt")], [Blocks.AIR, 1], "player overlap leaves the bag and voxel intact")
+	player.apply_saved_transform(Vector3(10.5, 43.66 - player.camera.position.y, 13.5), [])
+	tree.root.push_input(click)
+	tf.equal([world.get_block(target), bag.count("dirt")], [Blocks.DIRT, 0], "right click places and spends exactly one item")
+	tf.check(world.placed_resources.has(target) and not world.placed_resources[target], "paid placement is marked as recoverable")
+	var free_cell := cell + Vector3i(2, 0, 0)
+	world.set_block(free_cell, Blocks.DIRT, true)
+
+	var clock_before := world.clock.total_minutes
+	var villager_before := villager.global_position
+	var needs := player.survival.needs.duplicate()
+	player.rest_remaining = 1.0
+	_press_key(tree, KEY_ESCAPE)
+	tf.check(tree.paused and main.pause_menu.visible and not player.mouse_captured, "Escape pauses the scene tree and releases the mouse")
+	await tree.create_timer(0.15).timeout
+	tf.equal(world.clock.total_minutes, clock_before, "world clock stops while paused")
+	tf.equal(villager.global_position, villager_before, "villager physics stops while paused")
+	tf.equal(player.survival.needs, needs, "needs stop while paused")
+	tf.equal(player.rest_remaining, 1.0, "rest timer stops while paused")
+	main.pause_menu.preference_changed.emit("fps_limit", 60)
+	main.pause_menu.preference_changed.emit("debug_overlay_visible", true)
+	var persisted := GameSettings.new(main.settings_path)
+	tf.equal(persisted.load_settings(), "", "pause settings can be reloaded")
+	tf.equal([Engine.max_fps, persisted.fps_limit, persisted.debug_overlay_visible], [60, 60, true], "pause settings apply and persist")
+	main.pause_menu.save_requested.emit()
+	tf.check(main.pause_menu._status.text == "World saved.", "Save Game works with the tree paused")
+	main.pause_menu.preference_changed.emit("fps_limit", 0)
+	_press_key(tree, KEY_ESCAPE)
+	tf.check(not tree.paused and not main.pause_menu.visible and player.mouse_captured, "Escape resumes and restores capture")
+	tf.equal(main.reload_world(), "", "reload restores the paused save")
+	tf.equal(player.hotbar_assignments.get(7), "dirt", "assignment survives save and load")
+	await tree.process_frame
+	tf.check(player.is_viewmodel_visible() and player.viewmodel._held != null and player.viewmodel._held.visible, "reload keeps the camera arm and equipped axe")
+	bag = player.survival.inventory
+	tf.equal(work.begin(world, bag, eye, target), "", "paid voxel can be harvested after reload")
+	tf.equal(work.advance(world, bag, eye, 1.0).item, "dirt", "paid voxel returns the original item")
+	var free_eye := eye + Vector3(2, 0, 0)
+	tf.equal(work.begin(world, bag, free_eye, free_cell), "", "free creative voxel can be cleared")
+	tf.equal(work.advance(world, bag, free_eye, 1.0).item, "", "free creative voxel yields no item after reload")
+	tf.equal(bag.count("dirt"), 1, "mode switching and reload grant no duplicate blocks")
+	_press_key(tree, KEY_ESCAPE)
+	main.pause_menu.leave_requested.emit(false)
+	tf.check(not tree.paused and not main.is_playing() and main.menu.visible, "return to main menu tears down the session and unpauses")
+
+func _render_occlusion(tf: TestFramework, tree: SceneTree) -> void:
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(320, 180)
+	viewport.own_world_3d = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	tree.root.add_child(viewport)
+	var camera := Camera3D.new()
+	camera.fov = 75
+	camera.near = 0.05
+	viewport.add_child(camera)
+	var arm := Viewmodel.new()
+	camera.add_child(arm)
+	arm._show_tool("wooden_axe")
+	arm.set_process(false)
+
+	var wall := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(4, 4, 0.1)
+	wall.mesh = box
+	wall.position.z = -0.36
+	var terrain := StandardMaterial3D.new()
+	terrain.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	terrain.albedo_color = Color.MAGENTA
+	wall.material_override = terrain
+	viewport.add_child(wall)
+
+	arm.hide()
+	await RenderingServer.frame_post_draw
+	var wall_only := viewport.get_texture().get_image().get_data()
+	arm.show()
+	await RenderingServer.frame_post_draw
+	var foreground := viewport.get_texture().get_image().get_data()
+	tf.check(foreground != wall_only, "arm and axe remain visible with terrain filling the camera")
+	for node: Node in arm.find_children("*", "MeshInstance3D", true, false):
+		var ordinary_material := terrain.duplicate() as StandardMaterial3D
+		ordinary_material.albedo_color = Color.AQUA
+		(node as MeshInstance3D).material_override = ordinary_material
+	await RenderingServer.frame_post_draw
+	tf.equal(viewport.get_texture().get_image().get_data() == wall_only, true, "ordinary world depth reproduces complete viewmodel occlusion")
+	viewport.queue_free()
+
+func _press_key(tree: SceneTree, key: int) -> void:
+	var event := InputEventKey.new()
+	event.physical_keycode = key
+	event.pressed = true
+	tree.root.push_input(event)
+	event = InputEventKey.new()
+	event.physical_keycode = key
+	tree.root.push_input(event)

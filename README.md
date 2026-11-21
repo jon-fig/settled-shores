@@ -1,4 +1,4 @@
-# Good Blocks — Milestone 3.1.1
+# Good Blocks — Milestone 3.1.2
 
 Good Blocks is an original, lightweight 3D voxel sandbox built with **Godot 4.7**
 (GDScript, **Compatibility / OpenGL renderer**). The player and three villagers
@@ -32,8 +32,8 @@ validated (see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)).
 The bag has 16 slots. Matching items stack automatically. A full bag leaves the
 resource in the world. The HUD shows food, water and energy reserves from 0 to
 100, plus the day and time. Sprinting requires all three reserves above 12.
-A day takes 20 real minutes by default. Releasing
-the mouse or opening inventory, dialogue or the console pauses simulation.
+A day takes 20 real minutes by default. Escape opens a pause menu and freezes
+simulation. Inventory, dialogue and the developer console also suspend simulation.
 **Switch to creative** in the inventory restores the full block hotbar and
 structure tool. Legacy worlds open in creative mode.
 
@@ -43,8 +43,15 @@ structure tool. Legacy worlds open in creative mode.
   icons, quantities and a selected-slot highlight; bottom-left hunger, thirst
   and energy bars; a compact top-right day/time pill; crosshair-adjacent
   interaction prompts; and stacked harvest/craft/save/task notifications.
-- Survival hotbar shows up to eight bag stacks and equips a tool with the number
-  keys. The full inventory remains the place to eat, drink, refill and craft.
+- Press `1`–`8` to equip a tool or select a placeable item. Use **Assign to hotbar**
+  in the bag to pin items to numbered slots. Assignments are saved with the world.
+  Eat, drink, refill and craft from the inventory.
+- Survival harvests provide dirt from grass and dirt, plus leaves, logs, stone,
+  planks and cobblestone from matching blocks. Stone and cobblestone require a
+  pickaxe. Right click to place a selected block and spend one item. Paid blocks
+  can be recovered. Free creative placements give no survival drops.
+- The pause menu offers Resume, Settings, Save Game, Return to Main Menu and
+  Quit Game. Leaving the world requires confirmation. Settings apply immediately.
 - `F1` hides the HUD; `F3` shows an optional FPS/frame/chunk/position overlay.
   Both preferences, V-Sync, FPS cap and display mode persist in
   `user://settings.cfg` (machine-level, not per world).
@@ -74,8 +81,8 @@ structure tool. Legacy worlds open in creative mode.
   `request_social_action()`. This reuses the existing task executor.
 - Directed speech opens a short-lived conversation record for future
   turn-taking. There is no speech generation, external model or HTTP call.
-- Speech and relevant task/need outcomes appear once in the existing HUD
-  notification feed.
+- Speech and relevant task or need outcomes can appear as brief HUD notifications.
+  Gameplay feedback expires separately from the event bus's bounded history.
 
 ### World and building
 
@@ -164,7 +171,7 @@ godot --headless --path . --script res://tests/run_tests.gd
    If a save exists, a confirmation dialog appears first (single save slot).
 2. **Continue Saved World** restores the seed, size, edits, player transform and
    villagers.
-3. Click the window if the mouse is released; `Escape` releases it.
+3. Press `Escape` in gameplay to pause or resume.
 
 ## Controls
 
@@ -176,8 +183,9 @@ godot --headless --path . --script res://tests/run_tests.gd
 | Shift | Sprint |
 | Ctrl (hold) | Crouch and crawl. Standing requires headroom |
 | I | Open or close inventory, crafting, supplies and mode selection |
-| Escape | Release / recapture mouse, close dialogue |
-| Hold left click | Harvest in survival |
+| Escape | Pause or resume gameplay, close inventory or dialogue |
+| Hold left click / right click | Harvest / place the selected item in survival |
+| 1–8 | Select survival hotbar slot |
 | Left click / right click | Break / place in creative. Left places the preview in structure mode |
 | Mouse wheel / 1–7 | Select creative hotbar block |
 | B | Toggle creative structure mode |
@@ -242,7 +250,7 @@ godot --headless --path . --script res://tests/run_social.gd      # focused soci
 godot --path . --resolution 1280x720 --script res://tests/bench_survival.gd
 ```
 
-The current suite reports **917 checks, 0 failures**; the focused social suite
+The current suite reports **955 checks, 0 failures**; the focused social suite
 reports **97 checks, 0 failures**. It covers coordinate math,
 chunk storage, deterministic terrain,
 meshing/culling, collision, edits, selective rebuilds, edit profiling, world
@@ -317,7 +325,9 @@ backwards compatibility).
 
 - Finite worlds up to 8×8 chunks; no streaming, no infinite terrain, no vertical
   chunk sections (navigation is already independent of rendered chunks).
-- One save slot; world size cannot be changed after creation.
+- One save slot. World size is fixed at creation.
+- Older saves only record provenance for the resources they marked as
+  player-built. Unmarked blocks from those saves use the ordinary harvest rules.
 - Procedural block-data generation is synchronous; render/collision preparation
   is incremental with a progress overlay. A large world still spends several
   seconds in deterministic generation on slower machines.

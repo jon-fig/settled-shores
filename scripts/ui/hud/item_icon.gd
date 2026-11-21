@@ -21,7 +21,8 @@ func show_block(id: int) -> void:
 
 func show_item(id: String) -> void:
 	item_id = id
-	block_id = -1
+	var voxel := Items.placeable_block(id)
+	block_id = voxel if voxel != Blocks.AIR else -1
 	queue_redraw()
 
 func clear_icon() -> void:

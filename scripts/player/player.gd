@@ -29,6 +29,8 @@ var hud: Hud = null
 var controls_active := false
 var viewmodel: Viewmodel = null
 var viewmodel_enabled := true
+var _session_active := false
+var hotbar_assignments: Dictionary = {}
 var _pitch := 0.0
 var crouched := false
 var mouse_captured := false
@@ -52,10 +54,14 @@ func setup(p_world: VoxelWorld, p_hud: Hud) -> void:
 
 ## Called when a world becomes playable.
 func activate() -> void:
+	_session_active = true
+	set_viewmodel_visible(viewmodel_enabled)
 	set_controls_enabled(true)
 	set_mouse_captured(true)
 
 func deactivate() -> void:
+	_session_active = false
+	set_viewmodel_visible(viewmodel_enabled)
 	set_controls_enabled(false)
 	set_mouse_captured(false)
 
@@ -68,14 +74,12 @@ func set_controls_enabled(enabled: bool) -> void:
 		rest_remaining = 0.0
 		if building_tool != null:
 			building_tool.cancel_harvest()
-	if viewmodel != null:
-		viewmodel.visible = enabled and viewmodel_enabled
 
 ## Toggles the first-person arm (V by default, or `viewmodel on|off`).
 func set_viewmodel_visible(enabled: bool) -> void:
 	viewmodel_enabled = enabled
 	if viewmodel != null:
-		viewmodel.visible = enabled and controls_active
+		viewmodel.visible = enabled and _session_active
 
 func is_viewmodel_visible() -> bool:
 	return viewmodel != null and viewmodel.visible
@@ -152,11 +156,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		set_viewmodel_visible(not viewmodel_enabled)
 		if hud != null:
 			hud.show_message("Viewmodel %s." % ("visible" if viewmodel_enabled else "hidden"), 1.5)
-		get_viewport().set_input_as_handled()
-		return
-
-	if event.is_action_pressed("release_mouse"):
-		set_mouse_captured(false)
 		get_viewport().set_input_as_handled()
 		return
 

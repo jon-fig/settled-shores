@@ -46,6 +46,20 @@ func exchange(cost: Dictionary, gain: Dictionary) -> String:
 		_commit(plan.counts)
 	return plan.error
 
+## Commits an inventory and world edit together. The edit must return false
+## without changing the world on failure. World observers see the new counts.
+func exchange_with_edit(cost: Dictionary, gain: Dictionary, edit: Callable) -> String:
+	var plan := _plan(cost, gain)
+	if plan.error != "":
+		return plan.error
+	var previous := _counts
+	_counts = plan.counts
+	if not bool(edit.call()):
+		_counts = previous
+		return "The block edit failed."
+	_commit(_counts)
+	return ""
+
 ## Validates a transaction without mutating the bag. The crafting UI uses this
 ## so Recipe rules stay in the gameplay layer.
 func can_exchange(cost: Dictionary, gain: Dictionary) -> String:

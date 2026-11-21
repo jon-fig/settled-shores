@@ -11,21 +11,24 @@ extends Control
 const HELP_TEXT := """WASD — move        Mouse — look
 Space — jump       Shift — sprint       Ctrl — crouch
 I — inventory, crafting, rest, game mode
-Hold left click — harvest in survival
-Creative: left breaks, right places
-1-7 / wheel — select block
+Survival: hold left to harvest, right to place
+1–8 — select survival hotbar slot
+Creative: left breaks, right places, 1–7 / wheel selects
 B — structure mode        R — rotate structure
 E — talk to a nearby villager
 V — show / hide first-person viewmodel
 F1 — show / hide HUD      F3 — performance overlay
 F5 — save world           F9 — reload saved world
 H — toggle this help      ` — developer console
-Escape — release / recapture mouse"""
+Escape — pause"""
 
 const HOTBAR_SLOT_COUNT := 8
 const CREATIVE_SLOT_COUNT := 7
 const TOAST_LIMIT := 4
+const TOAST_COOLDOWN_MS := 1200
 const TOAST_SECONDS := 3.0
+
+var _recent_toasts: Dictionary = {}
 
 var world: VoxelWorld = null
 var player: Node = null
@@ -72,6 +75,7 @@ var _bound_player: Node = null
 var _bound_inventory: Inventory = null
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	theme = HudTheme.make_theme()
@@ -186,8 +190,18 @@ func hide_loading() -> void:
 func show_message(text: String, seconds := TOAST_SECONDS, kind := "") -> void:
 	show_notification(text, seconds, kind)
 
-func show_notification(text: String, seconds := TOAST_SECONDS, kind := "") -> void:
+func show_notification(text: String, seconds := TOAST_SECONDS, kind := "", source := "gameplay") -> void:
 	if text.strip_edges().is_empty() or _toast_stack == null:
+		return
+	var key := source + ":" + text
+	for entry: Dictionary in _toasts:
+		if entry.key == key:
+			return
+	var now := Time.get_ticks_msec()
+	for previous: String in _recent_toasts.keys():
+		if int(_recent_toasts[previous]) <= now:
+			_recent_toasts.erase(previous)
+	if _recent_toasts.has(key):
 		return
 	var resolved_kind := kind if kind != "" else _infer_kind(text)
 	var style := HudTheme.notification_style(resolved_kind)
@@ -201,20 +215,26 @@ func show_notification(text: String, seconds := TOAST_SECONDS, kind := "") -> vo
 	panel.add_child(label)
 	_toast_stack.add_child(panel)
 
-	# Repeating the same line refreshes the existing card instead of stacking.
-	for entry: Dictionary in _toasts:
-		if String(entry["text"]) == text:
-			entry["time"] = seconds
-			entry["duration"] = seconds
-			entry["node"].modulate.a = 1.0
-			return
-
-	_toasts.append({"node": panel, "text": text, "time": seconds, "duration": seconds})
+	_toasts.append({"node": panel, "text": text, "key": key, "time": seconds})
 	while _toasts.size() > TOAST_LIMIT:
 		var oldest: Dictionary = _toasts.pop_front()
 		var node: PanelContainer = oldest["node"]
 		if is_instance_valid(node):
-			node.queue_free()
+			_retire_toast(oldest)
+
+func clear_notifications() -> void:
+	for entry: Dictionary in _toasts:
+		_retire_toast(entry)
+	_toasts.clear()
+	_recent_toasts.clear()
+
+func _retire_toast(entry: Dictionary) -> void:
+	var node: Control = entry.node
+	_toast_stack.remove_child(node)
+	node.queue_free()
+	_recent_toasts[entry.key] = Time.get_ticks_msec() + TOAST_COOLDOWN_MS
+	if _recent_toasts.size() > 32:
+		_recent_toasts.erase(_recent_toasts.keys()[0])
 
 func set_selected(index: int, block_id: int) -> void:
 	_selected_index = index
@@ -506,9 +526,9 @@ func _build_loading_panel() -> void:
 # ---------------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	_update_toasts(delta)
 	if not is_visible_in_tree():
 		return
-	_update_toasts(delta)
 	_refresh_timer += delta
 	if _refresh_timer >= 0.2:
 		_refresh_timer = 0.0
@@ -581,33 +601,50 @@ func _refresh_mode() -> void:
 		else:
 			_mode_label.text = "Creative   ·   %s" % Blocks.get_display_name(_selected_block_id)
 
+func refresh_hotbar() -> void:
+	_refresh_hotbar()
+
 func _refresh_hotbar() -> void:
 	if _slots.is_empty() or player == null or not is_instance_valid(player):
 		return
 	if _is_survival():
 		var inventory: Inventory = player.survival.inventory
 		var stacks: Array = inventory.stacks()
+		var available: Array[String] = []
+		var assigned: Array = player.hotbar_assignments.values()
+		for stack: Dictionary in stacks:
+			var id := String(stack.item)
+			if not available.has(id) and not assigned.has(id):
+				available.append(id)
+		var next := 0
 		_survival_ids.clear()
 		var equipped_index := -1
 		for index in range(HOTBAR_SLOT_COUNT):
 			var slot: HotbarSlot = _slots[index]
 			slot.visible = true
 			slot.set_key(str(index + 1))
-			if index < stacks.size():
-				var stack: Dictionary = stacks[index]
-				var id := String(stack["item"])
-				slot.set_item(id, int(stack["count"]))
+			var id := String(player.hotbar_assignments.get(index, ""))
+			if id == "" and next < available.size():
+				id = available[next]
+				next += 1
+			if id != "" and inventory.count(id) > 0:
+				slot.set_item(id, inventory.count(id))
 				_survival_ids.append(id)
 				if id == inventory.equipped:
 					equipped_index = index
 			else:
 				slot.set_empty(index + 1)
 				_survival_ids.append("")
-		var selected := equipped_index if equipped_index >= 0 else 0
+		var block_index := -1
+		if tool != null and tool.selected_survival_item != "":
+			block_index = _survival_ids.find(tool.selected_survival_item)
+			if block_index == -1:
+				tool.selected_survival_item = ""
+		var selected := block_index if block_index >= 0 else equipped_index
 		for index in range(HOTBAR_SLOT_COUNT):
 			_slots[index].set_selected(index == selected)
 		if _bag_hint != null:
-			var hidden := maxi(0, stacks.size() - HOTBAR_SLOT_COUNT)
+			var hidden := available.size() - next
 			_bag_hint.visible = hidden > 0
 			_bag_hint.text = ("+%d more in the bag   ·   I opens the inventory" % hidden) if hidden > 0 else ""
 	else:
@@ -652,7 +689,7 @@ func _update_toasts(delta: float) -> void:
 			_toasts.remove_at(index)
 			continue
 		if float(entry["time"]) <= 0.0:
-			node.queue_free()
+			_retire_toast(entry)
 			_toasts.remove_at(index)
 			continue
 		if float(entry["time"]) < 0.6:
@@ -663,7 +700,7 @@ func _update_toasts(delta: float) -> void:
 # ---------------------------------------------------------------------------
 
 func _unhandled_input(event: InputEvent) -> void:
-	if player == null or not is_instance_valid(player):
+	if get_tree().paused or player == null or not is_instance_valid(player):
 		return
 	if not _is_survival() or not player.has_method("is_controlling") or not player.is_controlling():
 		return
@@ -685,8 +722,15 @@ func _activate_survival_slot(index: int) -> void:
 	if id == "":
 		return
 	var inventory: Inventory = player.survival.inventory
+	if Items.placeable_block(id) != Blocks.AIR and tool != null:
+		tool.selected_survival_item = id
+		_refresh_hotbar()
+		return
 	if Items.is_equippable(id):
+		if tool != null:
+			tool.selected_survival_item = ""
 		var error := inventory.equip(id)
+		_refresh_hotbar()
 		if error == "":
 			show_notification("Equipped %s." % Items.label(id), 1.8, "success")
 		else:
@@ -739,7 +783,7 @@ func _make_label(text: String, size: int, color := HudTheme.TEXT) -> Label:
 
 func _infer_kind(text: String) -> String:
 	var lower := text.to_lower()
-	for word: String in ["failed", "cannot", "unavailable", "missing", "full", "rejected", "interrupted", "invalid"]:
+	for word: String in ["equip a", "failed", "cannot", "unavailable", "missing", "full", "rejected", "interrupted", "invalid"]:
 		if lower.contains(word):
 			return "warning"
 	for word: String in ["saved", "loaded", "collected", "crafted", "placed", "rested", "equipped", "filled", "transferred"]:

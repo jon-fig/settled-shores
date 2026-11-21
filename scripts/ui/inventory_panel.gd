@@ -26,6 +26,8 @@ var _equipped_label: Label
 var _mode: Button
 var _use_button: Button
 var _craft_button: Button
+var _hotbar_slot: OptionButton
+var _assign_button: Button
 var _selected_item := ""
 
 func _ready() -> void:
@@ -98,6 +100,14 @@ func _build() -> void:
 	detail_text.add_child(_detail_meta)
 
 	_use_button = _button(left, "Equip / use selected", _use_selected)
+	var assignment := HBoxContainer.new()
+	left.add_child(assignment)
+	_hotbar_slot = OptionButton.new()
+	for index in range(Hud.HOTBAR_SLOT_COUNT):
+		_hotbar_slot.add_item("Slot %d" % (index + 1))
+	assignment.add_child(_hotbar_slot)
+	_assign_button = _button(assignment, "Assign to hotbar", _assign_hotbar)
+	_button(assignment, "Clear slot", _clear_hotbar)
 	_equipped_label = Label.new()
 	_equipped_label.add_theme_font_size_override("font_size", 12)
 	_equipped_label.add_theme_color_override("font_color", HudTheme.ACCENT)
@@ -232,6 +242,7 @@ func refresh() -> void:
 		if inventory.equipped != ""
 		else "Equipped tool: bare hands"
 	)
+	_refresh_slot_labels()
 	_refresh_detail()
 	_rebuild_recipes()
 
@@ -247,9 +258,11 @@ func _refresh_detail() -> void:
 		_detail_icon.clear_icon()
 		_detail_name.text = "No item selected"
 		_detail_meta.text = "Gather resources, then choose a material to inspect it."
+		_assign_button.disabled = true
 		_use_button.disabled = true
 		_use_button.text = "Equip / use selected"
 		return
+	_assign_button.disabled = false
 	var inventory := player.survival.inventory
 	var count := inventory.count(id)
 	var definition: Dictionary = Items.DEFINITIONS.get(id, {})
@@ -259,6 +272,8 @@ func _refresh_detail() -> void:
 	var meta := "%s   ·   %d in bag" % [category.capitalize(), count]
 	if id == inventory.equipped:
 		meta += "   ·   equipped"
+	if Items.placeable_block(id) != Blocks.AIR:
+		meta += "   ·   place with right click"
 	if category == "material":
 		meta += "   ·   use it in a recipe"
 	elif category == "tool":
@@ -266,10 +281,36 @@ func _refresh_detail() -> void:
 	elif category == "food" or category == "drink":
 		meta += "   ·   restores a survival reserve"
 	_detail_meta.text = meta
-	_use_button.disabled = category == "material"
+	_use_button.disabled = category in ["material", "block"]
 	_use_button.text = _use_label(id, category)
 
+func _assign_hotbar() -> void:
+	if player == null or _selected_item == "":
+		return
+	for slot: int in player.hotbar_assignments.keys():
+		if player.hotbar_assignments[slot] == _selected_item:
+			player.hotbar_assignments.erase(slot)
+	player.hotbar_assignments[_hotbar_slot.selected] = _selected_item
+	player.hud.refresh_hotbar()
+	_refresh_slot_labels()
+	_set_feedback("%s assigned to slot %d." % [Items.label(_selected_item), _hotbar_slot.selected + 1], "success")
+
+func _clear_hotbar() -> void:
+	if player == null or not player.hotbar_assignments.erase(_hotbar_slot.selected):
+		return
+	player.hud.refresh_hotbar()
+	_refresh_slot_labels()
+	_set_feedback("Slot %d now fills automatically." % (_hotbar_slot.selected + 1), "success")
+
+func _refresh_slot_labels() -> void:
+	for index in range(Hud.HOTBAR_SLOT_COUNT):
+		var id := String(player.hotbar_assignments.get(index, ""))
+		var caption := "Slot %d" % (index + 1)
+		_hotbar_slot.set_item_text(index, caption if id == "" else "%s · %s" % [caption, Items.label(id)])
+
 func _use_label(id: String, category: String) -> String:
+	if Items.placeable_block(id) != Blocks.AIR:
+		return "Select a hotbar slot to place"
 	if category == "tool":
 		return "Unequip selected tool" if player != null and player.survival.inventory.equipped == id else "Equip selected tool"
 	match id:
@@ -376,6 +417,7 @@ func _use_selected() -> void:
 				error = player.survival.inventory.equip("")
 				success = "Unequipped %s." % Items.label(id)
 			else:
+				player.building_tool.selected_survival_item = ""
 				error = player.survival.inventory.equip(id)
 	_set_feedback(error if error != "" else success, "warning" if error != "" else "success")
 	refresh()

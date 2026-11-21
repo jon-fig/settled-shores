@@ -69,11 +69,10 @@ func _box(size: Vector3, offset: Vector3, color: Color, parent: Node3D = null) -
 	(parent if parent != null else self).add_child(node)
 	return node
 
-func _material(color: Color) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = color
-	material.disable_receive_shadows = true
+func _material(color: Color) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://scripts/player/viewmodel.gdshader")
+	material.set_shader_parameter("tint", color)
 	return material
 
 func _process(delta: float) -> void:
@@ -119,8 +118,8 @@ func _show_tool(id: String) -> void:
 		return
 	var pick: bool = Items.DEFINITIONS[id].kind == "pickaxe"
 	var color := Color(0.49,0.54,0.56) if id.begins_with("stone_") else Color(0.67,0.47,0.28)
-	(_head.material_override as StandardMaterial3D).albedo_color = color
-	(_edge.material_override as StandardMaterial3D).albedo_color = color.lightened(0.15)
+	(_head.material_override as ShaderMaterial).set_shader_parameter("tint", color)
+	(_edge.material_override as ShaderMaterial).set_shader_parameter("tint", color.lightened(0.15))
 	_head.scale = Vector3(0.32,0.07,0.08) if pick else Vector3(0.16,0.13,0.08)
 	_edge.scale = Vector3(0.10,0.055,0.065) if pick else Vector3(0.075,0.17,0.06)
 	_edge.position = Vector3(-0.19,0.345,0) if pick else Vector3(-0.095,0.35,0)

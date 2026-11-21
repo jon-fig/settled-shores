@@ -46,6 +46,8 @@ var _preview_meshes: Dictionary = {}
 var _wireframe_meshes: Dictionary = {}
 var work := HarvestAction.new()
 
+var selected_survival_item := ""
+
 func setup(p_world: VoxelWorld, p_player: Node3D, p_hud: Node = null) -> void:
 	world = p_world
 	player = p_player
@@ -94,7 +96,7 @@ func _process(_delta: float) -> void:
 		_set_visuals_visible(false)
 		return
 
-	if structure_mode:
+	if structure_mode and not player.survival_mode:
 		_update_preview(hit)
 	else:
 		_update_highlight(hit)
@@ -137,6 +139,9 @@ func _update_preview(hit: Dictionary) -> void:
 	# A solid transparent hull seen from the inside floods the whole screen, so
 	# inside the footprint (or right next to it) use a readable wireframe.
 	var bounds: AABB = world.structure_bounds(template_id, origin, structure_rotation)
+	if _preview_valid and _villager_in_bounds(bounds):
+		_preview_valid = false
+		_preview_error = "A villager is in the way."
 	var camera: Camera3D = player.get_camera()
 	var camera_inside := camera != null and bounds.grow(0.35).has_point(camera.global_position)
 	if camera_inside:
@@ -160,7 +165,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not _is_active():
 		return
 	if player.survival_mode:
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+			_place_block()
+			get_viewport().set_input_as_handled()
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed and player.rest_remaining <= 0.0:
 				var hit := _current_target()
 				if not hit.is_empty():
@@ -227,13 +235,32 @@ func _place_block() -> void:
 	if world.block_intersects_aabb(target, _player_avoid_box()):
 		feedback.emit("You cannot place a block inside yourself.")
 		return
-	world.set_block(target, get_selected_block(), true)
+	if _villager_in_bounds(AABB(Vector3(target), Vector3.ONE)):
+		feedback.emit("A villager is in the way.")
+		return
+	if player.survival_mode:
+		var block := Items.placeable_block(selected_survival_item)
+		if block == Blocks.AIR:
+			feedback.emit("Select a placeable block in the hotbar.")
+			return
+		var bag: Inventory = player.survival.inventory
+		var error := bag.exchange_with_edit(
+			{selected_survival_item: 1}, {}, world.set_block.bind(target, block, true, true)
+		)
+		if error != "":
+			feedback.emit(error)
+			return
+	elif not world.set_block(target, get_selected_block(), true):
+		return
 	_swing()
 
 ## Triggers the first-person arm animation (visual only) when the player has one.
 func _swing() -> void:
 	if player != null and is_instance_valid(player) and player.has_method("play_viewmodel_swing"):
 		player.play_viewmodel_swing()
+
+func hide_target() -> void:
+	_set_visuals_visible(false)
 
 func cancel_harvest() -> void:
 	work.active = false
@@ -256,12 +283,27 @@ func _place_structure() -> void:
 	if hit.is_empty():
 		return
 	var origin: Vector3i = hit["position"] + hit["normal"]
+	if _villager_in_bounds(world.structure_bounds(template_id, origin, structure_rotation)):
+		feedback.emit("A villager is in the way.")
+		return
 	var result := world.place_structure(template_id, origin, structure_rotation, _player_avoid_box())
 	if result["ok"]:
 		_swing()
 		feedback.emit("%s placed." % StructureLibrary.display_name(template_id))
 	else:
 		feedback.emit(String(_preview_error if _preview_error != "" else result["error"]))
+
+func _villager_in_bounds(bounds: AABB) -> bool:
+	var manager := world.get_node_or_null("NpcManager") as NpcManager
+	if manager == null:
+		return false
+	for villager: Villager in manager.npcs:
+		if is_instance_valid(villager) and not villager.is_queued_for_deletion():
+			var size := Villager.BODY_SIZE
+			var box := AABB(villager.global_position - Vector3(size.x, 0, size.z) * 0.5, size)
+			if bounds.intersects(box):
+				return true
+	return false
 
 # ---------------------------------------------------------------------------
 # Visual helpers

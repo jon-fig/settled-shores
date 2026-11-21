@@ -40,6 +40,7 @@ var edit_profiler := EditProfiler.new()
 var clock := SimulationClock.new()
 var simulation_paused := false
 ## Resource blocks explicitly placed by a builder are excluded from NPC jobs.
+## Player-built harvestable cells. True means placed for free in creative.
 var placed_resources: Dictionary = {}
 var _sky_minute := -1
 
@@ -285,15 +286,16 @@ func get_world_state() -> Dictionary:
 # Editing
 # ---------------------------------------------------------------------------
 
-func set_block(world_pos: Vector3i, block_id: int, built := false) -> bool:
-	return set_blocks([{"position": world_pos, "block": block_id}], built)
+func set_block(world_pos: Vector3i, block_id: int, built := false, paid := false) -> bool:
+	return set_blocks([{"position": world_pos, "block": block_id}], built, paid)
 
 func remove_block(world_pos: Vector3i) -> bool:
 	return set_block(world_pos, Blocks.AIR)
 
 ## Applies a batch of {"position": Vector3i, "block": int} edits atomically.
 ## All edits are validated first; if any is invalid nothing is written.
-func set_blocks(edits: Array, built := false) -> bool:
+## Built resources are reserved from NPC harvests. Paid blocks can be recovered by the player.
+func set_blocks(edits: Array, built := false, paid := false) -> bool:
 	if edits.is_empty():
 		return false
 
@@ -345,7 +347,7 @@ func set_blocks(edits: Array, built := false) -> bool:
 		for write: Dictionary in writes:
 			var chunk: Chunk = write.chunk
 			if Items.HARVEST.get(chunk.get_block(write.local), {}).has("item"):
-				placed_resources[write.position] = true
+				placed_resources[write.position] = not paid
 				chunk.modified = true
 
 	# A neighbouring chunk only needs a rebuild when the opacity of the edited
@@ -642,8 +644,14 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 	payload.player.mode = "survival" if survival_mode else "creative"
 	payload.player.crouched = low
 	payload.placed_resources = []
+	var paid_resources: Array = []
 	for cell: Vector3i in placed_resources:
-		payload.placed_resources.append([cell.x, cell.y, cell.z])
+		var coords := [cell.x, cell.y, cell.z]
+		payload.placed_resources.append(coords)
+		if not placed_resources[cell]:
+			paid_resources.append(coords)
+	if not paid_resources.is_empty():
+		payload.paid_resources = paid_resources
 	return payload
 
 ## Validates the payload first, so a rejected save never mutates the world.
@@ -673,6 +681,8 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 		if data.is_empty() or not Items.HARVEST.get(int(data[WorldConfig.chunk_index(WorldConfig.local_from_world(cell))]), {}).has("item"):
 			return "protected resource does not match saved terrain"
 		protected_cells[cell] = true
+	for coords: Array in payload.get("paid_resources", []):
+		protected_cells[Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))] = false
 
 	# Skip the first build: loaded chunks are swapped in below and rebuilt once.
 	generate(int(payload["seed"]), int(payload["chunks_x"]), int(payload["chunks_z"]), false)

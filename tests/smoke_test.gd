@@ -54,6 +54,7 @@ func _ready() -> void:
 	await _villager_checks(tf, main)
 	await preload("res://tests/survival_smoke.gd").new().run(tf, main)
 
+	await preload("res://tests/gameplay_fixes_smoke.gd").new().run(tf, main)
 	main.dev_console.close()
 	get_tree().root.remove_child(main)
 	main.free()

@@ -58,13 +58,13 @@ func advance(world: VoxelWorld, bag: Inventory, eye: Vector3, seconds: float) ->
 		return {"status": "running"}
 	active = false
 	var item: String = Items.HARVEST[block].get("item", "")
+	if world.placed_resources.get(cell, false):
+		item = ""
 	if item != "":
-		var error := bag.add(item)
+		var error := bag.exchange_with_edit({}, {item: 1}, world.remove_block.bind(cell))
 		if error != "":
 			return {"status": "failed", "reason": error}
-	if not world.remove_block(cell):
-		if item != "":
-			bag.remove(item)
+	elif not world.remove_block(cell):
 		return {"status": "failed", "reason": "Target disappeared."}
 	return {"status": "completed", "item": item, "collected": 0 if item == "" else 1}
 

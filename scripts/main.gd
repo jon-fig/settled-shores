@@ -12,6 +12,7 @@ var hud: Hud = null
 var menu: MainMenu = null
 var dev_console: DevConsole = null
 var inventory_ui: InventoryPanel
+var pause_menu: PauseMenu
 var display := DisplaySettings.new()
 ## Machine-level preferences. Tests point this at an isolated file.
 var settings_path := GameSettings.PATH
@@ -56,14 +57,19 @@ func _ready() -> void:
 	inventory_ui.rest_requested.connect(_on_rest_requested)
 	inventory_ui.action_feedback.connect(_on_inventory_feedback)
 
+	pause_menu = PauseMenu.new()
+	ui_layer.add_child(pause_menu)
+	pause_menu.resume_requested.connect(_resume_game)
+	pause_menu.save_requested.connect(_save_from_pause)
+	pause_menu.leave_requested.connect(_leave_game)
+	pause_menu.preference_changed.connect(_change_pause_preference)
+
 	menu = MainMenu.new()
 	ui_layer.add_child(menu)
 	menu.new_world_requested.connect(_on_new_world_requested)
 	menu.continue_requested.connect(_on_continue_requested)
 	menu.quit_requested.connect(_on_quit_requested)
-	display.restore(get_window())
-	if settings.display_mode != display.selected:
-		display.apply(get_window(), settings.display_mode, false)
+	display.apply(get_window(), settings.display_mode, false)
 	menu.select_display(display.selected)
 	if _settings_error != "":
 		menu.show_status("Settings: %s (using defaults)." % _settings_error)
@@ -243,6 +249,8 @@ func _fail_start(message: String) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _teardown_session() -> void:
+	hud.clear_notifications()
+	hud.bind(null, null, null)
 	if inventory_ui != null:
 		inventory_ui.close()
 	if dialogue != null and dialogue.is_open:
@@ -253,10 +261,15 @@ func _teardown_session() -> void:
 	if player != null:
 		if player.mouse_capture_changed.is_connected(_on_mouse_capture_changed):
 			player.mouse_capture_changed.disconnect(_on_mouse_capture_changed)
+		player.deactivate()
+		remove_child(player)
 		player.queue_free()
 		player = null
+	if npc_manager != null and npc_manager.events.published.is_connected(_on_world_event):
+		npc_manager.events.published.disconnect(_on_world_event)
 	if world != null:
 		world.cancel_preparation()
+		remove_child(world)
 		world.queue_free()
 		world = null
 	npc_manager = null
@@ -267,6 +280,58 @@ func _on_mouse_capture_changed(captured: bool) -> void:
 	hud.set_paused(not captured)
 	if world != null:
 		world.simulation_paused = not captured
+
+func _input(event: InputEvent) -> void:
+	if not event.is_action_pressed("release_mouse") or not is_playing() or world.is_preparing():
+		return
+	if inventory_ui.visible or dialogue.is_open or dev_console.is_open:
+		return
+	player.building_tool.cancel_harvest()
+	player.building_tool.hide_target()
+	hud.set_interaction_prompt("")
+	player.set_mouse_captured(false)
+	hud.set_paused(false)
+	get_tree().paused = true
+	pause_menu.open(settings)
+	get_viewport().set_input_as_handled()
+
+func _resume_game() -> void:
+	pause_menu.hide()
+	get_tree().paused = false
+	player.set_mouse_captured(true)
+
+func _save_from_pause() -> void:
+	var error := save_world()
+	pause_menu.show_status("World saved." if error == "" else "Save failed. " + error)
+
+func _leave_game(quit_game: bool) -> void:
+	pause_menu.hide()
+	_teardown_session()
+	get_tree().paused = false
+	if quit_game:
+		get_tree().quit()
+	else:
+		menu.set_continue_available(FileAccess.file_exists(save_path))
+		menu.show()
+
+func _change_pause_preference(key: String, value: Variant) -> void:
+	var error := ""
+	match key:
+		"display_mode":
+			error = change_display(String(value))
+		"vsync":
+			error = settings.set_vsync(bool(value))
+			settings.apply_engine_preferences()
+		"fps_limit":
+			error = settings.set_fps_limit(int(value))
+			settings.apply_engine_preferences()
+		"hud_visible":
+			error = settings.set_hud_visible(bool(value))
+			hud.visible = settings.hud_visible
+		"debug_overlay_visible":
+			error = settings.set_debug_overlay_visible(bool(value))
+			hud.set_debug_visible(settings.debug_overlay_visible)
+	pause_menu.show_status(error)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if world == null or player == null:
@@ -353,6 +418,10 @@ func save_world() -> String:
 	if world.is_preparing():
 		return "the world is still preparing"
 	var payload := world.to_save_data(player.global_position, player.get_look_angles(), player.survival, player.survival_mode, player.crouched)
+	var assignments: Array[String] = []
+	for index in range(Hud.HOTBAR_SLOT_COUNT):
+		assignments.append(String(player.hotbar_assignments.get(index, "")))
+	payload.player.hotbar = assignments
 	if npc_manager != null:
 		payload["npcs"] = npc_manager.to_save_array()
 	var error := SaveManager.write_payload(payload, save_path)
@@ -385,6 +454,11 @@ func _restore_actors(data: Dictionary) -> void:
 	_activity_order.clear()
 	var entry: Dictionary = data.get("player", {})
 	var modern := int(data.format_version) >= 3
+	player.hotbar_assignments.clear()
+	var assignments: Array = entry.get("hotbar", [])
+	for index in range(assignments.size()):
+		if assignments[index] != "":
+			player.hotbar_assignments[index] = assignments[index]
 	player.survival = SurvivalState.new()
 	if modern:
 		player.survival.restore(entry.survival)
@@ -396,10 +470,14 @@ func _restore_actors(data: Dictionary) -> void:
 	if not resolved.ok:
 		resolved = PlayerSafety.find_safe_position(world, world.spawn_position, player.get_body_size())
 	player.apply_saved_transform(resolved.get("position", world.spawn_position), entry.get("look", [0.0, 0.0]))
+	player.building_tool.cancel_harvest()
+	player.building_tool.selected_survival_item = ""
+	hud.clear_notifications()
+	hud.bind(world, player, player.building_tool)
 	npc_manager.apply_save_array(_saved_npcs(data), not modern or not data.has("npcs"))
 
 func change_display(mode: String) -> String:
-	var error := display.apply(get_window(), mode)
+	var error := display.apply(get_window(), mode, false)
 	menu.select_display(display.selected)
 	if error == "" and settings != null:
 		error = settings.set_display_mode(display.selected)
@@ -539,7 +617,7 @@ func _on_world_event(event: Dictionary) -> void:
 		_:
 			return
 	if not text.is_empty():
-		hud.show_notification(text, seconds, kind)
+		hud.show_notification(text, seconds, kind, "world")
 
 func _need_action_phrase(action: String) -> String:
 	match action:
