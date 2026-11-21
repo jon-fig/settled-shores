@@ -37,6 +37,11 @@ var _enhanced_visuals := true
 
 ## Rolling timings of the most recent block edits (see `edit_stats`).
 var edit_profiler := EditProfiler.new()
+var clock := SimulationClock.new()
+var simulation_paused := false
+## Resource blocks explicitly placed by a builder are excluded from NPC jobs.
+var placed_resources: Dictionary = {}
+var _sky_minute := -1
 
 func _ready() -> void:
 	_ensure_environment()
@@ -113,6 +118,48 @@ func _apply_visuals() -> void:
 		environment.background_color = Color(0.53, 0.71, 0.92)
 	if _sun != null:
 		_sun.visible = _enhanced_visuals
+	_sky_minute = -1
+	update_daylight()
+
+func update_daylight() -> void:
+	var bucket := floori(clock.minute_of_day() / 5.0)
+	if bucket == _sky_minute or _environment_node == null:
+		return
+	_sky_minute = bucket
+	var angle := TAU * (bucket * 5.0 / 1440.0 - 0.25)
+	var light := smoothstep(-0.22, 0.45, sin(angle))
+	var horizon := Color(0.14, 0.18, 0.31).lerp(Color(0.71, 0.83, 0.94), light)
+	var env := _environment_node.environment
+	env.background_color = horizon
+	env.ambient_light_color = Color(0.24, 0.28, 0.42).lerp(Color(0.62, 0.70, 0.80), light)
+	if env.sky != null:
+		var sky := env.sky.sky_material as ProceduralSkyMaterial
+		sky.sky_top_color = Color(0.025, 0.04, 0.10).lerp(Color(0.25, 0.45, 0.78), light)
+		sky.sky_horizon_color = horizon
+		sky.ground_horizon_color = horizon.darkened(0.18)
+	_sun.rotation.x = -angle
+	_sun.light_energy = 0.55 * light
+	# One shared unshaded material tints all terrain, including flat-sky mode.
+	_material.albedo_color = Color(0.52, 0.56, 0.68).lerp(Color.WHITE, light)
+
+func spring_cell() -> Vector3i:
+	return Vector3i(chunks_x * CHUNK_SIZE / 2 + 4, WorldGenerator.SPAWN_LEVEL, chunks_z * CHUNK_SIZE / 2 - 4)
+
+## One water tile ringed by exposed stone on the village plateau. On migration
+## only grass with open air or a plant above is eligible for replacement.
+func establish_spring() -> void:
+	var center := spring_cell()
+	var edits := []
+	for offset: Vector3i in [Vector3i.ZERO, Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]:
+		var cell := center + offset
+		var above := get_block(cell + Vector3i.UP)
+		if get_block(cell) != Blocks.GRASS or not Blocks.is_passable(above):
+			continue
+		if above != Blocks.AIR:
+			edits.append({"position": cell + Vector3i.UP, "block": Blocks.AIR})
+		edits.append({"position": cell, "block": Blocks.SPRING if offset == Vector3i.ZERO else Blocks.STONE})
+	if not edits.is_empty():
+		set_blocks(edits)
 
 ## Generates (or regenerates) the whole world from a seed.
 ## [param p_rebuild] is false only for save loading, which replaces chunk data
@@ -151,6 +198,7 @@ func clear() -> void:
 		_destroy_node(node)
 	chunk_nodes.clear()
 	chunks.clear()
+	placed_resources.clear()
 
 func _create_chunk_nodes() -> void:
 	for chunk_pos: Vector2i in chunks.keys():
@@ -225,15 +273,15 @@ func get_world_state() -> Dictionary:
 # Editing
 # ---------------------------------------------------------------------------
 
-func set_block(world_pos: Vector3i, block_id: int) -> bool:
-	return set_blocks([{"position": world_pos, "block": block_id}])
+func set_block(world_pos: Vector3i, block_id: int, built := false) -> bool:
+	return set_blocks([{"position": world_pos, "block": block_id}], built)
 
 func remove_block(world_pos: Vector3i) -> bool:
 	return set_block(world_pos, Blocks.AIR)
 
 ## Applies a batch of {"position": Vector3i, "block": int} edits atomically.
 ## All edits are validated first; if any is invalid nothing is written.
-func set_blocks(edits: Array) -> bool:
+func set_blocks(edits: Array, built := false) -> bool:
 	if edits.is_empty():
 		return false
 
@@ -258,6 +306,7 @@ func set_blocks(edits: Array) -> bool:
 		var local: Vector3i = write["local"]
 		var previous := chunk.get_block(local)
 		if chunk.set_block(local, write["block"]):
+			placed_resources.erase(write.position)
 			changed_positions.append(write["position"])
 			changed.append({
 				"position": write["position"],
@@ -271,6 +320,14 @@ func set_blocks(edits: Array) -> bool:
 
 	# Decorations cannot float: removing whatever supported one removes it too.
 	_remove_dangling_decorations(changed, changed_positions)
+	if built:
+		# A shelter can incorporate an existing log. Its ownership changes
+		# even when that particular post already had the requested voxel ID.
+		for write: Dictionary in writes:
+			var chunk: Chunk = write.chunk
+			if Items.HARVEST.get(chunk.get_block(write.local), {}).has("item"):
+				placed_resources[write.position] = true
+				chunk.modified = true
 
 	# A neighbouring chunk only needs a rebuild when the opacity of the edited
 	# border block changed (that is the only way its visible faces can change).
@@ -324,6 +381,7 @@ func _remove_dangling_decorations(changed: Array[Dictionary], changed_positions:
 		var local := WorldConfig.local_from_world(position)
 		var previous := chunk.get_block(local)
 		if chunk.set_block(local, Blocks.AIR):
+			placed_resources.erase(position)
 			changed.append({
 				"position": position,
 				"local": local,
@@ -465,7 +523,7 @@ func place_structure(template_id: String, origin: Vector3i, rotation := 0, avoid
 	for entry: Dictionary in StructureLibrary.get_blocks(template_id, rotation):
 		edits.append({"position": origin + entry["offset"], "block": entry["block"]})
 
-	if not set_blocks(edits):
+	if not set_blocks(edits, true):
 		return {"ok": false, "error": "could not write the structure blocks", "cells": 0}
 
 	structure_placed.emit(template_id, origin)
@@ -487,10 +545,18 @@ static func block_overlaps(world_pos: Vector3i, box: AABB) -> bool:
 # Persistence helpers (format and IO live in SaveManager)
 # ---------------------------------------------------------------------------
 
-func to_save_data(player_position: Vector3, player_look: Vector2) -> Dictionary:
-	return SaveManager.build_payload(
+func to_save_data(player_position: Vector3, player_look: Vector2, actor: SurvivalState = null, survival_mode := true, low := false) -> Dictionary:
+	var payload := SaveManager.build_payload(
 		world_seed, chunks_x, chunks_z, spawn_position, player_position, player_look, chunks
 	)
+	payload.clock = clock.save_data()
+	payload.player.survival = (actor if actor != null else SurvivalState.new()).save_data()
+	payload.player.mode = "survival" if survival_mode else "creative"
+	payload.player.crouched = low
+	payload.placed_resources = []
+	for cell: Vector3i in placed_resources:
+		payload.placed_resources.append([cell.x, cell.y, cell.z])
+	return payload
 
 ## Validates the payload first, so a rejected save never mutates the world.
 func apply_save_data(payload: Dictionary) -> String:
@@ -510,6 +576,14 @@ func apply_save_data(payload: Dictionary) -> String:
 		if chunk_index.y < 0 or chunk_index.y >= int(payload["chunks_z"]):
 			return "save contains a chunk outside the world"
 
+	var protected_cells := {}
+	for coords: Array in payload.get("placed_resources", []):
+		var cell := Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
+		var data: PackedByteArray = loaded.get(WorldConfig.world_to_chunk(cell), PackedByteArray())
+		if data.is_empty() or not Items.HARVEST.get(int(data[WorldConfig.chunk_index(WorldConfig.local_from_world(cell))]), {}).has("item"):
+			return "protected resource does not match saved terrain"
+		protected_cells[cell] = true
+
 	# Skip the first build: loaded chunks are swapped in below and rebuilt once.
 	generate(int(payload["seed"]), int(payload["chunks_x"]), int(payload["chunks_z"]), false)
 
@@ -517,12 +591,28 @@ func apply_save_data(payload: Dictionary) -> String:
 		var chunk: Chunk = chunks.get(chunk_pos)
 		if chunk == null:
 			continue
+		if int(payload.format_version) < 3:
+			# Old saves have no ownership list. Recognise builder-added resource
+			# blocks by comparing the saved chunk to its original seed data.
+			var raw: PackedByteArray = loaded[chunk_pos]
+			for i in range(raw.size()):
+				if raw[i] != chunk.blocks[i] and Items.HARVEST.get(int(raw[i]), {}).has("item"):
+					var local := Vector3i(i % CHUNK_SIZE, i / (CHUNK_SIZE * CHUNK_SIZE), (i / CHUNK_SIZE) % CHUNK_SIZE)
+					protected_cells[WorldConfig.chunk_origin(chunk_pos) + local] = true
 		chunk.replace_all(loaded[chunk_pos])
 
+	placed_resources = protected_cells
+	clock = SimulationClock.new()
+	if int(payload.format_version) >= 3:
+		clock.restore(payload.clock)
+	_sky_minute = -1
+	update_daylight()
 	if payload.has("spawn"):
 		spawn_position = _vector3_from_array(payload["spawn"], spawn_position)
 
 	rebuild_all()
+	if int(payload.format_version) < 3:
+		establish_spring()
 	return ""
 
 static func _vector3_from_array(values: Array, fallback: Vector3) -> Vector3:

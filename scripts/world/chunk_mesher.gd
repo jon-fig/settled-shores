@@ -4,7 +4,7 @@ extends RefCounted
 ##
 ## Only faces that touch a non-opaque neighbour are emitted, so internal faces
 ## between solid blocks never reach the GPU. Corners in FACES are listed
-## clockwise as seen from outside, with matching outward normals. Face
+## counter-clockwise as seen from outside, with matching outward normals. Face
 ## brightness is baked into vertex colors (the chunk material is unshaded), which
 ## avoids lights entirely; the material is double-sided so the terrain stays
 ## watertight at block corners regardless of winding conventions.
@@ -21,12 +21,12 @@ extends RefCounted
 const FACES := [
 	{
 		"normal": Vector3i(1, 0, 0),
-		"corners": [Vector3(1, 0, 0), Vector3(1, 0, 1), Vector3(1, 1, 1), Vector3(1, 1, 0)],
+		"corners": [Vector3(1, 0, 0), Vector3(1, 1, 0), Vector3(1, 1, 1), Vector3(1, 0, 1)],
 		"brightness": 0.80,
 	},
 	{
 		"normal": Vector3i(-1, 0, 0),
-		"corners": [Vector3(0, 0, 0), Vector3(0, 1, 0), Vector3(0, 1, 1), Vector3(0, 0, 1)],
+		"corners": [Vector3(0, 0, 0), Vector3(0, 0, 1), Vector3(0, 1, 1), Vector3(0, 1, 0)],
 		"brightness": 0.80,
 	},
 	{
@@ -51,7 +51,7 @@ const FACES := [
 	},
 ]
 
-## Two triangles per quad, counter-clockwise from outside.
+## Godot uses clockwise front faces for both drawing and one-sided collision.
 const QUAD_ORDER := [0, 2, 1, 0, 3, 2]
 
 static var _tables_ready := false
@@ -269,8 +269,7 @@ static func _add_face(surface: SurfaceTool, offset: Vector3, face: Dictionary, b
 	var tint := 0.94 + _variation(offset) * 0.12
 	var color := base_color * brightness * tint
 	var corners: Array = face["corners"]
-	# Emit counter-clockwise from outside (Godot's front-face winding), so the
-	# geometry is correct even if the material is switched back to culling.
+	# Use the same outward-facing winding as terrain.
 	for index: int in QUAD_ORDER:
 		surface.set_normal(Vector3(normal))
 		surface.set_color(color)

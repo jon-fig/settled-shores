@@ -1,0 +1,66 @@
+class_name SurvivalState
+extends RefCounted
+## Satiety, hydration and energy are reserves in [0, 100]. Rates are points
+## per simulated hour. Starting provisions are granted once per new actor.
+
+const RATES := {"satiety": 1.6, "hydration": 2.4, "energy": 1.8}
+const NEED_ACTIONS := {"hydration": "drink", "satiety": "eat", "energy": "rest"}
+const REST_SECONDS := 3.0
+const CRITICAL_RESERVE := 12.0
+var inventory := Inventory.new()
+var needs := {"satiety": 100.0, "hydration": 100.0, "energy": 100.0}
+
+func _init() -> void:
+	inventory.exchange({}, {"food": 2, "water": 1})
+
+func advance(minutes: float) -> void:
+	if minutes <= 0.0 or not is_finite(minutes):
+		return
+	for key: String in RATES:
+		needs[key] = maxf(0.0, float(needs[key]) - float(RATES[key]) * minutes / 60.0)
+
+func can_sprint() -> bool:
+	return minf(needs.satiety, minf(needs.hydration, needs.energy)) > CRITICAL_RESERVE
+
+func recover(action: String) -> String:
+	var key: String
+	var gain: float
+	var error := ""
+	match action:
+		"eat":
+			key = "satiety"
+			gain = Items.DEFINITIONS.food.recovery
+		"drink":
+			key = "hydration"
+			gain = Items.DEFINITIONS.water.recovery
+		"rest":
+			key = "energy"
+			gain = 60.0
+		_:
+			return "Unknown need."
+	if float(needs[key]) >= 99.99:
+		return "%s is already full." % key.capitalize()
+	if action == "eat":
+		error = inventory.remove("food")
+	elif action == "drink":
+		error = inventory.exchange({"water": 1}, {"empty_flask": 1})
+	if error == "":
+		needs[key] = minf(100.0, float(needs[key]) + gain)
+	return error
+
+func save_data() -> Dictionary:
+	return {"inventory": inventory.save_data(), "needs": needs.duplicate()}
+
+func restore(raw: Variant) -> String:
+	if not raw is Dictionary or not raw.get("needs") is Dictionary:
+		return "Invalid survival state."
+	var values := {}
+	for key: String in RATES:
+		var n: Variant = raw.needs.get(key)
+		if not (n is float or n is int) or not is_finite(float(n)) or n < 0 or n > 100:
+			return "Invalid %s reserve." % key
+		values[key] = float(n)
+	var error := inventory.restore(raw.get("inventory"))
+	if error == "":
+		needs = values
+	return error

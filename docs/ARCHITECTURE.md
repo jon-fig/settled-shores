@@ -1,9 +1,8 @@
 # Good Blocks — Architecture
 
-Milestone 2 keeps the Milestone 1 goal — **world data is the single source of
-truth** — and adds a small, testable villager layer on top of it. Rendering,
-collision, navigation, tools and persistence all read the same voxel data; none
-of them mutate it except through `VoxelWorld`.
+Voxel data is the source for rendering, collision, navigation and harvesting.
+`VoxelWorld` owns runtime terrain edits. Player and villager actions share
+inventory transactions, resource checks and crafting recipes.
 
 ## 1. Responsibilities
 
@@ -25,7 +24,10 @@ of them mutate it except through `VoxelWorld`.
 | Blocky humanoid model | `scripts/npc/villager_model.gd` (`VillagerModel`) |
 | Grid navigation | `scripts/npc/voxel_navigation.gd` (`VoxelNavigation`) |
 | Controller interface | `scripts/npc/npc_controller.gd` (`NpcController`) |
-| Default wandering controller | `scripts/npc/wander_controller.gd` (`WanderController`) |
+| Local decisions and wandering | `scripts/npc/village_controller.gd`, `wander_controller.gd` |
+| Task execution and target search | `scripts/npc/villager_tasks.gd`, `resource_search.gd` |
+| Actor state, items and recipes | `scripts/survival/` |
+| Simulation time | `scripts/world/simulation_clock.gd` |
 | Spawning, registry, debug, persistence | `scripts/npc/npc_manager.gd` (`NpcManager`) |
 | HUD / menu / dialogue | `scripts/ui/hud.gd`, `main_menu.gd`, `dialogue_ui.gd` |
 | Console UI + commands | `scripts/dev/dev_console.gd`, `console_registry.gd` |
@@ -97,8 +99,7 @@ could see the gap, and Godot's concave collision pushed the embedded capsule
 further into the canopy instead of out. Overlapping canopies could also create
 one-wide shafts.
 
-Foliage remains solid. Generation now guarantees that the player never has to
-enter a space too short to stand in:
+Foliage remains solid. Milestone 2 added generation-time clearance rules:
 
 - `MIN_TREE_SPACING = 5` keeps canopies from merging into narrow slots;
 - every tree records a canopy volume; a sealing pass fills (a) one-block gaps
@@ -108,9 +109,27 @@ enter a space too short to stand in:
   notch beneath them;
 - a fallback tree guarantees at least one tree per world.
 
-Regression suites assert zero crawlspaces/shafts on known seeds (including the
-reported save seed 4037556244), collision/geometry agreement and tree spacing.
-`unstuck` and block breaking remain the recovery tools for player-built traps.
+These rules cover sampled generated shapes. Slopes, overlapping leaf clusters,
+edited blocks and player posture also affect whether a route is passable.
+
+The Milestone 3 physics probe sent front-face-only rays and swept the real
+capsule against all six sides of an isolated leaf. Both X rays missed before
+the fix. All six capsule sweeps registered contact. Two faces had reversed
+winding, which the double-sided render material concealed. The cube table now
+emits outward-facing Godot triangles for every axis. A separate placement bug
+treated the feet as the minimum X/Z corner of the capsule. Placing a block on
+its negative side could embed the body in a hollow concave collider before its
+next movement tick. Placement, safe-position searches and save restoration now
+use centered bounds. Attribution of each reported incident would require its
+world edits, position and input sequence.
+
+The physical regressions cover jumps against edited overhangs crossing a chunk
+seam, backing away, canopy landings, all six faces and crouching under a one-block
+ceiling. Ctrl changes a scene-local capsule from 1.70 m to 0.92 m at 4.8 m/s,
+keeping the feet fixed and the eye 0.15 m below the top. Standing requires voxel
+clearance and an upward physics sweep. Crouching overrides sprint and jump.
+Legitimate enclosed pits can be opened by hand. The explicit `unstuck` search
+also looks for an onward walkable cell.
 
 ## 5. Building tool
 
@@ -202,12 +221,14 @@ the console closes dialogue first.
 
 - The controller interface issues intentions; the villager validates and
   executes them locally.
-- Possible future actions (move, inspect, interact, gather, place, build) should
-  be added as validated `Villager`/`VoxelWorld` methods, not as free-form code.
+- Move, gather, craft, eat, drink and rest use validated task requests. New
+  action types can follow the request and result contract in section 14.
 - The developer console is never reachable from `Villager` or `NpcController`.
 - No engine assumptions tie NPCs to rendered chunks, leaving room for streaming.
 
-## 7. Save / load (format 2)
+## 7. Save / load
+
+The following is the legacy format 2 layout. Format 3 retains these fields.
 
 ```json
 {
@@ -235,6 +256,16 @@ the console closes dialogue first.
   villager is relocated to safe ground near the world spawn.
 - Writes are atomic (`<path>.tmp`, `<path>.bak`); all validation happens before
   the world is touched. Nodes are never serialized.
+
+Format 3 adds `clock` (elapsed game minutes and real seconds per day), player
+mode and crouch state, and `survival` on each actor. The latter contains item
+stacks, equipped item ID and numeric reserves. NPCs checkpoint current and
+suspended intentions, committed quantity, remaining timeout and retries.
+Loading reconstructs a fresh search and swing. Inventory gains from completed
+units survive a reload exactly once. The list of builder-placed resource
+coordinates is checked against the saved chunks. For older chunks, comparison
+with seeded terrain identifies added resource blocks. Earlier saves cannot
+distinguish a natural block replaced with an identical block in the same cell.
 
 ## 8. Developer console boundary
 
@@ -273,6 +304,14 @@ Measured headless debug builds (not a GTX 750 Ti gameplay test):
 - Debug overlays refresh at 4 Hz and use one `ImmediateMesh`; they are off by
   default.
 
+The Milestone 3 graphical benchmark (`tests/bench_survival.gd`) sampled a
+stationary Windows spawn view with three working villagers, 36 chunks and the
+GTX 750 Ti at 1280×720. A verification run over 20 uncapped seconds measured
+603 FPS, a 1.55 ms median frame time, 2.52 ms p95 and a 16.89 ms worst frame;
+three tasks completed. Earlier runs reached 742 FPS, so the result varies with
+background load. This benchmark includes rendering, voxel searches, work, clock
+updates and needs.
+
 Collision and navigation stay on the main thread: no delayed invisible walls and
 no off-thread voxel mutation.
 
@@ -293,8 +332,68 @@ world existence remain separate concepts.
 - `test_milestone2`: canopy collision regressions, definitions/models, manager,
   navigation (flat, steps, walls, drops, bounds, unreachable, snapping),
   villager states/replanning, NPC persistence/legacy saves, dialogue UI;
+- `test_survival`: inventory transactions, stack limits, recipes, atomic
+  ingredient use, clock rollover, reserve depletion, timed harvesting, tool
+  requirements, builder-resource protection, task interruption/resumption,
+  cancellation, bounded search failure and v3 save validation;
 - `smoke_test`: scene startup, console isolation, real-physics villager walking,
-  `E` dialogue, physics ray on foliage and the new console commands.
+  `E` dialogue, physics ray on foliage and the new console commands;
+- `survival_smoke`: real crouch movement and low ceilings, canopy landing
+  regressions, held-click harvesting, inventory crafting, timed rest, physical
+  NPC gathering/mining/refilling, dialogue transfers and orders, display
+  transitions, and v1/v2/v3 session reloads.
 
-Benchmarks (`bench_edits.gd`, `bench_worlds.gd`, `bench_npcs.gd`) are manual
-helpers, not pass/fail checks.
+Benchmarks (`bench_edits.gd`, `bench_worlds.gd`, `bench_npcs.gd`,
+`bench_survival.gd`) are manual helpers, not pass/fail checks.
+
+## 13. Survival and simulation
+
+`Items` defines string IDs, stack limits, tool categories, action times and
+explicit block-to-drop mappings. `Inventory` packs identical items, plans
+debits and credits against final slot capacity, and commits only a valid
+exchange. Transfers validate both bags first. `Recipes` uses the same exchange
+for ingredient consumption and batched output. `HarvestAction` validates the
+voxel, reach, line of sight and held tool at the work site and on completion.
+It reserves space for a deterministic drop, removes one voxel through
+`VoxelWorld`, and returns the drop directly to the bag. NPC selection skips
+builder-placed resources. Clearing a leaf or soil yields no collectible.
+
+`SimulationClock.advance(seconds)` returns elapsed simulated minutes.
+`Main` advances the clock and each actor's reserves on unpaused physics ticks.
+The environment reads time in five-minute buckets, reusing the sky, sun and
+shared terrain material. Console time changes update the display directly.
+Each simulated hour spends 1.6 satiety, 2.4 hydration and 1.8 energy points.
+Food restores 45, water restores 55, and a three-second rest restores 60.
+All reserves use a 0–100 scale. At 12 or below the player can still walk,
+crouch, jump and gather. Sprinting resumes when all three reserves exceed 12.
+
+## 14. Villager task contract
+
+`villager.request_task(request)` accepts JSON-compatible dictionaries
+and returns a pending acknowledgement or a failure with a reason. Requests are
+allowlisted. The executor has no reference to the console, window or player UI.
+
+| Request | Arguments |
+|---|---|
+| `gather` | `resource` is `wood`, `stone` or `food`. Optional `quantity` is 1–32 |
+| `craft` | `recipe` is an output item ID. Optional `quantity` counts batches |
+| `move` | `destination` is a three-integer standing cell |
+| `eat`, `drink`, `rest` | No arguments |
+
+A gather request such as `{"action":"gather","resource":"wood","quantity":2}`
+moves from pending to running. A breadth-first search visits up to 12 standing
+cells per tick and 900 per search using the same neighbour rules as A*. The
+villager walks to a reachable work site, checks the target and tool, and
+commits one unit at a time. Each job has 90 seconds of active time and two
+target retries. Cancellation stops movement and reports the quantity already
+collected. Terminal outcomes are compact dictionaries, for example
+`{"action":"gather","resource":"wood","quantity":2,"status":"completed","collected":2}`.
+The `villager.tasks.finished` signal delivers the result once when the job ends.
+`last_result` reports work, and `last_need_result` reports need-driven actions.
+
+Needs latch below 35 and release at 65. Moderate needs wait for active work.
+At 12 or below, one job can be suspended during local recovery. A failed need
+backs off for 30 seconds and work resumes with its original progress and budget.
+Dialogue and paused UI stop the simulation. `VillageController` supplies a
+short stocking routine and inherits seeded wandering when idle. Future
+controllers can use the same request and result boundary.

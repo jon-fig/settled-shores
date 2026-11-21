@@ -104,6 +104,7 @@ func _spawn_entry(entry: Dictionary, near_position: Vector3) -> Villager:
 	villager.position = spot
 	add_child(villager)
 	villager.setup(world, npc_id, name_value, appearance, seed_value, VoxelNavigation.cell_of(spot))
+	villager.set_controller(VillageController.new())
 
 	var lines: Array = []
 	var greeting := String(entry.get("greeting", "")).strip_edges()
@@ -239,11 +240,16 @@ func to_save_array() -> Array:
 
 ## Restores villagers from a save payload. An absent or empty list (legacy saves
 ## from before Milestone 2) spawns the three default villagers instead.
-func apply_save_array(entries: Array) -> String:
+func apply_save_array(entries: Array, default_if_empty := true) -> String:
+	var error := SaveManager.validate_npcs(entries)
+	if error != "":
+		return error
+	max_npcs = maxi(max_npcs, entries.size())
 	clear_npcs()
 	_next_id = 1
 	if entries.is_empty():
-		spawn_default_villagers()
+		if default_if_empty:
+			spawn_default_villagers()
 		return ""
 
 	var spawned := 0
@@ -268,6 +274,10 @@ func apply_save_array(entries: Array) -> String:
 			# world spawn rather than dropping the villager silently.
 			villager = _spawn_entry(data, world.spawn_position)
 		if villager != null:
+			if entry.has("survival"):
+				villager.survival.restore(entry.survival)
+			if entry.has("tasks"):
+				villager.tasks.restore(entry.tasks)
 			spawned += 1
 
 	if spawned == 0:
@@ -328,7 +338,7 @@ func info_report(npc_id: String) -> String:
 		"ID: %s   Name: %s   State: %s   Controller: %s\n"
 		+ "Position: %.2f, %.2f, %.2f   Destination: %d, %d, %d\n"
 		+ "Path: %d remaining, valid=%s, replans=%d\n"
-		+ "Last failure: %s"
+		+ "Last failure: %s\nTask: %s\nLast result: %s\nLast need: %s\nNeeds: %s\nBag: %s"
 	) % [
 		info["id"], info["name"], info["state"], info["controller"],
 		position.x, position.y, position.z,
@@ -336,6 +346,9 @@ func info_report(npc_id: String) -> String:
 		int(info["path_length"]) - int(info["path_index"]),
 		str(info["path_valid"]), int(info["replans"]),
 		String(info["last_failure"]) if String(info["last_failure"]) != "" else "(none)",
+		JSON.stringify(villager.tasks.current), JSON.stringify(villager.tasks.last_result),
+		JSON.stringify(villager.tasks.last_need_result),
+		JSON.stringify(villager.survival.needs), JSON.stringify(villager.survival.inventory.stacks()),
 	]
 
 func _process(delta: float) -> void:
@@ -361,11 +374,13 @@ func _update_debug_mesh() -> void:
 		_debug_mesh.material_override = material
 		add_child(_debug_mesh)
 
-	var immediate := ImmediateMesh.new()
-	immediate.surface_begin(Mesh.PRIMITIVE_LINES)
+	var immediate: ImmediateMesh
 	for villager: Villager in npcs:
-		if not is_instance_valid(villager):
+		if not is_instance_valid(villager) or villager.state != Villager.STATE_WANDERING:
 			continue
+		if immediate == null:
+			immediate = ImmediateMesh.new()
+			immediate.surface_begin(Mesh.PRIMITIVE_LINES)
 		var info := villager.get_debug_info()
 		var color := _state_color(int(info["state"]))
 		var previous := villager.global_position + Vector3(0.0, 0.15, 0.0)
@@ -375,15 +390,15 @@ func _update_debug_mesh() -> void:
 			immediate.surface_add_vertex(previous)
 			immediate.surface_add_vertex(point)
 			previous = point
-		if villager.state == Villager.STATE_WANDERING:
-			var marker := VoxelNavigation.center_of(villager.destination) + Vector3(0.0, 0.2, 0.0)
-			immediate.surface_set_color(color)
-			for offset: Vector3 in [Vector3(0.4, 0, 0), Vector3(0, 0, 0.4)]:
-				immediate.surface_add_vertex(marker - offset)
-				immediate.surface_add_vertex(marker + offset)
-	immediate.surface_end()
+		var marker := VoxelNavigation.center_of(villager.destination) + Vector3(0.0, 0.2, 0.0)
+		immediate.surface_set_color(color)
+		for offset: Vector3 in [Vector3(0.4, 0, 0), Vector3(0, 0, 0.4)]:
+			immediate.surface_add_vertex(marker - offset)
+			immediate.surface_add_vertex(marker + offset)
+	if immediate != null:
+		immediate.surface_end()
 	_debug_mesh.mesh = immediate
-	_debug_mesh.visible = true
+	_debug_mesh.visible = immediate != null
 
 func _state_color(state: int) -> Color:
 	match state:

@@ -1,0 +1,283 @@
+extends RefCounted
+
+func run(tf: TestFramework) -> void:
+	_inventory(tf)
+	_recipes(tf)
+	_time_and_needs(tf)
+	_harvesting(tf)
+	_tasks(tf)
+	_saves(tf)
+
+func _inventory(tf: TestFramework) -> void:
+	tf.begin_suite("Inventory transactions")
+	var bag := Inventory.new(2)
+	tf.equal(bag.add("log", 17), "", "logs split across two slots")
+	tf.equal(bag.stacks(), [{"item":"log","count":16}, {"item":"log","count":1}], "each stack respects its limit")
+	var before := bag.save_data()
+	tf.check(bag.add("stone") != "", "distinct item requires a free slot")
+	tf.check(bag.remove("log", 18) != "", "failed removal reports insufficient items")
+	tf.check(bag.add("missing") != "" and bag.add("stone", -1) != "", "unknown and negative additions fail")
+	tf.check(bag.remove("log", 1.5) != "", "fractional removal is rejected without truncating")
+	tf.equal(bag.save_data(), before, "failed transactions leave every stack intact")
+	var other := Inventory.new(1)
+	other.add("stone", 16)
+	tf.check(bag.transfer(other, "log", 16) != "", "full destination rejects transfer")
+	tf.equal(bag.count("log"), 17, "rejected transfer keeps source")
+	tf.equal(other.count("stone"), 16, "rejected transfer keeps destination")
+	other.remove("stone", 16)
+	tf.equal(bag.transfer(other, "log", 10), "", "transfer succeeds")
+	tf.equal([bag.count("log"), other.count("log")], [7,10], "transfer conserves items")
+	tf.check(bag.transfer(bag, "log", 1) != "", "self transfer rejected")
+	tf.check(bag.equip("wooden_axe") != "", "cannot equip unowned tool")
+	bag.add("wooden_axe")
+	tf.equal(bag.equip("wooden_axe"), "", "owned tool can be equipped")
+	bag.remove("wooden_axe")
+	tf.equal(bag.equipped, "", "removing last equipped tool clears selection")
+	before = bag.save_data()
+	for bad: Variant in [
+		{"stacks":[{"item":"log","count":1.5}]}, {"stacks":[{"item":"log","count":17}]},
+		{"stacks":[{"item":"stone","count":0}]}, {"stacks":[{"item":"???","count":1}]},
+		{"stacks":[],"equipped":"stone_axe"}, {"stacks":[{}, {}, {}]}, null]:
+		tf.check(bag.restore(bad) != "", "invalid saved stack or tool rejected")
+	tf.equal(bag.save_data(), before, "invalid load keeps the live inventory")
+
+func _recipes(tf: TestFramework) -> void:
+	tf.begin_suite("Shared crafting")
+	var bag := Inventory.new()
+	bag.add("log", 4)
+	tf.equal(Recipes.craft(bag, "plank", 4), "", "craft four batches of planks")
+	tf.equal(bag.count("plank"), 16, "recipe output scales by batch")
+	tf.equal(bag.count("log"), 0, "all four ingredients consumed")
+	Recipes.craft(bag, "stick", 2)
+	bag.add("stone", 6)
+	for tool: String in ["wooden_axe", "wooden_pickaxe", "stone_axe", "stone_pickaxe"]:
+		tf.equal(Recipes.craft(bag, tool), "", "craft " + tool)
+		tf.equal(bag.count(tool), 1, "one finished " + tool)
+	var before := bag.save_data()
+	tf.check(Recipes.craft(bag, "stone_axe") != "", "missing ingredients reject recipe")
+	tf.check(Recipes.craft(bag, "unknown") != "" and Recipes.craft(bag, "plank", 0) != "", "unknown recipe or invalid batch rejected")
+	tf.check(Recipes.craft(bag, "plank", 1.5) != "", "fractional crafting batch rejected")
+	tf.equal(bag.save_data(), before, "failed recipes spend nothing")
+	var small := Inventory.new(1)
+	small.add("log", 2)
+	tf.check(Recipes.craft(small, "plank") != "", "output cannot displace remaining ingredients")
+	tf.equal(small.count("log"), 2, "no ingredient lost to overflow")
+	tf.equal(Recipes.craft(small, "plank", 2), "", "batch can use the slot its ingredients free")
+
+func _time_and_needs(tf: TestFramework) -> void:
+	tf.begin_suite("Clock and survival reserves")
+	var clock := SimulationClock.new()
+	clock.day_seconds = 240
+	clock.set_time(23, 50)
+	tf.equal(clock.advance(5, true), 0.0, "paused clock advances no minutes")
+	tf.equal(clock.minute_of_day(), 1430, "paused time stays fixed")
+	tf.equal(clock.advance(5), 30.0, "configured day length drives time")
+	tf.equal(clock.label(), "Day 2   00:20", "midnight increments the day")
+	tf.check(not clock.set_time(24, 0), "invalid hour rejected")
+	var copy := SimulationClock.new()
+	tf.equal(copy.restore(clock.save_data()), "", "clock round-trip validates")
+	tf.equal(copy.save_data(), clock.save_data(), "clock keeps day fraction and duration")
+	var actor := SurvivalState.new()
+	tf.check(actor.can_sprint(), "full reserves allow sprinting")
+	var split := SurvivalState.new()
+	actor.advance(120)
+	for _i in range(12):
+		split.advance(10)
+	for key: String in SurvivalState.RATES:
+		tf.check(is_equal_approx(actor.needs[key], split.needs[key]), "step-independent " + key)
+	actor.advance(1e6)
+	tf.equal(actor.needs.energy, 0.0, "depletion clamps at zero")
+	tf.check(not actor.can_sprint(), "critical reserves limit exertion")
+	tf.equal(actor.recover("eat"), "", "eating consumes berries")
+	tf.equal(actor.inventory.count("food"), 1, "food debited exactly once")
+	tf.equal(actor.recover("drink"), "", "drinking uses a filled container")
+	tf.equal([actor.inventory.count("water"), actor.inventory.count("empty_flask")], [0,1], "empty flask is retained")
+	var prior: float = actor.needs.hydration
+	tf.check(actor.recover("drink") != "" and actor.needs.hydration == prior, "empty flask cannot restore thirst")
+	tf.check(actor.recover("rest") == "" and actor.needs.energy > 0.0, "finishing rest restores energy")
+	tf.check(actor.can_sprint(), "eating, drinking and resting restore sprint")
+	actor.recover("rest")
+	tf.equal(actor.needs.energy, 100.0, "recovery clamps at 100")
+
+func _small_world() -> VoxelWorld:
+	var world := VoxelWorld.new()
+	world.chunks_x = 1
+	world.chunks_z = 1
+	var chunk := Chunk.new(Vector2i.ZERO)
+	world.chunks[Vector2i.ZERO] = chunk
+	for x in range(16):
+		for z in range(16):
+			chunk.set_block(Vector3i(x, 10, z), Blocks.GRASS)
+	world.spawn_position = Vector3(8.5, 11.0, 8.5)
+	return world
+
+func _harvesting(tf: TestFramework) -> void:
+	tf.begin_suite("Timed voxel harvests")
+	var world := _small_world()
+	var bag := Inventory.new()
+	var work := HarvestAction.new()
+	var cell := Vector3i(5,11,5)
+	var eye := Vector3(5.5, 12.4, 7.5)
+	var adjacent := cell + Vector3i.LEFT
+	world.set_block(cell, Blocks.WOOD)
+	world.set_block(adjacent, Blocks.WOOD, true)
+	tf.equal(work.begin(world, bag, eye, cell), "", "hand chopping bootstraps survival")
+	var hand_time := work.duration
+	tf.equal(work.advance(world, bag, eye, 0.2).status, "running", "an unfinished swing produces no drop")
+	tf.equal([bag.count("log"), world.get_block(cell)], [0, Blocks.WOOD], "world and bag agree during a swing")
+	world.set_block(cell, Blocks.STONE)
+	tf.equal(work.advance(world, bag, eye, 2).status, "failed", "replacement during work invalidates target")
+	tf.check(work.begin(world, bag, eye, cell) != "", "stone requires a pickaxe")
+	world.set_block(cell, Blocks.WOOD)
+	bag.add("wooden_axe")
+	bag.equip("wooden_axe")
+	tf.equal(work.begin(world, bag, eye, cell), "", "axe can chop wood")
+	tf.check(work.duration < hand_time, "equipping axe shortens action time")
+	tf.equal(work.advance(world, bag, eye, 3).status, "completed", "completed swing collects output")
+	tf.equal(work.advance(world, bag, eye, 3).status, "failed", "finished swing cannot be replayed")
+	tf.equal([bag.count("log"), world.get_block(cell), world.get_block(adjacent)], [1, Blocks.AIR, Blocks.WOOD], "one log collected and neighbouring construction preserved")
+	tf.check(work.begin(world, bag, eye, adjacent, true) != "", "autonomous gathering protects builder-placed wood")
+	world.set_block(cell, Blocks.STONE)
+	bag.add("stone_pickaxe")
+	bag.equip("stone_pickaxe")
+	tf.equal(work.begin(world, bag, eye, cell), "", "stone pickaxe can mine stone")
+	tf.equal(work.advance(world, bag, eye, 2).item, "stone", "stone block explicitly maps to stone item")
+	world.set_block(cell, Blocks.WOOD)
+	var full := Inventory.new(1)
+	full.add("stone", 16)
+	work.begin(world, full, eye, cell)
+	tf.equal(work.advance(world, full, eye, 5).status, "failed", "full bag rejects completed harvest")
+	tf.equal(world.get_block(cell), Blocks.WOOD, "resource stays in world when bag is full")
+	tf.check(work.begin(world, bag, eye + Vector3(8,0,0), cell) != "", "distant harvest rejected")
+	world.set_block(cell + Vector3i.BACK + Vector3i.UP, Blocks.STONE)
+	world.set_block(cell + Vector3i.BACK, Blocks.STONE)
+	tf.check(work.begin(world, bag, eye, cell) != "", "mining through wall rejected")
+	var post := Vector3i(2, 13, 2)
+	world.set_block(post, Blocks.WOOD)
+	world.set_blocks([{"position":post,"block":Blocks.WOOD}, {"position":post + Vector3i.UP,"block":Blocks.PLANKS}], true)
+	tf.check(world.placed_resources.has(post), "building protects a natural log incorporated into a structure")
+	var plant := Vector3i(3,11,4)
+	world.set_block(plant, Blocks.BUSH, true)
+	world.remove_block(plant + Vector3i.DOWN)
+	tf.check(not world.placed_resources.has(plant), "removing support clears ownership of the uprooted bush")
+	world.free()
+
+func _tasks(tf: TestFramework) -> void:
+	tf.begin_suite("Local task execution")
+	var world := _small_world()
+	var npc: Villager = preload("res://scenes/villager.tscn").instantiate()
+	npc.world = world
+	npc.position = world.spawn_position
+	var jobs := npc.tasks
+	tf.equal(npc.request_task(["gather"]).status, "failed", "controller endpoint rejects a non-object request")
+	for invalid: Variant in [{}, {"action":"console","text":"tp 0 0 0"},
+		{"action":"gather","resource":"wood","quantity":-1}, {"action":"move","destination":[0,20.5,0]},
+		{"action":"craft","recipe":"house"}, {"action":"rest","code":"anything"}]:
+		tf.check(VillagerTasks.validate_request(invalid) != "", "malformed or unregistered intention rejected")
+	var request := {"action":"gather","resource":"wood","quantity":2}
+	world.set_block(Vector3i(9,11,8), Blocks.WOOD)
+	world.set_block(Vector3i(8,11,9), Blocks.WOOD)
+	tf.equal(jobs.submit(npc, request).status, "pending", "valid intention queued")
+	tf.equal(jobs.submit(npc, request).status, "failed", "second request cannot replace active work")
+	jobs.tick(npc, 2.0)
+	tf.equal(jobs.current.collected, 1, "partial gather tracks committed units")
+	npc.survival.needs.satiety = 20.0
+	jobs.tick(npc, 0.1)
+	tf.equal(jobs.current.request.action, "gather", "moderate hunger allows work to continue")
+	npc.survival.needs.satiety = 4.0
+	jobs.tick(npc, 0.1)
+	tf.equal(jobs.last_need_result.get("action"), "eat", "critical hunger triggers a local meal")
+	tf.equal(jobs.current.collected, 1, "suspended job resumes with committed progress")
+	jobs.tick(npc, 2.0)
+	tf.equal(jobs.last_result.get("status"), "completed", "resumed gather completes")
+	tf.equal(npc.survival.inventory.count("log"), 2, "interruption never duplicates a log")
+	jobs.tick(npc, 0.1)
+	tf.check(npc.survival.needs.satiety >= jobs.recovered_threshold, "latched need recovers past the release threshold")
+	jobs.submit(npc, {"action":"craft","recipe":"plank","quantity":2})
+	jobs.tick(npc, 0.1)
+	tf.equal(npc.survival.inventory.count("plank"), 8, "NPC uses the same recipe transaction")
+	jobs.submit(npc, {"action":"gather","resource":"stone"})
+	jobs.tick(npc, 0.1)
+	tf.equal(jobs.last_result.get("status"), "failed", "missing NPC pickaxe yields a bounded failure")
+	npc.survival.needs.satiety = 0.0
+	jobs.tick(npc, 0.1)
+	tf.equal(jobs.last_need_result.get("status"), "failed", "unavailable food yields a result")
+	npc.survival.inventory.add("food")
+	jobs.tick(npc, 1.0)
+	tf.equal(npc.survival.inventory.count("food"), 1, "failed need is on cooldown")
+	jobs.submit(npc, request)
+	for _i in range(80):
+		jobs.tick(npc, 0.1)
+	tf.check(jobs.last_result.get("reason", "").contains("search area"), "exhausted local resource search stops")
+	npc.survival.needs.satiety = 100.0
+	jobs.submit(npc, request)
+	jobs.tick(npc, VillagerTasks.TIMEOUT + 1)
+	tf.equal(jobs.last_result.get("reason"), "Task timed out.", "timeout stops pending work")
+	jobs.submit(npc, request)
+	tf.equal(jobs.cancel(npc).status, "cancelled", "cancellation yields a terminal result")
+	tf.check(jobs.current.is_empty() and npc.path.is_empty(), "cancel clears movement and unfinished work")
+	var first := Vector3i(9,11,8)
+	var alternate := Vector3i(8,11,9)
+	world.set_block(first, Blocks.WOOD)
+	world.set_block(alternate, Blocks.WOOD)
+	npc.request_task({"action":"gather","resource":"wood"})
+	jobs.tick(npc, 0.1)
+	world.remove_block(first)
+	jobs.tick(npc, 0.1)
+	tf.equal(jobs.current.get("retries"), 1, "a vanished work target uses one retry")
+	jobs.tick(npc, 2.0)
+	tf.check(jobs.last_result.get("status") == "completed" and world.get_block(alternate) == Blocks.AIR, "NPC retargets and collects only the remaining resource")
+	npc.request_task(request)
+	npc.survival.inventory.exchange({"water":1}, {"empty_flask":1})
+	npc.survival.needs.hydration = 2.0
+	jobs.tick(npc, 0.1)
+	tf.equal(jobs.suspended.get("status"), "suspended", "a multi-tick critical need suspends active work")
+	var checkpoint := jobs.save_data()
+	tf.equal(VillagerTasks.validate_checkpoint(checkpoint), "", "suspended and active tasks form a valid checkpoint")
+	var resumed := VillagerTasks.new()
+	tf.equal(resumed.restore(checkpoint), "", "interrupted task checkpoint restores")
+	for _i in range(40):
+		resumed.tick(npc, 0.1)
+		if not resumed.last_need_result.is_empty():
+			break
+	tf.equal(resumed.last_need_result.get("status"), "failed", "no reachable water source yields a bounded result")
+	tf.equal(resumed.current.get("request"), request, "work resumes after an unavailable critical supply")
+	var bad := checkpoint.duplicate(true)
+	bad.suspended.retries = 500
+	tf.check(resumed.restore(bad) != "", "malformed checkpoint rejected before replacing the live job")
+	npc.free()
+	world.free()
+
+func _saves(tf: TestFramework) -> void:
+	tf.begin_suite("Survival save validation")
+	var world := _small_world()
+	var state := SurvivalState.new()
+	state.inventory.add("stone_pickaxe")
+	state.inventory.equip("stone_pickaxe")
+	state.advance(180)
+	world.clock.advance(236)
+	var data := world.to_save_data(world.spawn_position, Vector2.ZERO, state, true, true)
+	tf.equal(data.format_version, 3, "current format is version three")
+	tf.equal(SaveManager.validate_payload(data), "", "complete survival snapshot validates")
+	var damaged := data.duplicate(true)
+	damaged.player.survival.needs.energy = NAN
+	tf.check(world.apply_save_data(damaged) != "", "non-finite needs rejected before terrain changes")
+	damaged = data.duplicate(true)
+	damaged.player.survival.inventory.stacks[0].count = -1
+	tf.check(world.apply_save_data(damaged) != "", "corrupt player stack rejected")
+	damaged = data.duplicate(true)
+	damaged.clock.day_seconds = 0
+	tf.check(world.apply_save_data(damaged) != "", "zero day length rejected")
+	damaged = data.duplicate(true)
+	damaged.placed_resources = [[-1, 1, 2]]
+	tf.check(world.apply_save_data(damaged) != "", "out-of-world ownership rejected")
+	tf.equal(world.clock.save_data(), data.clock, "rejected loads preserve prior simulation")
+	for version in [1,2]:
+		var legacy := data.duplicate(true)
+		legacy.format_version = version
+		legacy.erase("clock")
+		legacy.erase("placed_resources")
+		for key: String in ["survival", "mode", "crouched"]:
+			legacy.player.erase(key)
+		tf.equal(SaveManager.validate_payload(legacy), "", "genuine v%d shape still validates" % version)
+	world.free()

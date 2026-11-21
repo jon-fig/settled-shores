@@ -25,6 +25,10 @@ var player: CharacterBody3D = null
 var _bob_time := 0.0
 var _idle_time := 0.0
 var _swing_time := 0.0
+var _equipped := ""
+var _held: Node3D
+var _head: MeshInstance3D
+var _edge: MeshInstance3D
 
 func _ready() -> void:
 	_build()
@@ -54,7 +58,7 @@ func _build() -> void:
 	position = BASE_POSITION
 	rotation = BASE_ROTATION
 
-func _box(size: Vector3, offset: Vector3, color: Color) -> MeshInstance3D:
+func _box(size: Vector3, offset: Vector3, color: Color, parent: Node3D = null) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
 	mesh.size = size
@@ -62,7 +66,7 @@ func _box(size: Vector3, offset: Vector3, color: Color) -> MeshInstance3D:
 	node.material_override = _material(color)
 	node.position = offset
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(node)
+	(parent if parent != null else self).add_child(node)
 	return node
 
 func _material(color: Color) -> StandardMaterial3D:
@@ -76,6 +80,9 @@ func _process(delta: float) -> void:
 	var moving := false
 	if player != null and is_instance_valid(player):
 		moving = player.velocity.length() > 0.6 and player.is_on_floor()
+		var tool: String = player.survival.inventory.equipped if player.survival_mode else ""
+		if _equipped != tool:
+			_show_tool(tool)
 
 	_idle_time += delta
 	_bob_time += delta * (9.0 if moving else 1.5)
@@ -96,3 +103,25 @@ func _process(delta: float) -> void:
 
 	position = offset
 	rotation = angles
+
+func _show_tool(id: String) -> void:
+	_equipped = id
+	if _held == null:
+		_held = Node3D.new()
+		_held.position = Vector3(-0.05, 0.0, -0.54)
+		_held.rotation = Vector3(-0.34, -0.36, 0.10)
+		add_child(_held)
+		_box(Vector3(0.055, 0.53, 0.055), Vector3(0,0.14,0), Color(0.39,0.25,0.14), _held)
+		_head = _box(Vector3.ONE, Vector3(0,0.37,0), Color.WHITE, _held)
+		_edge = _box(Vector3.ONE, Vector3.ZERO, Color.WHITE, _held)
+	_held.visible = id != ""
+	if id == "":
+		return
+	var pick: bool = Items.DEFINITIONS[id].kind == "pickaxe"
+	var color := Color(0.49,0.54,0.56) if id.begins_with("stone_") else Color(0.67,0.47,0.28)
+	(_head.material_override as StandardMaterial3D).albedo_color = color
+	(_edge.material_override as StandardMaterial3D).albedo_color = color.lightened(0.15)
+	_head.scale = Vector3(0.32,0.07,0.08) if pick else Vector3(0.16,0.13,0.08)
+	_edge.scale = Vector3(0.10,0.055,0.065) if pick else Vector3(0.075,0.17,0.06)
+	_edge.position = Vector3(-0.19,0.345,0) if pick else Vector3(-0.095,0.35,0)
+	_edge.rotation.z = 0.45 if pick else -0.12

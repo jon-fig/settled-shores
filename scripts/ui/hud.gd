@@ -7,9 +7,10 @@ extends Control
 const HELP_TEXT := """WASD — move
 Mouse — look around
 Space — jump
-Shift — sprint
-Left click — break block
-Right click — place block
+Shift — sprint    Ctrl — crouch
+I — inventory, crafting, rest, game mode
+Hold left click — harvest in survival
+Creative: left breaks, right places
 1-7 / wheel — select block
 B — structure mode
 R — rotate structure (structure mode)
@@ -29,6 +30,7 @@ var _fps_label: Label
 var _stats_label: Label
 var _block_label: Label
 var _mode_label: Label
+var _hotbar: HBoxContainer
 var _prompt_label: Label
 var _toast_label: Label
 var _pause_label: Label
@@ -130,6 +132,7 @@ func _build() -> void:
 	bottom.add_child(_block_label)
 
 	var hotbar := HBoxContainer.new()
+	_hotbar = hotbar
 	hotbar.alignment = BoxContainer.ALIGNMENT_CENTER
 	hotbar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hotbar.add_theme_constant_override("separation", 6)
@@ -257,9 +260,9 @@ func _process(delta: float) -> void:
 	_fps_timer += delta
 	if _fps_timer >= 0.25:
 		_fps_timer = 0.0
-		_update_stats()
+		refresh_stats()
 
-func _update_stats() -> void:
+func refresh_stats() -> void:
 	if _fps_label == null:
 		return
 	_fps_label.text = "FPS: %d" % Engine.get_frames_per_second()
@@ -270,6 +273,15 @@ func _update_stats() -> void:
 	if player != null and is_instance_valid(player):
 		var position: Vector3 = player.global_position
 		line += "\nXYZ: %.1f, %.1f, %.1f" % [position.x, position.y, position.z]
+		line += "\n" + world.clock.label()
+		if player.survival_mode:
+			var needs: Dictionary = player.survival.needs
+			line += "\nFood %d   Water %d   Energy %d" % [roundi(needs.satiety), roundi(needs.hydration), roundi(needs.energy)]
+			if not player.survival.can_sprint():
+				line += "\nReplenish low reserves to sprint."
+			_mode_label.text = tool.get_mode_description()
+			if tool.work.active:
+				_mode_label.text = "Harvesting %s   %d%%" % [Blocks.get_display_name(tool.work.block), roundi(100.0 * (1.0 - tool.work.remaining / tool.work.duration))]
 	_stats_label.text = line
 
 func _on_selection_changed(index: int, block_id: int) -> void:
@@ -277,6 +289,8 @@ func _on_selection_changed(index: int, block_id: int) -> void:
 
 func _on_mode_changed(structure_mode: bool, description: String) -> void:
 	if _mode_label != null:
+		_hotbar.visible = player == null or not player.survival_mode
+		_block_label.visible = _hotbar.visible
 		_mode_label.text = description
 		_mode_label.add_theme_color_override(
 			"font_color",

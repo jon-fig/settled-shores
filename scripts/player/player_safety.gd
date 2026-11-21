@@ -13,7 +13,7 @@ const DEFAULT_SEARCH_VERTICAL := 8
 
 ## AABB of a standing body whose feet are at [param feet].
 static func body_aabb(feet: Vector3, size := DEFAULT_BODY_SIZE) -> AABB:
-	return AABB(feet, size)
+	return AABB(feet - Vector3(size.x * 0.5, 0.0, size.z * 0.5), size)
 
 ## True when any solid block overlaps the body box. Out-of-world cells read as
 ## air, so use [method is_inside_world] for bounds instead.
@@ -41,8 +41,8 @@ static func is_inside_world(world: VoxelWorld, feet: Vector3, size := DEFAULT_BO
 	var width := float(world.chunks_x * WorldConfig.CHUNK_SIZE)
 	var depth := float(world.chunks_z * WorldConfig.CHUNK_SIZE)
 	return (
-		feet.x >= 0.0 and feet.x + size.x <= width
-		and feet.z >= 0.0 and feet.z + size.z <= depth
+		feet.x >= size.x * 0.5 and feet.x + size.x * 0.5 <= width
+		and feet.z >= size.z * 0.5 and feet.z + size.z * 0.5 <= depth
 		and feet.y >= 0.0 and feet.y + size.y <= float(WorldConfig.WORLD_HEIGHT)
 	)
 
@@ -71,7 +71,8 @@ static func find_safe_position(
 	from: Vector3,
 	size := DEFAULT_BODY_SIZE,
 	radius := DEFAULT_SEARCH_RADIUS,
-	vertical := DEFAULT_SEARCH_VERTICAL
+	vertical := DEFAULT_SEARCH_VERTICAL,
+	require_exit := false
 ) -> Dictionary:
 	if world == null:
 		return {"ok": false, "error": "no world is loaded"}
@@ -87,19 +88,23 @@ static func find_safe_position(
 		for dz in range(-radius, radius + 1):
 			for dx in range(-radius, radius + 1):
 				var feet := Vector3(base.x + dx + 0.5, float(base.y + dy), base.z + dz + 0.5)
-				if not is_safe_standing_position(world, feet, size):
-					continue
 				# Vertical moves are scored higher so a nearby ledge is preferred
 				# over climbing into the sky.
 				var score := float(dx * dx + dz * dz) + float(dy * dy) * 2.0
-				if score < best_score:
-					best_score = score
-					best = feet
-					found = true
+				if score >= best_score or not is_safe_standing_position(world, feet, size):
+					continue
+				if require_exit and not has_exit(world, feet):
+					continue
+				best_score = score
+				best = feet
+				found = true
 
 	if not found:
 		return {"ok": false, "error": "no safe standing position was found nearby"}
 	return {"ok": true, "position": best, "error": ""}
+
+static func has_exit(world: VoxelWorld, feet: Vector3) -> bool:
+	return not VoxelNavigation.neighbours(world, VoxelNavigation.cell_of(feet), VoxelNavigation.MAX_DROP, {}).is_empty()
 
 ## Validates a teleport target. A target inside solid blocks is moved to the
 ## nearest safe standing position; if there is none the teleport is rejected.

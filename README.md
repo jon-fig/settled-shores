@@ -1,10 +1,9 @@
-# Good Blocks — Milestone 2
+# Good Blocks — Milestone 3
 
 Good Blocks is an original, lightweight 3D voxel sandbox built with **Godot 4.7**
-(GDScript, **Compatibility / OpenGL renderer**). Milestone 2 turns the sandbox
-into the beginning of a living village: three autonomous villagers with local
-voxel navigation, player dialogue, safer tree canopies and refined vegetation
-and first-person visuals.
+(GDScript, **Compatibility / OpenGL renderer**). The player and three villagers
+share a voxel world, limited inventories, timed gathering, recipes and survival
+needs. Each villager can carry out a whole job locally.
 
 There is still **no LLM integration**. Villagers use a small deterministic
 controller behind an interchangeable interface, so a future scripted or LLM
@@ -12,6 +11,31 @@ controller can issue high-level intentions while movement stays local and
 validated (see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)).
 
 ## Implemented features
+
+### First day in survival
+
+1. Hold **left click** on a visible trunk block until the log enters your bag.
+   Bare hands work. An equipped axe is faster. Each swing cuts one block.
+2. Gather two logs. Press **I**, select **Plank**, set **Batches** to 2 and
+   craft. One batch of sticks uses two planks. A wooden pickaxe costs three
+   planks and two sticks. Select the pickaxe in the bag and press **Equip / use selected**.
+3. Mine the exposed stone bordering the blue spring, four blocks east and four
+   north of spawn. Stone also lies beneath the soil. Dirt and leaves clear by
+   hand. Stone tools use three stone and two sticks each.
+4. Harvest bushes for berries. Eat or drink from the inventory. Drinking leaves
+   an empty flask. Use **Refill flask** beside the spring. **Rest** takes three
+   seconds of standing still. Movement interrupts it.
+5. Approach a villager and press **E**. Ask them to gather two logs or mine
+   stone, collect a log they own, or give them berries. A busy villager can
+   finish the current job or you can cancel it in the dialogue.
+
+The bag has 16 slots. Matching items stack automatically. A full bag leaves the
+resource in the world. The HUD shows food, water and energy reserves from 0 to
+100, plus the day and time. Sprinting requires all three reserves above 12.
+A day takes 20 real minutes by default. Releasing
+the mouse or opening inventory, dialogue or the console pauses simulation.
+**Switch to creative** in the inventory restores the full block hotbar and
+structure tool. Legacy worlds open in creative mode.
 
 ### World and building
 
@@ -37,8 +61,8 @@ validated (see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)).
 - Bounded grid A* over authoritative voxel data (no navigation mesh bake), with
   one-block step-ups, drops up to three blocks, world-bound awareness and
   failed-search limits.
-- Autonomous wandering: idle → reachable destination → walk → pause, with
-  seeded decisions, failed-destination memory and bounded replanning.
+- Autonomous villagers wander, gather logs, craft a pickaxe and seek exposed
+  stone. They also eat, refill at the spring, drink and rest as reserves run low.
 - Paths invalidate when a nearby block edit blocks them; villagers replan a
   bounded number of times, then report `blocked` and recover instead of
   oscillating.
@@ -63,11 +87,12 @@ validated (see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)).
 
 ### Safety and persistence
 
-- Canopies can no longer form the one-block crawlspace that could wedge the
-  1.7 m player capsule inside leaves; sealing also closes one-wide canopy
-  shafts. Foliage stays solid, and `unstuck` / block breaking remain available.
-- Save format version 2 stores NPC id, name, appearance, position and state;
-  version 1 saves still load and spawn the three default villagers.
+- Solid leaves use outward-facing collision triangles on all six sides.
+  Placement and teleport checks use the actual centered body footprint. Hold
+  Ctrl to crawl under a low canopy. The player stands again when clear.
+- Save format 3 stores both actors’ inventories, tools and needs, player
+  posture and mode, time, builder-placed resources and villager task progress.
+  The loader accepts formats 1 and 2.
 - Restored villager positions are validated and relocated to safe ground.
 
 ## Requirements
@@ -109,11 +134,13 @@ godot --headless --path . --script res://tests/run_tests.gd
 | Mouse | Look |
 | Space | Jump |
 | Shift | Sprint |
+| Ctrl (hold) | Crouch and crawl. Standing requires headroom |
+| I | Open or close inventory, crafting, supplies and mode selection |
 | Escape | Release / recapture mouse, close dialogue |
-| Left click | Break block (or place structure in structure mode) |
-| Right click | Place selected block |
-| Mouse wheel / 1–7 | Select hotbar block |
-| B | Toggle structure mode |
+| Hold left click | Harvest in survival |
+| Left click / right click | Break / place in creative. Left places the preview in structure mode |
+| Mouse wheel / 1–7 | Select creative hotbar block |
+| B | Toggle creative structure mode |
 | R | Rotate structure 90° (structure mode) |
 | E | Talk to a nearby villager / close dialogue |
 | V | Show / hide the first-person viewmodel |
@@ -131,7 +158,11 @@ is evaluated, and villagers/LLM controllers never receive access to it.
 
 | Command | Behaviour |
 |---|---|
-| `help` | List available commands |
+| `help`, `/help`, `help COMMAND`, `/help COMMAND` | List commands or show a command's description and argument usage |
+| `time`, `time set HH:MM` | Inspect the clock or set the hour and minute of the current day |
+| `day_length [SECONDS]` | Inspect or set the real duration of a simulated day |
+| `mode survival\|creative` | Switch between gathering and free block editing |
+| `display [windowed\|fullscreen\|borderless]` | Inspect or save the display mode. Also available on the start menu |
 | `pos` | Show the player's coordinates |
 | `tp x y z` | Teleport to coordinates |
 | `unstuck` | Move to a nearby safe standing position |
@@ -160,22 +191,32 @@ failure rather than moving the player into geometry.
 
 ```bash
 godot --headless --path . --import                                # first run only
-godot --headless --path . --script res://tests/run_tests.gd       # 453 checks
+godot --headless --path . --script res://tests/run_tests.gd       # full suite and scene smoke tests
 godot --headless --path . --script res://tests/bench_edits.gd     # edit costs
 godot --headless --path . --script res://tests/bench_worlds.gd    # preset costs
 godot --headless --path . --script res://tests/bench_npcs.gd      # 3 villagers
+godot --path . --resolution 1280x720 --script res://tests/bench_survival.gd
 ```
 
-The suite covers coordinate math, chunk storage, deterministic terrain,
+The current suite reports **667 checks, 0 failures**. It covers coordinate math,
+chunk storage, deterministic terrain,
 meshing/culling, collision, edits, selective rebuilds, edit profiling, world
 sizes, vegetation, save compatibility, structures, teleport safety, console
 parsing/isolation, canopy collision regressions, NPC definitions/ids/spawns,
 navigation (flat, steps, obstacles, drops, bounds, unreachable), dynamic path
 invalidation, controller recovery, NPC save/load and dialogue. The smoke test
 also runs villagers under real physics, tests `E` interaction, physics rays on
-foliage and the new console commands.
+foliage and console commands. Survival suites exercise actual crouch movement
+and held-click harvesting, transactions, crafting, pausing, needs, interruption
+and resumption, physical NPC work, and v1/v2/v3 save loading.
 
-Benchmarks are manual helpers, not pass/fail tests.
+The graphical survival benchmark runs for 20 seconds after warm-up. On Windows
+with a GTX 750 Ti, OpenGL 3.3, a 1280×720 window, Medium world (seed 2026),
+and three active villagers, a verification run averaged **603 FPS uncapped** at
+a stationary spawn view. Median frame time was 1.55 ms, p95 was 2.52 ms and the
+longest frame was 16.89 ms. Three local tasks finished during the run. Earlier
+runs on the same machine measured up to 742 FPS, so treat these figures as a
+representative range rather than a fixed target.
 
 ## Project layout
 
@@ -188,6 +229,7 @@ scripts/world/           blocks, chunks, mesher, vegetation, generator,
 scripts/npc/             villager scene script/model, navigation, controllers,
                          manager, definitions
 scripts/player/          first-person controller + arm viewmodel
+scripts/survival/        items, inventory, recipes, needs and timed harvesting
 scripts/building/        block editing + structure tool
 scripts/ui/              HUD, crosshair, main menu, dialogue
 scripts/dev/             developer console + command registry
@@ -202,10 +244,11 @@ Saves use Godot's `user://` directory:
 - Windows: `%APPDATA%\Godot\app_userdata\Good Blocks\saves\world_save.json`
 - Linux: `~/.local/share/godot/app_userdata/Good Blocks/saves/world_save.json`
 
-`world_save.json.bak` holds the previous save. Version 2 stores seed, world
-dimensions, spawn, player transform, modified chunks and a validated villager
-list. Untouched terrain and vegetation are regenerated from the seed. Version 1
-saves load unchanged.
+`world_save.json.bak` holds the previous save. The loader regenerates unchanged
+terrain from the seed. Migrating actors receive two berry servings, one filled
+flask and full reserves. Old worlds start on day 1 at 08:00. The spring is
+installed on eligible grass at the village plateau. Display preferences live
+separately in `user://display.cfg`.
 
 ## Known limitations
 
@@ -216,21 +259,22 @@ saves load unchanged.
 - One structure template (wooden shelter).
 - Flat per-face colors, baked shading, unshaded terrain/characters, no textures,
   shadows or post-processing.
-- Villager behaviour is intentionally limited to wandering and dialogue; no
-  jobs, needs, memory, economy or LLM calls yet.
+- Villagers search a bounded local area. They can report an inaccessible
+  resource, a full bag or a missing tool. Berries and ore deposits are finite.
+- A deliberately enclosed pit may still require clearing blocks or using
+  `unstuck`. Creative constructions can cover or remove the spring.
 - Path planning is bounded but runs on the main thread: a typical query is
   ~2–3 ms (headless debug, 6×6 world), with occasional longer searches.
 - Collision is one trimesh per chunk rebuilt synchronously on edits.
-- Physical gameplay on the target GTX 750 Ti has **not** been measured; the
-  numbers in this repository are automated CPU benchmarks plus windowed visual
-  captures.
+- The graphical benchmark samples a stationary view. Interactive frame times
+  depend on camera motion, placement edits, rendering resolution and V-Sync.
 - V-Sync/FPS-cap changes are not persisted (V-Sync defaults on).
 
 ## Recommended next steps
 
 1. Incremental/greedy meshing and background chunk preparation.
-2. Scripted villager tasks and a richer dialogue controller, still behind the
-   `NpcController` interface.
+2. Renewable village supplies and longer scripted schedules using the existing
+   task requests and completion results.
 3. An external agent service issuing validated high-level intentions (move,
    inspect, gather, build); the engine keeps executing movement deterministically.
 4. Chunk streaming using the existing "world data first, rendering second"

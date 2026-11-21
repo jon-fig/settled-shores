@@ -1,0 +1,301 @@
+class_name VillagerTasks
+extends RefCounted
+## Data-only intentions, one active job and at most one suspended job. Movement,
+## resource ownership and action timing are always checked locally.
+
+signal finished(result: Dictionary)
+
+const RESOURCES := {"wood": Blocks.WOOD, "stone": Blocks.STONE, "food": Blocks.BUSH}
+const TIMEOUT := 90.0
+const MAX_RETRIES := 2
+const NEED_COOLDOWN := 30.0
+var low_threshold := 35.0
+var critical_threshold := SurvivalState.CRITICAL_RESERVE
+var recovered_threshold := 65.0
+var current: Dictionary = {}
+var suspended: Dictionary = {}
+var last_result: Dictionary = {}
+var last_need_result: Dictionary = {}
+
+var _phase := ""
+var _search: ResourceSearch
+var _work := HarvestAction.new()
+var _target := Vector3i.ZERO
+var _skip := {}
+var _wait := 0.0
+var _need_latched := {}
+var _cooldowns := {}
+
+static func validate_request(raw: Variant) -> String:
+	if not raw is Dictionary or not raw.get("action") is String:
+		return "Invalid task."
+	var allowed := ["action"]
+	match raw.action:
+		"gather":
+			allowed.append_array(["resource", "quantity"])
+			if not RESOURCES.has(raw.get("resource")) or not Items.whole(raw.get("quantity", 1), 1, 32):
+				return "Invalid resource or quantity."
+		"craft":
+			allowed.append_array(["recipe", "quantity"])
+			if not Recipes.DEFINITIONS.has(raw.get("recipe")) or not Items.whole(raw.get("quantity", 1), 1, Recipes.MAX_BATCH):
+				return "Invalid recipe or batch count."
+		"move":
+			allowed.append("destination")
+			if not raw.get("destination") is Array or raw.destination.size() != 3:
+				return "Expected a three-coordinate destination."
+			for axis: Variant in raw.destination:
+				if not Items.whole(axis, 0, 65535):
+					return "Invalid destination coordinate."
+		"eat", "drink", "rest":
+			pass
+		_:
+			return "Unknown task."
+	for key: Variant in raw:
+		if not allowed.has(key):
+			return "Unknown task argument."
+	return ""
+
+func submit(npc: Villager, request: Variant) -> Dictionary:
+	var error := validate_request(request)
+	if error != "":
+		return {"status": "failed", "reason": error}
+	if not current.is_empty():
+		return {"status": "failed", "reason": "Villager is busy."}
+	_start(npc, request, false)
+	return {"status": "pending", "action": request.action}
+
+func _start(npc: Villager, request: Dictionary, maintenance: bool) -> void:
+	npc.stop_moving()
+	_reset_execution()
+	current = {
+		"request": request.duplicate(true), "status": "pending", "collected": 0,
+		"remaining": TIMEOUT, "retries": 0, "maintenance": maintenance,
+	}
+
+func cancel(npc: Villager) -> Dictionary:
+	if current.is_empty():
+		return {"status": "failed", "reason": "No active task."}
+	if not suspended.is_empty():
+		current = suspended
+	suspended = {}
+	return _finish(npc, "cancelled", "Cancelled by request.")
+
+func _reset_execution() -> void:
+	_phase = ""
+	_work.active = false
+	_search = null
+	_skip.clear()
+	_wait = 0.0
+
+func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
+	var result: Dictionary = current.request.duplicate(true)
+	result.status = status
+	if result.action == "gather":
+		result.collected = current.collected
+	if reason != "":
+		result.reason = reason
+	if current.maintenance:
+		last_need_result = result
+		if status != "completed":
+			_cooldowns[result.action] = NEED_COOLDOWN
+	else:
+		last_result = result
+	npc.stop_moving()
+	_reset_execution()
+	current = suspended
+	suspended = {}
+	if not current.is_empty():
+		current.status = "pending"
+	finished.emit(result.duplicate(true))
+	return result
+
+func pause_for_dialogue() -> void:
+	if not current.is_empty():
+		_reset_execution()
+		current.status = "pending"
+
+func _retry(npc: Villager, reason: String) -> void:
+	current.retries += 1
+	if current.retries > MAX_RETRIES:
+		_finish(npc, "failed", reason)
+		return
+	_skip[_target] = true
+	npc.stop_moving()
+	_search = null
+	_work.active = false
+	_phase = ""
+
+func _check_needs(npc: Villager, delta: float) -> void:
+	var candidate := ""
+	var lowest := INF
+	for key: String in SurvivalState.NEED_ACTIONS:
+		var action: String = SurvivalState.NEED_ACTIONS[key]
+		var reserve: float = npc.survival.needs[key]
+		_cooldowns[action] = maxf(0.0, float(_cooldowns.get(action, 0.0)) - delta)
+		if reserve <= low_threshold:
+			_need_latched[key] = true
+		elif reserve >= recovered_threshold:
+			_need_latched.erase(key)
+		if not _need_latched.has(key) or _cooldowns[action] > 0.0:
+			continue
+		if not current.is_empty() and (current.maintenance or current.request.action == action or reserve > critical_threshold):
+			continue
+		if reserve < lowest:
+			lowest = reserve
+			candidate = action
+	if candidate == "":
+		return
+	if not current.is_empty():
+		current.status = "suspended"
+		suspended = current
+	_start(npc, {"action": candidate}, true)
+
+func tick(npc: Villager, delta: float) -> void:
+	_check_needs(npc, delta)
+	if current.is_empty():
+		return
+	current.remaining -= delta
+	if current.remaining <= 0.0:
+		_finish(npc, "failed", "Task timed out.")
+		return
+	current.status = "running"
+	var request: Dictionary = current.request
+	var bag := npc.survival.inventory
+	var error := ""
+	match request.action:
+		"move":
+			var p: Array = request.destination
+			var goal := Vector3i(int(p[0]), int(p[1]), int(p[2]))
+			if _phase == "":
+				if not npc.world.is_walkable(goal) or not npc.move_to_cell(goal):
+					_finish(npc, "failed", "Unreachable destination.")
+					return
+				_phase = "walking"
+			if npc.is_walking():
+				return
+			if npc.get_cell() != goal:
+				_retry(npc, "Route blocked.")
+				return
+		"craft":
+			error = Recipes.craft(bag, request.recipe, int(request.get("quantity", 1)))
+		"rest":
+			if not npc.is_on_floor():
+				_wait = 0.0
+				return
+			_wait += delta
+			if _wait < SurvivalState.REST_SECONDS:
+				return
+			error = npc.survival.recover("rest")
+		"eat":
+			error = npc.survival.recover("eat")
+		"drink":
+			if bag.count("water") == 0 and bag.count("empty_flask") > 0:
+				_work_at_resource(npc, Blocks.SPRING, delta)
+				return
+			error = npc.survival.recover("drink")
+		"gather":
+			_work_at_resource(npc, RESOURCES[request.resource], delta)
+			return
+	_finish(npc, "completed" if error == "" else "failed", error)
+
+func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
+	var bag := npc.survival.inventory
+	var eye := npc.get_world_position() + Vector3.UP * 1.35
+	if _phase == "":
+		if block != Blocks.SPRING:
+			var rule: Dictionary = Items.HARVEST[block]
+			var tool := bag.best_tool(rule.get("tool", ""))
+			if rule.get("required", false) and tool == "":
+				_finish(npc, "failed", "A pickaxe is required.")
+				return
+			bag.equip(tool)
+		if _search == null:
+			_search = ResourceSearch.new(npc.get_cell())
+		var found := _search.step(npc.world, block, _skip)
+		if found.status == "searching":
+			return
+		if found.status == "failed":
+			_finish(npc, "failed", found.reason)
+			return
+		_target = found.cell
+		_search = null
+		if not HarvestAction.can_reach(npc.world, eye, _target):
+			if not npc.move_to_cell(found.stand):
+				_retry(npc, "Route blocked.")
+				return
+		_phase = "approaching"
+	if npc.world.get_block(_target) != block or npc.world.placed_resources.has(_target):
+		_retry(npc, "Target unavailable.")
+		return
+	if _phase == "approaching":
+		if npc.is_walking():
+			return
+		if not HarvestAction.can_reach(npc.world, eye, _target):
+			_retry(npc, "Target is out of reach.")
+			return
+		if block == Blocks.SPRING:
+			var error := HarvestAction.refill(npc.world, bag, eye)
+			if error == "":
+				error = npc.survival.recover("drink")
+			_finish(npc, "completed" if error == "" else "failed", error)
+			return
+		var error := _work.begin(npc.world, bag, eye, _target, true)
+		if error != "":
+			_retry(npc, error)
+			return
+		_phase = "working"
+	var result := _work.advance(npc.world, bag, eye, delta)
+	if result.status == "failed":
+		if result.reason == "Inventory is full.":
+			_finish(npc, "failed", result.reason)
+		else:
+			_retry(npc, result.reason)
+	elif result.status == "completed":
+		current.collected += result.collected
+		if current.collected >= int(current.request.get("quantity", 1)):
+			_finish(npc, "completed")
+		else:
+			_phase = ""
+
+## Only committed units, budgets and intentions cross a save boundary. A load
+## must find the target and perform any unfinished swing again.
+func save_data() -> Dictionary:
+	return {"current": current.duplicate(true), "suspended": suspended.duplicate(true)}
+
+static func validate_checkpoint(raw: Variant) -> String:
+	if not raw is Dictionary:
+		return "Invalid task checkpoint."
+	for key: String in ["current", "suspended"]:
+		var job: Variant = raw.get(key)
+		if not job is Dictionary:
+			return "Invalid saved task."
+		if job.is_empty():
+			continue
+		if validate_request(job.get("request")) != "":
+			return "Invalid saved intention."
+		var count_limit: int = int(job.request.get("quantity", 1)) - 1 if job.request.action == "gather" else 0
+		if not Items.whole(job.get("collected"), 0, count_limit) or not Items.whole(job.get("retries"), 0, MAX_RETRIES):
+			return "Invalid task progress."
+		var budget: Variant = job.get("remaining")
+		if not (budget is float or budget is int) or not is_finite(float(budget)) or budget <= 0 or budget > TIMEOUT:
+			return "Invalid task timeout."
+		if not job.get("maintenance") is bool or (job.maintenance and not SurvivalState.NEED_ACTIONS.values().has(job.request.action)):
+			return "Invalid need interruption."
+		if key == "suspended" and (job.get("status") != "suspended" or job.maintenance):
+			return "Invalid suspended task."
+		if key == "current" and job.get("status") not in ["pending", "running"]:
+			return "Invalid task state."
+	if not raw.suspended.is_empty() and not raw.current.get("maintenance", false):
+		return "Suspended task has no active interruption."
+	return ""
+
+func restore(raw: Variant) -> String:
+	var error := validate_checkpoint(raw)
+	if error != "":
+		return error
+	_reset_execution()
+	current = raw.current.duplicate(true)
+	suspended = raw.suspended.duplicate(true)
+	if not current.is_empty():
+		current.status = "pending"
+	return ""

@@ -75,6 +75,7 @@ func _safety_tests(tf: TestFramework) -> void:
 		tf.check(not PlayerSafety.is_body_blocked(world, adjusted["position"], size), "adjusted position is clear of blocks")
 
 	tf.check(not bool(PlayerSafety.resolve_teleport(null, sky, size)["ok"]), "teleport without a world fails cleanly")
+	world.free()
 
 func _safe_search_tests(tf: TestFramework) -> void:
 	tf.begin_suite("Safe position search")
