@@ -44,6 +44,7 @@ var _wire_valid: StandardMaterial3D = null
 var _wire_invalid: StandardMaterial3D = null
 var _preview_meshes: Dictionary = {}
 var _wireframe_meshes: Dictionary = {}
+var work := HarvestAction.new()
 
 func setup(p_world: VoxelWorld, p_player: Node3D, p_hud: Node = null) -> void:
 	world = p_world
@@ -71,9 +72,12 @@ func rotate_structure() -> void:
 	feedback.emit("Structure rotation: %d degrees" % (structure_rotation * 90))
 
 func get_mode_description() -> String:
+	if player != null and player.survival_mode:
+		var tool: String = player.survival.inventory.equipped
+		return "Survival   ·   %s   ·   I  Inventory" % (Items.label(tool) if tool != "" else "Bare hands")
 	if structure_mode:
 		return "Structure: %s (R rotates)" % StructureLibrary.display_name(template_id)
-	return "Blocks: %s" % Blocks.get_display_name(get_selected_block())
+	return "Creative   ·   Blocks: %s" % Blocks.get_display_name(get_selected_block())
 
 # ---------------------------------------------------------------------------
 # Frame update: highlight / preview
@@ -81,6 +85,7 @@ func get_mode_description() -> String:
 
 func _process(_delta: float) -> void:
 	if not _is_active():
+		cancel_harvest()
 		_set_visuals_visible(false)
 		return
 
@@ -154,6 +159,20 @@ func _set_visuals_visible(visible_state: bool) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not _is_active():
 		return
+	if player.survival_mode:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed and player.rest_remaining <= 0.0:
+				var hit := _current_target()
+				if not hit.is_empty():
+					var error := work.begin(world, player.survival.inventory, player.get_camera().global_position, hit.position)
+					if error != "":
+						feedback.emit(error)
+					else:
+						_swing()
+			else:
+				cancel_harvest()
+			get_viewport().set_input_as_handled()
+		return
 
 	if event.is_action_pressed("toggle_structure_mode"):
 		toggle_structure_mode()
@@ -208,13 +227,29 @@ func _place_block() -> void:
 	if world.block_intersects_aabb(target, _player_avoid_box()):
 		feedback.emit("You cannot place a block inside yourself.")
 		return
-	world.set_block(target, get_selected_block())
+	world.set_block(target, get_selected_block(), true)
 	_swing()
 
 ## Triggers the first-person arm animation (visual only) when the player has one.
 func _swing() -> void:
 	if player != null and is_instance_valid(player) and player.has_method("play_viewmodel_swing"):
 		player.play_viewmodel_swing()
+
+func cancel_harvest() -> void:
+	work.active = false
+
+func _physics_process(delta: float) -> void:
+	if not work.active:
+		return
+	if not _is_active() or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or _current_target().get("position") != work.cell:
+		cancel_harvest()
+		return
+	var result := work.advance(world, player.survival.inventory, player.get_camera().global_position, delta)
+	if result.status == "completed":
+		_swing()
+		feedback.emit("Collected %s." % Items.label(result.item) if result.item != "" else "Cleared block.")
+	elif result.status == "failed":
+		feedback.emit(result.reason)
 
 func _place_structure() -> void:
 	var hit := _current_target()

@@ -1,0 +1,39 @@
+class_name Items
+extends RefCounted
+## String item IDs live in bags and recipes. Only HARVEST maps voxel IDs to drops.
+
+const DEFINITIONS := {
+	"log": {"name": "Wood log", "category": "material", "stack": 16},
+	"plank": {"name": "Plank", "category": "material", "stack": 32},
+	"stick": {"name": "Stick", "category": "material", "stack": 32},
+	"stone": {"name": "Stone", "category": "material", "stack": 16},
+	"wooden_axe": {"name": "Wooden axe", "category": "tool", "stack": 1, "kind": "axe", "speed": 2.0},
+	"wooden_pickaxe": {"name": "Wooden pickaxe", "category": "tool", "stack": 1, "kind": "pickaxe", "speed": 1.0},
+	"stone_axe": {"name": "Stone axe", "category": "tool", "stack": 1, "kind": "axe", "speed": 3.0},
+	"stone_pickaxe": {"name": "Stone pickaxe", "category": "tool", "stack": 1, "kind": "pickaxe", "speed": 1.8},
+	"food": {"name": "Wild berries", "category": "food", "stack": 12, "recovery": 45.0},
+	"water": {"name": "Full water flask", "category": "drink", "stack": 1, "recovery": 55.0},
+	"empty_flask": {"name": "Empty water flask", "category": "container", "stack": 1},
+}
+
+const HARVEST := {
+	Blocks.WOOD: {"item": "log", "seconds": 1.8, "tool": "axe"},
+	Blocks.STONE: {"item": "stone", "seconds": 1.4, "tool": "pickaxe", "required": true},
+	Blocks.BUSH: {"item": "food", "seconds": 0.5},
+	Blocks.LEAVES: {"seconds": 0.25}, Blocks.DIRT: {"seconds": 0.45},
+	Blocks.GRASS: {"seconds": 0.45}, Blocks.TALL_GRASS: {"seconds": 0.15},
+	Blocks.FLOWER_RED: {"seconds": 0.15}, Blocks.FLOWER_BLUE: {"seconds": 0.15},
+	Blocks.FLOWER_YELLOW: {"seconds": 0.15},
+}
+
+static func label(id: String) -> String:
+	return String(DEFINITIONS.get(id, {}).get("name", id))
+
+static func is_equippable(id: String) -> bool:
+	return DEFINITIONS.get(id, {}).get("category", "") == "tool"
+
+## JSON represents integers as floats. Reject fractional or non-finite values.
+static func whole(value: Variant, low: int, high: int) -> bool:
+	if typeof(value) != TYPE_FLOAT and typeof(value) != TYPE_INT:
+		return false
+	return value >= low and value <= high and float(value) == floorf(float(value))

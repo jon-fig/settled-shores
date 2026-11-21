@@ -13,6 +13,8 @@ const BINDINGS := {
 	"move_right": [KEY_D],
 	"jump": [KEY_SPACE],
 	"sprint": [KEY_SHIFT],
+	"crouch": [KEY_CTRL],
+	"inventory": [KEY_I],
 	"release_mouse": [KEY_ESCAPE],
 	"save_world": [KEY_F5],
 	"reload_world": [KEY_F9],

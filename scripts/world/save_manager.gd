@@ -56,7 +56,7 @@ static func write_payload(payload: Dictionary, path: String = WorldConfig.SAVE_P
 	var file := FileAccess.open(temp_path, FileAccess.WRITE)
 	if file == null:
 		return "could not open temporary save (%s)" % error_string(FileAccess.get_open_error())
-	file.store_string(JSON.stringify(payload, "\t"))
+	file.store_string(JSON.stringify(payload, "\t", true, true))
 	file.close()
 
 	var backup_path := path + ".bak"
@@ -111,9 +111,9 @@ static func load_file(path: String = WorldConfig.SAVE_PATH) -> Dictionary:
 static func validate_payload(payload: Dictionary) -> String:
 	if not payload.has("format_version"):
 		return "save file is missing its format version"
-	var version := int(payload["format_version"])
-	if version < 1:
+	if not Items.whole(payload.format_version, 1, 2147483647):
 		return "save file has an invalid format version"
+	var version := int(payload["format_version"])
 	if version > FORMAT_VERSION:
 		return "save file uses format version %d, this build supports up to %d" % [version, FORMAT_VERSION]
 
@@ -122,20 +122,66 @@ static func validate_payload(payload: Dictionary) -> String:
 			return "save file is missing '%s'" % key
 	if typeof(payload["chunks"]) != TYPE_DICTIONARY:
 		return "save chunk data is malformed"
-	if int(payload["chunks_x"]) <= 0 or int(payload["chunks_z"]) <= 0:
+	if not Items.whole(payload.chunks_x, 1, 8) or not Items.whole(payload.chunks_z, 1, 8):
 		return "save file has invalid world dimensions"
+	if not Items.whole(payload.seed, -9007199254740991, 9007199254740991):
+		return "invalid world seed"
+	if payload.has("spawn") and not _valid_vector(payload.spawn, 3):
+		return "invalid world spawn"
+	if payload.has("spawn"):
+		var p: Array = payload.spawn
+		if p[0] < 0 or p[0] >= int(payload.chunks_x) * WorldConfig.CHUNK_SIZE or p[2] < 0 or p[2] >= int(payload.chunks_z) * WorldConfig.CHUNK_SIZE or p[1] < 0 or p[1] >= WorldConfig.WORLD_HEIGHT:
+			return "saved spawn outside world"
+	var player: Variant = payload.get("player", {})
+	if not player is Dictionary:
+		return "invalid saved player"
+	if player.has("position") and not _valid_vector(player.position, 3):
+		return "invalid player position"
+	if player.has("look") and not _valid_vector(player.look, 2):
+		return "invalid player look"
+	if version >= 3:
+		var clock_error := SimulationClock.new().restore(payload.get("clock"))
+		if clock_error != "":
+			return clock_error
+		if player.get("mode") not in ["creative", "survival"] or not player.get("crouched") is bool:
+			return "invalid player mode or posture"
+		var actor_error := SurvivalState.new().restore(player.get("survival"))
+		if actor_error != "":
+			return actor_error
+	if version >= 3 or payload.has("placed_resources"):
+		var protected_cells: Variant = payload.get("placed_resources")
+		if not protected_cells is Array:
+			return "invalid protected resources"
+		var seen := {}
+		for p: Variant in protected_cells:
+			if not _valid_vector(p, 3):
+				return "invalid protected resource coordinate"
+			if not Items.whole(p[0], 0, int(payload.chunks_x) * WorldConfig.CHUNK_SIZE - 1) or not Items.whole(p[1], 0, WorldConfig.WORLD_HEIGHT - 1) or not Items.whole(p[2], 0, int(payload.chunks_z) * WorldConfig.CHUNK_SIZE - 1):
+				return "protected resource outside world"
+			var cell := Vector3i(int(p[0]), int(p[1]), int(p[2]))
+			if seen.has(cell):
+				return "duplicate protected resource"
+			seen[cell] = true
 
-	if payload.has("chunk_size") and int(payload["chunk_size"]) != WorldConfig.CHUNK_SIZE:
-		return "save uses chunk size %d, this build uses %d" % [int(payload["chunk_size"]), WorldConfig.CHUNK_SIZE]
-	if payload.has("height") and int(payload["height"]) != WorldConfig.WORLD_HEIGHT:
-		return "save uses world height %d, this build uses %d" % [int(payload["height"]), WorldConfig.WORLD_HEIGHT]
+	if payload.has("chunk_size") and not Items.whole(payload.chunk_size, WorldConfig.CHUNK_SIZE, WorldConfig.CHUNK_SIZE):
+		return "incompatible saved chunk size"
+	if payload.has("height") and not Items.whole(payload.height, WorldConfig.WORLD_HEIGHT, WorldConfig.WORLD_HEIGHT):
+		return "incompatible saved world height"
 	if payload.has("npcs"):
-		return validate_npcs(payload["npcs"])
+		return validate_npcs(payload["npcs"], version >= 3)
 	return ""
+
+static func _valid_vector(value: Variant, length: int) -> bool:
+	if not value is Array or value.size() != length:
+		return false
+	for n: Variant in value:
+		if not (n is float or n is int) or not is_finite(float(n)):
+			return false
+	return true
 
 ## Validates the optional villager list without trusting any field.
 ## Version 1 saves have no list at all and are still accepted.
-static func validate_npcs(entries: Variant) -> String:
+static func validate_npcs(entries: Variant, require_survival := false) -> String:
 	if typeof(entries) != TYPE_ARRAY:
 		return "save villager list is malformed"
 	var seen := {}
@@ -143,7 +189,17 @@ static func validate_npcs(entries: Variant) -> String:
 		if typeof(raw) != TYPE_DICTIONARY:
 			return "save contains a malformed villager"
 		var entry: Dictionary = raw
-		var npc_id := String(entry.get("id", "")).strip_edges()
+		if require_survival or entry.has("survival"):
+			var error := SurvivalState.new().restore(entry.get("survival"))
+			if error != "":
+				return error
+		if require_survival or entry.has("tasks"):
+			var error := VillagerTasks.validate_checkpoint(entry.get("tasks"))
+			if error != "":
+				return error
+		if not entry.get("id") is String:
+			return "a saved villager has an invalid id"
+		var npc_id := String(entry.id).strip_edges()
 		if npc_id == "":
 			return "a saved villager is missing its id"
 		if seen.has(npc_id):
@@ -174,13 +230,18 @@ static func decode_chunks(payload: Dictionary) -> Dictionary:
 		if parts.size() != 2 or not parts[0].is_valid_int() or not parts[1].is_valid_int():
 			return {"ok": false, "error": "save contains a malformed chunk key '%s'" % key, "chunks": {}}
 		var chunk_pos := Vector2i(int(parts[0]), int(parts[1]))
-		var raw := Marshalls.base64_to_raw(String(chunks[key]))
+		if not chunks[key] is String or decoded.has(chunk_pos):
+			return {"ok": false, "error": "invalid saved chunk", "chunks": {}}
+		var raw := Marshalls.base64_to_raw(chunks[key])
 		if raw.size() != expected:
 			return {
 				"ok": false,
 				"error": "save chunk %s has %d bytes, expected %d" % [key, raw.size(), expected],
 				"chunks": {},
 			}
+		for id in raw:
+			if not Blocks.is_valid(id):
+				return {"ok": false, "error": "unknown saved voxel", "chunks": {}}
 		decoded[chunk_pos] = raw
 
 	return {"ok": true, "error": "", "chunks": decoded}

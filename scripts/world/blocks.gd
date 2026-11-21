@@ -23,6 +23,7 @@ const FLOWER_RED := 9
 const FLOWER_YELLOW := 10
 const FLOWER_BLUE := 11
 const BUSH := 12
+const SPRING := 13
 
 ## Block ids the player can select in the hotbar, in hotbar order.
 const PLACEABLE := [GRASS, DIRT, STONE, WOOD, LEAVES, PLANKS, COBBLESTONE]
@@ -31,6 +32,10 @@ const GRASS_TOP_COLOR := Color(0.35, 0.63, 0.28)
 const GRASS_SIDE_COLOR := Color(0.42, 0.55, 0.27)
 
 const DEFINITIONS := {
+	SPRING: {
+		"id": SPRING, "name": "Village spring", "solid": true, "opaque": true,
+		"placeable": false, "color": Color(0.12, 0.57, 0.78),
+	},
 	AIR: {
 		"id": AIR,
 		"name": "Air",

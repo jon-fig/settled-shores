@@ -155,7 +155,7 @@ static func find_path(
 			break
 
 		var current_g: float = float(g_score[current])
-		for base: Dictionary in _neighbours(world, current, max_drop, walkable_cache):
+		for base: Dictionary in neighbours(world, current, max_drop, walkable_cache):
 			var candidate: Vector3i = base["cell"]
 			if closed.has(candidate):
 				continue
@@ -186,7 +186,7 @@ static func find_path(
 	)
 
 ## Walkable cardinal neighbours with their movement cost.
-static func _neighbours(
+static func neighbours(
 	world: VoxelWorld,
 	cell: Vector3i,
 	max_drop: int,
@@ -203,7 +203,7 @@ static func _neighbours(
 		var step_up := base + Vector3i.UP
 		if _walkable_cached(world, step_up, walkable_cache):
 			# The capsule needs headroom in the current cell to hop up.
-			if Blocks.is_passable(world.get_block(cell + Vector3i.UP)):
+			if Blocks.is_passable(world.get_block(cell + Vector3i.UP * 2)):
 				result.append({"cell": step_up, "cost": 1.3})
 			continue
 
@@ -227,7 +227,7 @@ static func _walkable_cached(world: VoxelWorld, cell: Vector3i, cache: Dictionar
 
 ## Every cell the body passes through on the way down must be passable.
 static func _fall_is_clear(world: VoxelWorld, from_cell: Vector3i, landing: Vector3i) -> bool:
-	for y in range(landing.y + 1, from_cell.y):
+	for y in range(landing.y + 1, from_cell.y + 2):
 		if not Blocks.is_passable(world.get_block(Vector3i(landing.x, y, landing.z))):
 			return false
 	return true

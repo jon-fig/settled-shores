@@ -14,6 +14,9 @@ const PITCH_LIMIT := 1.5533430342749535 # ~89 degrees in radians
 const FALL_LIMIT := -16.0
 const EYE_HEIGHT := 1.55
 const BODY_SIZE := Vector3(0.7, 1.7, 0.7)
+const CROUCH_HEIGHT := 0.92
+const CROUCH_SPEED := 2.2
+const POSTURE_SPEED := 4.8
 ## Horizontal slack when validating edits, so a block cannot clip the capsule.
 const BODY_SAFETY_MARGIN := 0.05
 
@@ -26,6 +29,11 @@ var controls_active := false
 var viewmodel: Viewmodel = null
 var viewmodel_enabled := true
 var _pitch := 0.0
+var crouched := false
+var mouse_captured := false
+var survival := SurvivalState.new()
+var survival_mode := true
+var rest_remaining := 0.0
 
 func _ready() -> void:
 	InputActions.setup()
@@ -56,6 +64,9 @@ func set_controls_enabled(enabled: bool) -> void:
 	controls_active = enabled
 	if not enabled:
 		velocity = Vector3.ZERO
+		rest_remaining = 0.0
+		if building_tool != null:
+			building_tool.cancel_harvest()
 	if viewmodel != null:
 		viewmodel.visible = enabled and viewmodel_enabled
 
@@ -74,11 +85,12 @@ func play_viewmodel_swing() -> void:
 		viewmodel.play_swing()
 
 func set_mouse_captured(captured: bool) -> void:
+	mouse_captured = captured
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if captured else Input.MOUSE_MODE_VISIBLE
 	mouse_capture_changed.emit(captured)
 
 func is_controlling() -> bool:
-	return controls_active and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	return controls_active and mouse_captured
 
 func get_camera() -> Camera3D:
 	return camera
@@ -103,10 +115,7 @@ func get_body_aabb() -> AABB:
 		var center := global_transform * shape_node.position
 		feet = center - Vector3(0.0, capsule.height * 0.5, 0.0)
 	var margin := BODY_SAFETY_MARGIN
-	return AABB(
-		feet + Vector3(-margin, 0.0, -margin),
-		size + Vector3(margin * 2.0, 0.0, margin * 2.0)
-	)
+	return PlayerSafety.body_aabb(feet, size + Vector3(margin * 2.0, 0.0, margin * 2.0))
 
 ## Kept for callers that only need the player's occupying box.
 func get_block_aabb() -> AABB:
@@ -127,12 +136,12 @@ func apply_saved_transform(position_value: Vector3, look_values: Array) -> void:
 	var yaw := 0.0
 	var pitch := 0.0
 	if look_values.size() > 0:
-		yaw = float(look_values[0])
+		yaw = wrapf(float(look_values[0]), -PI, PI)
 	if look_values.size() > 1:
 		pitch = clampf(float(look_values[1]), -PITCH_LIMIT, PITCH_LIMIT)
 	rotation = Vector3(0.0, yaw, 0.0)
 	_pitch = pitch
-	camera.rotation.x = _pitch
+	camera.rotation = Vector3(_pitch, 0.0, 0.0)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not controls_active:
@@ -150,7 +159,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 
-	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+	if not mouse_captured:
 		if event is InputEventMouseButton and event.pressed:
 			set_mouse_captured(true)
 			get_viewport().set_input_as_handled()
@@ -169,18 +178,72 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3.ZERO
 		return
 
+	update_posture(Input.is_action_pressed("crouch"), delta)
 	if is_on_floor():
-		if Input.is_action_just_pressed("jump"):
+		if not crouched and Input.is_action_just_pressed("jump"):
 			velocity.y = JUMP_VELOCITY
 	else:
 		velocity.y -= GRAVITY * delta
 
 	var input_vector := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	if rest_remaining > 0.0:
+		if input_vector != Vector2.ZERO or Input.is_action_pressed("jump") or not is_on_floor():
+			rest_remaining = 0.0
+			hud.show_message("Rest interrupted.")
+		else:
+			rest_remaining = maxf(0.0, rest_remaining - delta)
+			if rest_remaining == 0.0:
+				survival.recover("rest")
+				hud.show_message("Rested.")
 	var direction := (transform.basis * Vector3(input_vector.x, 0.0, input_vector.y)).normalized()
-	var speed := SPRINT_SPEED if Input.is_action_pressed("sprint") else WALK_SPEED
+	var sprinting := Input.is_action_pressed("sprint") and (not survival_mode or survival.can_sprint())
+	var speed := SPRINT_SPEED if sprinting else WALK_SPEED
+	if crouched:
+		speed = CROUCH_SPEED
 	velocity.x = direction.x * speed
 	velocity.z = direction.z * speed
 	move_and_slide()
 
 	if global_position.y < FALL_LIMIT and world != null:
-		apply_saved_transform(world.spawn_position, [0.0, 0.0])
+		return_to_spawn()
+
+func return_to_spawn() -> bool:
+	var result := PlayerSafety.resolve_teleport(world, world.spawn_position, get_body_size())
+	if not result.ok:
+		return false
+	apply_saved_transform(result.position, [0.0, 0.0])
+	return true
+
+## Resizes upwards from the feet during a physics tick. The eye always stays
+## inside the current collider, even while entering a one-block tunnel.
+func update_posture(held: bool, delta: float) -> void:
+	var capsule: CapsuleShape3D = $Collision.shape
+	if not held and is_equal_approx(capsule.height, BODY_SIZE.y):
+		crouched = false
+		return
+	var low := held or not can_stand()
+	var height := move_toward(capsule.height, CROUCH_HEIGHT if low else BODY_SIZE.y, POSTURE_SPEED * delta)
+	if not is_equal_approx(capsule.height, height):
+		set_body_height(height)
+	crouched = low or height < BODY_SIZE.y
+
+func set_body_height(height: float) -> void:
+	var capsule: CapsuleShape3D = $Collision.shape
+	capsule.height = clampf(height, CROUCH_HEIGHT, BODY_SIZE.y)
+	$Collision.position.y = capsule.height * 0.5
+	camera.position.y = capsule.height - (BODY_SIZE.y - EYE_HEIGHT)
+	crouched = capsule.height < BODY_SIZE.y
+
+func can_stand() -> bool:
+	if world == null or PlayerSafety.is_body_blocked(world, global_position, BODY_SIZE):
+		return false
+	# Terrain is checked against the voxel data above. Sweep the existing
+	# capsule through the extra headroom to catch other physics bodies too.
+	var rise := BODY_SIZE.y - get_body_size().y
+	return rise <= 0.0001 or not test_move(global_transform, Vector3.UP * rise, null, 0.0001)
+
+func set_survival_mode(enabled: bool) -> void:
+	survival_mode = enabled
+	building_tool.cancel_harvest()
+	building_tool.structure_mode = false
+	building_tool.mode_changed.emit(false, building_tool.get_mode_description())

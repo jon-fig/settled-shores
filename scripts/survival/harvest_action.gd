@@ -1,0 +1,75 @@
+class_name HarvestAction
+extends RefCounted
+## Both actors use this timed, single-voxel action. Inventory gains and terrain
+## edits commit on the main thread in one tick. No dropped-body nodes are needed.
+
+const REACH := 4.5
+var cell: Vector3i
+var block: int
+var tool: String
+var remaining := 0.0
+var duration := 0.0
+var active := false
+var natural_only := false
+
+static func can_reach(world: VoxelWorld, eye: Vector3, target: Vector3i) -> bool:
+	if not world.is_inside(target):
+		return false
+	var corner := Vector3(target)
+	var nearest := eye.clamp(corner + Vector3.ONE * 0.01, corner + Vector3.ONE * 0.99)
+	for point: Vector3 in [nearest, corner + Vector3.ONE * 0.5]:
+		var offset := point - eye
+		if offset.length_squared() <= REACH * REACH and world.raycast_blocks(eye, offset, REACH).get("position") == target:
+			return true
+	return false
+
+func begin(world: VoxelWorld, bag: Inventory, eye: Vector3, target: Vector3i, natural := false) -> String:
+	active = false
+	cell = target
+	block = world.get_block(cell)
+	natural_only = natural
+	tool = bag.equipped
+	if not Items.HARVEST.has(block):
+		return "This block cannot be harvested."
+	if not can_reach(world, eye, cell) or (natural and world.placed_resources.has(cell)):
+		return "Target unavailable."
+	var rule: Dictionary = Items.HARVEST[block]
+	var equipped: Dictionary = Items.DEFINITIONS.get(tool, {})
+	var matched: bool = rule.has("tool") and rule.tool == equipped.get("kind", "")
+	if rule.get("required", false) and not matched:
+		return "Equip a %s first." % rule.tool
+	duration = float(rule.seconds) / (float(equipped.speed) if matched else 1.0)
+	remaining = duration
+	active = true
+	return ""
+
+## Returns running, completed, or failed with a concise reason.
+func advance(world: VoxelWorld, bag: Inventory, eye: Vector3, seconds: float) -> Dictionary:
+	if not active:
+		return {"status": "failed", "reason": "Action is inactive."}
+	if not is_finite(seconds) or seconds < 0.0:
+		active = false
+		return {"status": "failed", "reason": "Invalid action duration."}
+	if world.get_block(cell) != block or bag.equipped != tool or not can_reach(world, eye, cell) or (natural_only and world.placed_resources.has(cell)):
+		active = false
+		return {"status": "failed", "reason": "Target or tool changed."}
+	remaining -= maxf(0.0, seconds)
+	if remaining > 0.0:
+		return {"status": "running"}
+	active = false
+	var item: String = Items.HARVEST[block].get("item", "")
+	if item != "":
+		var error := bag.add(item)
+		if error != "":
+			return {"status": "failed", "reason": error}
+	if not world.remove_block(cell):
+		if item != "":
+			bag.remove(item)
+		return {"status": "failed", "reason": "Target disappeared."}
+	return {"status": "completed", "item": item, "collected": 0 if item == "" else 1}
+
+static func refill(world: VoxelWorld, bag: Inventory, eye: Vector3) -> String:
+	var spring := world.spring_cell()
+	if world.get_block(spring) != Blocks.SPRING or not can_reach(world, eye, spring):
+		return "Stand beside the blue village spring to refill."
+	return bag.exchange({"empty_flask": 1}, {"water": 1})

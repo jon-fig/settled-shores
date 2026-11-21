@@ -41,6 +41,8 @@ var appearance: Dictionary = {}
 var world: VoxelWorld = null
 var controller: NpcController = null
 var model: VillagerModel = null
+var survival := SurvivalState.new()
+var tasks := VillagerTasks.new()
 
 var state := STATE_IDLE
 var destination := Vector3i.ZERO
@@ -106,6 +108,14 @@ func set_controller(value: NpcController) -> void:
 # Intentions (validated actions)
 # ---------------------------------------------------------------------------
 
+func request_task(request: Variant) -> Dictionary:
+	if world == null or is_queued_for_deletion():
+		return {"status": "failed", "reason": "Villager is unavailable."}
+	return tasks.submit(self, request)
+
+func cancel_task() -> Dictionary:
+	return tasks.cancel(self)
+
 ## Requests a walk to a (possibly snapped) walkable cell.
 ## Returns false when the destination is unreachable within the search bound.
 func move_to_cell(goal: Vector3i) -> bool:
@@ -123,7 +133,7 @@ func move_to_cell(goal: Vector3i) -> bool:
 	last_failure = ""
 	_stuck_strikes = 0
 	_stuck_time = 0.0
-	_stuck_anchor = global_position
+	_stuck_anchor = get_world_position()
 	if path.is_empty():
 		_set_state(STATE_IDLE)
 		destination = get_cell()
@@ -188,6 +198,7 @@ func notify_block_changed(world_pos: Vector3i) -> void:
 
 func begin_interaction(player_position: Vector3) -> String:
 	stop_moving()
+	tasks.pause_for_dialogue()
 	_set_state(STATE_INTERACTING)
 	_face_towards(player_position)
 	if model != null:
@@ -229,8 +240,12 @@ func _label_text() -> String:
 # ---------------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
-	if world == null:
+	if world == null or world.simulation_paused or is_queued_for_deletion():
 		return
+	if state != STATE_INTERACTING:
+		tasks.tick(self, delta)
+		if tasks.current.is_empty() and controller != null:
+			controller.update(self, delta)
 
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
@@ -267,7 +282,7 @@ func _tick_walk(delta: float) -> void:
 	var dz := float(target.z) + 0.5 - global_position.z
 	var distance := sqrt(dx * dx + dz * dz)
 
-	if distance < WAYPOINT_RADIUS:
+	if distance < WAYPOINT_RADIUS and absf(float(target.y) - global_position.y) < 0.45:
 		_path_index += 1
 		if _path_index >= path.size():
 			_arrive()
@@ -375,10 +390,8 @@ func _set_state(value: int) -> void:
 	state_changed.emit(npc_id, state)
 
 func _process(delta: float) -> void:
-	if world == null:
+	if world == null or world.simulation_paused:
 		return
-	if controller != null and state != STATE_INTERACTING:
-		controller.update(self, delta)
 	if model != null:
 		var horizontal_speed := Vector2(velocity.x, velocity.z).length()
 		model.animate(delta, state == STATE_WANDERING and horizontal_speed > 0.15, horizontal_speed)
@@ -404,6 +417,7 @@ func get_debug_info() -> Dictionary:
 
 func to_save_entry() -> Dictionary:
 	return {
+		"survival": survival.save_data(), "tasks": tasks.save_data(),
 		"id": npc_id,
 		"name": display_name,
 		"appearance": NpcDefinition.to_hex(appearance),
