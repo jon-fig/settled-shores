@@ -276,6 +276,13 @@ exercise actual crouch movement and held-click harvesting, transactions,
 crafting, pausing, needs, interruption and resumption, physical NPC work, and
 v1–v4 save loading, cursor reservations, hotbar cycling and workstation access.
 
+Milestone 3.2 adds continuous first-person harvesting, material-colored voxel
+fragments and villager work gestures. Player and villager tools share procedural
+geometry. The Windows graphical suite passed 1,023 checks, including the
+near-wall arm render test. The same stationary benchmark described below
+measured 475.2 FPS, 1.92 ms median, 3.17 ms p95 and a 29.04 ms longest frame
+in one Milestone 3.2 run.
+
 The graphical survival benchmark runs for 20 seconds after warm-up. On Windows
 with a GTX 750 Ti, OpenGL 3.3, a 1280×720 window, Medium world (seed 2026),
 and three active villagers, two Milestone 3.1 verification runs measured

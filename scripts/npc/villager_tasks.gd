@@ -28,6 +28,18 @@ var _need_latched := {}
 var _cooldowns := {}
 var _social_suspended := false
 
+func work_position() -> Vector3:
+	return Vector3(_target) + Vector3.ONE * 0.5
+
+func visual_activity() -> String:
+	if current.is_empty() or current.status != "running" or _social_suspended:
+		return ""
+	if _work.active and _phase == "working":
+		return current.request.resource
+	if _wait > 0.0 and current.request.action == "rest":
+		return "rest"
+	return ""
+
 static func validate_request(raw: Variant) -> String:
 	if not raw is Dictionary or not raw.get("action") is String:
 		return "Invalid task."

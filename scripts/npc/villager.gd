@@ -100,6 +100,7 @@ func _ensure_model() -> void:
 	if model != null and is_instance_valid(model):
 		return
 	model = VillagerModel.new()
+	tasks.finished.connect(model.on_task_finished)
 	model.name = "Model"
 	add_child(model)
 
@@ -206,6 +207,7 @@ func begin_interaction(player_position: Vector3) -> String:
 	_set_state(STATE_INTERACTING)
 	_face_towards(player_position)
 	if model != null:
+		model.show_tool("")
 		model.animate(0.0, false, 0.0)
 	return get_dialogue_text()
 
@@ -437,7 +439,11 @@ func _process(delta: float) -> void:
 		return
 	if model != null:
 		var horizontal_speed := Vector2(velocity.x, velocity.z).length()
-		model.animate(delta, state == STATE_WANDERING and horizontal_speed > 0.15, horizontal_speed)
+		var activity := tasks.visual_activity()
+		if activity in ["wood", "stone", "food"]:
+			_face_towards(tasks.work_position())
+		model.show_tool(survival.inventory.equipped if activity in ["wood", "stone"] else "")
+		model.animate(delta, state == STATE_WANDERING and horizontal_speed > 0.15, horizontal_speed, activity)
 
 # ---------------------------------------------------------------------------
 # Diagnostics / persistence

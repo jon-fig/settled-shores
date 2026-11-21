@@ -44,6 +44,8 @@ var _wire_valid: StandardMaterial3D = null
 var _wire_invalid: StandardMaterial3D = null
 var _preview_meshes: Dictionary = {}
 var _wireframe_meshes: Dictionary = {}
+var fragments: CPUParticles3D
+var contact_face := Vector3i.UP
 var work := HarvestAction.new()
 
 func setup(p_world: VoxelWorld, p_player: Node3D, p_hud: Node = null) -> void:
@@ -183,11 +185,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.pressed and player.rest_remaining <= 0.0:
 				var hit := _current_target()
 				if not hit.is_empty():
+					contact_face = hit.normal
 					var error := work.begin(world, player.survival.inventory, player.get_camera().global_position, hit.position)
 					if error != "":
 						feedback.emit(error)
-					else:
-						_swing()
 			else:
 				cancel_harvest()
 			get_viewport().set_input_as_handled()
@@ -253,6 +254,9 @@ func _use_active_item() -> void:
 		_:
 			_place_block()
 			return
+	if error == "":
+		cancel_harvest()
+		player.viewmodel.play_swing("use")
 	feedback.emit(error if error != "" else message)
 
 func _place_block() -> void:
@@ -283,7 +287,8 @@ func _place_block() -> void:
 			return
 	elif not world.set_block(target, get_selected_block(), true):
 		return
-	_swing()
+	cancel_harvest()
+	player.viewmodel.play_swing("place")
 
 ## Triggers the first-person arm animation (visual only) when the player has one.
 func _swing() -> void:
@@ -302,12 +307,43 @@ func _physics_process(delta: float) -> void:
 	if not _is_active() or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or _current_target().get("position") != work.cell:
 		cancel_harvest()
 		return
+	var before := work.duration - work.remaining
 	var result := work.advance(world, player.survival.inventory, player.get_camera().global_position, delta)
-	if result.status == "completed":
-		_swing()
+	if result.status == "running":
+		var after := work.duration - work.remaining
+		if floori(before / Viewmodel.HARVEST_PERIOD + 0.5) != floori(after / Viewmodel.HARVEST_PERIOD + 0.5):
+			_burst(3)
+	elif result.status == "completed":
+		_burst(8)
 		feedback.emit("Collected %s." % Items.label(result.item) if result.item != "" else "Cleared block.")
 	elif result.status == "failed":
 		feedback.emit(result.reason)
+
+func _burst(count: int) -> void:
+	if not is_instance_valid(fragments):
+		fragments = CPUParticles3D.new()
+		fragments.emitting = false
+		fragments.one_shot = true
+		fragments.explosiveness = 1.0
+		fragments.lifetime = 0.24
+		fragments.spread = 65.0
+		fragments.initial_velocity_min = 1.2
+		fragments.initial_velocity_max = 2.4
+		fragments.gravity = Vector3.DOWN * 7.0
+		var cube := BoxMesh.new()
+		cube.size = Vector3.ONE * 0.055
+		var material := StandardMaterial3D.new()
+		material.vertex_color_use_as_albedo = true
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		cube.material = material
+		fragments.mesh = cube
+		fragments.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		world.add_child(fragments)
+	fragments.global_position = Vector3(work.cell) + Vector3.ONE * 0.5 + Vector3(contact_face) * 0.53
+	fragments.direction = Vector3(contact_face)
+	fragments.amount = count
+	fragments.color = Blocks.get_color(work.block)
+	fragments.restart()
 
 func _place_structure() -> void:
 	var hit := _current_target()

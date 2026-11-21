@@ -576,3 +576,28 @@ backs off for 30 seconds and work resumes with its original progress and budget.
 Dialogue and paused UI stop the simulation. `VillageController` supplies a
 short stocking routine and inherits seeded wandering when idle. Future
 controllers can use the same request and result boundary.
+
+## First-person and villager animation
+
+The camera owns a rigid box arm. Its overlay shader keeps the sleeve, fist and
+tool in front of nearby terrain. Horizontal ground speed blends the breathing
+and stride amplitudes. Active harvest work takes priority over short placement,
+use and creative edit gestures. Both the strike pose and contact feedback sample
+elapsed HarvestAction time on a 0.52-second cycle. Cancelling work removes the
+pose on the next presentation update. Only HarvestAction grants items.
+
+BuildingTool reuses one world-owned CPU particle emitter. Contact throws three
+opaque material-colored cubes from the struck face. Completion throws eight.
+Each burst replaces the previous one and lives for 0.24 seconds.
+
+VillagerTasks exposes the current resource only during validated work. The
+model swings while gathering, rests during the grounded rest timer, and plays
+brief gestures after successful instantaneous crafting, eating and drinking.
+Travel uses the ordinary walk cycle. Save data contains gameplay state only.
+The scene tree freezes presentation during pause.
+
+Add tool shapes in scripts/player/tool_model.gd. Its caller supplies the
+box material so villager tools obey world depth while player tools use the
+overlay. For a timed NPC activity, expose its execution phase in visual_activity
+and pose the limbs in VillagerModel.animate. Instantaneous activities can use
+the executor's finished signal.
