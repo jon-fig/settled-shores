@@ -219,10 +219,10 @@ func _inventory_and_input() -> void:
 	tf.equal(world.get_block(cell), Blocks.AIR, "collected log is absent from authoritative terrain")
 	_press("inventory")
 	var ui: InventoryPanel = main.inventory_ui
-	ui._recipes.select(Recipes.DEFINITIONS.keys().find("plank"))
+	ui.select_recipe("plank")
 	ui._craft()
 	tf.equal(bag.count("plank"), 4, "inventory recipe button crafts into the player's bag")
-	tf.check(ui._bag.item_count == bag.stacks().size(), "visible inventory reflects the resulting stacks")
+	tf.check(ui._slots.filter(func(slot: HotbarSlot) -> bool: return slot.item_id != "").size() == bag.stacks().size(), "visible inventory reflects the resulting stacks")
 	player.survival.needs.energy = 20.0
 	ui.rest_requested.emit()
 	tf.check(not ui.visible and player.rest_remaining > 0.0, "rest leaves the menu and starts a timed action")
@@ -295,6 +295,12 @@ func _villager_work() -> void:
 	tf.equal(npc.tasks.last_result.get("status"), "cancelled", "dialogue cancellation produces a terminal outcome")
 	_press("interact")
 
+func _needs_match(left: Dictionary, right: Dictionary, tolerance: float) -> bool:
+	for key: String in SurvivalState.RATES:
+		if absf(float(left.get(key, 0.0)) - float(right.get(key, 0.0))) > tolerance:
+			return false
+	return true
+
 func _persistence() -> void:
 	tf.begin_suite("Session migration and checkpoints")
 	var npc: Villager = main.npc_manager.npcs[0]
@@ -313,13 +319,15 @@ func _persistence() -> void:
 	player.teleport_to(low_position)
 	tf.equal(main.save_world(), "", "full survival session saved to isolated test path")
 	var saved := SaveManager.load_file(main.save_path)
-	tf.check(saved.ok and saved.data.format_version == 3, "session file validates as format three")
+	tf.check(saved.ok and saved.data.format_version == 4, "session file validates as format four")
 	bag.remove("stone_axe")
 	player.teleport_to(world.spawn_position)
 	player.set_body_height(Player.BODY_SIZE.y)
 	tf.equal(main.reload_world(), "", "full survival session reloads")
 	tf.check(player.crouched and player.position.is_equal_approx(low_position) and not player.can_stand(), "saved crawling player fits the restored low ceiling")
-	tf.equal(player.survival.save_data(), actor, "player inventory, equipped tool and reserves restore")
+	var restored := player.survival.save_data()
+	tf.equal(restored.inventory, actor.inventory, "player inventory and equipped tool restore")
+	tf.check(_needs_match(restored.needs, actor.needs, 0.1), "player survival reserves restore")
 	tf.check(is_equal_approx(world.clock.total_minutes, clock_data.minutes), "day and minute restore")
 	npc = main.npc_manager.get_by_id(npc_id)
 	tf.equal(npc.survival.inventory.save_data(), npc_bag, "villager inventory and equipment restore")

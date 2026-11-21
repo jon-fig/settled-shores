@@ -3,6 +3,7 @@ extends RefCounted
 ## Data-only intentions, one active job and at most one suspended job. Movement,
 ## resource ownership and action timing are always checked locally.
 
+signal started(task: Dictionary)
 signal finished(result: Dictionary)
 
 const RESOURCES := {"wood": Blocks.WOOD, "stone": Blocks.STONE, "food": Blocks.BUSH}
@@ -25,6 +26,7 @@ var _skip := {}
 var _wait := 0.0
 var _need_latched := {}
 var _cooldowns := {}
+var _social_suspended := false
 
 static func validate_request(raw: Variant) -> String:
 	if not raw is Dictionary or not raw.get("action") is String:
@@ -67,10 +69,12 @@ func submit(npc: Villager, request: Variant) -> Dictionary:
 func _start(npc: Villager, request: Dictionary, maintenance: bool) -> void:
 	npc.stop_moving()
 	_reset_execution()
+	_social_suspended = false
 	current = {
 		"request": request.duplicate(true), "status": "pending", "collected": 0,
 		"remaining": TIMEOUT, "retries": 0, "maintenance": maintenance,
 	}
+	started.emit(current.duplicate(true))
 
 func cancel(npc: Villager) -> Dictionary:
 	if current.is_empty():
@@ -78,6 +82,7 @@ func cancel(npc: Villager) -> Dictionary:
 	if not suspended.is_empty():
 		current = suspended
 	suspended = {}
+	_social_suspended = false
 	return _finish(npc, "cancelled", "Cancelled by request.")
 
 func _reset_execution() -> void:
@@ -102,6 +107,7 @@ func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
 		last_result = result
 	npc.stop_moving()
 	_reset_execution()
+	_social_suspended = false
 	current = suspended
 	suspended = {}
 	if not current.is_empty():
@@ -113,6 +119,32 @@ func pause_for_dialogue() -> void:
 	if not current.is_empty():
 		_reset_execution()
 		current.status = "pending"
+
+## Explicit social suspension keeps the existing job in place, pauses movement
+## and stops ticking until resume_social() is called. A saved pending job is
+## valid and resumes normally after a reload.
+func suspend_for_social(npc: Villager) -> Dictionary:
+	if current.is_empty():
+		return {"ok": false, "error": "No active task.", "action": "suspend"}
+	if _social_suspended:
+		return {"ok": true, "error": "", "action": "suspend", "task_changed": false}
+	_social_suspended = true
+	_reset_execution()
+	current.status = "pending"
+	npc.stop_moving()
+	return {"ok": true, "error": "", "action": "suspend", "task_changed": true}
+
+func resume_social() -> Dictionary:
+	if not _social_suspended:
+		return {"ok": false, "error": "No socially suspended task.", "action": "resume"}
+	_social_suspended = false
+	if not current.is_empty():
+		_reset_execution()
+		current.status = "pending"
+	return {"ok": true, "error": "", "action": "resume", "task_changed": true}
+
+func is_socially_suspended() -> bool:
+	return _social_suspended
 
 func _retry(npc: Villager, reason: String) -> void:
 	current.retries += 1
@@ -151,6 +183,8 @@ func _check_needs(npc: Villager, delta: float) -> void:
 	_start(npc, {"action": candidate}, true)
 
 func tick(npc: Villager, delta: float) -> void:
+	if _social_suspended:
+		return
 	_check_needs(npc, delta)
 	if current.is_empty():
 		return
@@ -177,7 +211,7 @@ func tick(npc: Villager, delta: float) -> void:
 				_retry(npc, "Route blocked.")
 				return
 		"craft":
-			error = Recipes.craft(bag, request.recipe, int(request.get("quantity", 1)))
+			error = Recipes.craft(bag, request.recipe, int(request.get("quantity", 1)), Recipes.Access.NPC_FIELD)
 		"rest":
 			if not npc.is_on_floor():
 				_wait = 0.0
@@ -294,6 +328,7 @@ func restore(raw: Variant) -> String:
 	if error != "":
 		return error
 	_reset_execution()
+	_social_suspended = false
 	current = raw.current.duplicate(true)
 	suspended = raw.suspended.duplicate(true)
 	if not current.is_empty():

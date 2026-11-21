@@ -31,7 +31,7 @@ const FLOWER_CHANCE := 0.022
 const BUSH_CHANCE := 0.010
 
 ## 3 adds actor inventories, needs, task checkpoints and simulation time.
-const SAVE_VERSION := 3
+const SAVE_VERSION := 4
 const SAVE_PATH := "user://saves/world_save.json"
 
 ## Maps a world block coordinate to the chunk that stores it.

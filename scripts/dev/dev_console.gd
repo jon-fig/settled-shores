@@ -327,12 +327,15 @@ func _cmd_vsync(args: PackedStringArray) -> String:
 	if mode != "on" and mode != "off":
 		return "Error: usage: vsync on|off"
 	var enabled := mode == "on"
+	_headless_vsync = enabled
+	if main != null and main.has_method("apply_vsync"):
+		main.apply_vsync(enabled)
+	elif DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_vsync_mode(
+			DisplayServer.VSYNC_ENABLED if enabled else DisplayServer.VSYNC_DISABLED
+		)
 	if DisplayServer.get_name() == "headless":
-		_headless_vsync = enabled
-		return "VSync %s (headless; no window to apply it to)." % ("on" if enabled else "off")
-	DisplayServer.window_set_vsync_mode(
-		DisplayServer.VSYNC_ENABLED if enabled else DisplayServer.VSYNC_DISABLED
-	)
+		return "VSync %s (headless; saved for the next window)." % ("on" if enabled else "off")
 	return "VSync %s." % _vsync_state()
 
 func _cmd_fps_limit(args: PackedStringArray) -> String:
@@ -342,7 +345,10 @@ func _cmd_fps_limit(args: PackedStringArray) -> String:
 	var cap := text.to_int()
 	if cap < 0 or cap > 10000:
 		return "Error: fps_limit must be between 0 and 10000"
-	Engine.max_fps = cap
+	if main != null and main.has_method("apply_fps_limit"):
+		main.apply_fps_limit(cap)
+	else:
+		Engine.max_fps = cap
 	return "FPS cap set to %s." % ("uncapped" if cap == 0 else str(cap))
 
 func _cmd_chunks(_args: PackedStringArray) -> String:
@@ -477,6 +483,8 @@ func _body_size() -> Vector3:
 
 func _vsync_state() -> String:
 	if DisplayServer.get_name() == "headless":
+		if main != null and main.settings != null:
+			return "on" if main.settings.vsync_enabled else "off"
 		return "on" if _headless_vsync else "off"
 	match DisplayServer.window_get_vsync_mode():
 		DisplayServer.VSYNC_ENABLED:

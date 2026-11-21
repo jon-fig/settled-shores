@@ -109,6 +109,13 @@ static func _build_multimesh(block_id: int, transforms: Array, colors: Array) ->
 		multimesh.set_instance_color(index, colors[index])
 	return multimesh
 
+## Builds every shared plant mesh and material once, before incremental
+## preparation starts, so no single loading step absorbs that first-use cost.
+static func warm_up() -> void:
+	for block_id: int in SHAPES.keys():
+		mesh_for(block_id)
+		material_for(block_id)
+
 ## Shared mesh for one plant type (built once per process).
 static func mesh_for(block_id: int) -> ArrayMesh:
 	if _meshes.has(block_id):

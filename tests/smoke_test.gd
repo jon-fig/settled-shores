@@ -19,8 +19,10 @@ func _ready() -> void:
 	var main = packed.instantiate()
 	var save_path := "user://test_console_save.json"
 	var display_path := "user://test_display_%d.cfg" % OS.get_process_id()
+	var settings_path := "user://test_settings_session_%d.cfg" % OS.get_process_id()
 	main.save_path = save_path
 	main.display = DisplaySettings.new(display_path)
+	main.settings_path = settings_path
 	get_tree().root.add_child(main)
 	tf.check(main.hud != null and main.menu != null, "HUD and menu are created")
 	tf.check(main.dev_console != null, "developer console is created")
@@ -46,16 +48,20 @@ func _ready() -> void:
 		tf.check(main.menu._selected_preset() == WorldConfig.DEFAULT_PRESET, "menu defaults to the small preset")
 		tf.check(main.player.viewmodel != null, "first-person viewmodel is created")
 
+	await preload("res://tests/hud_smoke.gd").new().run(tf, main)
 	_console_checks(tf, main)
 	_input_isolation_checks(tf, main)
 	await _villager_checks(tf, main)
 	await preload("res://tests/survival_smoke.gd").new().run(tf, main)
 
+	await preload("res://tests/gameplay_fixes_smoke.gd").new().run(tf, main)
+	await preload("res://tests/inventory_scene_smoke.gd").new().run(tf, main)
 	main.dev_console.close()
 	get_tree().root.remove_child(main)
 	main.free()
 	_cleanup([
 		display_path,
+		settings_path,
 		save_path, save_path + ".bak", save_path + ".tmp",
 		"user://test_console_blocked.json",
 		"user://test_console_blocked.json.bak",
@@ -129,13 +135,17 @@ func _console_checks(tf: TestFramework, main) -> void:
 
 	tf.check(console.execute("fps_limit 30").contains("30"), "fps_limit accepts a cap")
 	tf.check(Engine.max_fps == 30, "fps_limit applies Engine.max_fps")
+	tf.check(main.settings.fps_limit == 30, "fps_limit persists in machine settings")
 	tf.check(console.execute("fps_limit -1").begins_with("Error"), "negative fps caps are rejected")
 	tf.check(console.execute("fps_limit fast").begins_with("Error"), "non-numeric fps caps are rejected")
 	console.execute("fps_limit 0")
+	tf.check(main.settings.fps_limit == 0, "uncapped FPS persists")
 	tf.check(console.execute("fps").contains("vsync:"), "fps reports the v-sync state and cap")
 	tf.check(console.execute("vsync maybe").begins_with("Error"), "vsync requires on or off")
 	tf.check(console.execute("vsync off").begins_with("VSync"), "vsync off is accepted")
+	tf.check(not main.settings.vsync_enabled, "vsync off persists in machine settings")
 	tf.check(console.execute("vsync on").begins_with("VSync"), "vsync on is accepted")
+	tf.check(main.settings.vsync_enabled, "vsync on persists in machine settings")
 
 	tf.check(console.execute("chunks").contains("4x4"), "chunks reports world dimensions")
 	tf.check(console.execute("chunks").contains("16"), "chunks reports the loaded chunk count")

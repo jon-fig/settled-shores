@@ -1,4 +1,4 @@
-# Good Blocks — Milestone 3
+# Good Blocks — Milestone 3.1.3
 
 Good Blocks is an original, lightweight 3D voxel sandbox built with **Godot 4.7**
 (GDScript, **Compatibility / OpenGL renderer**). The player and three villagers
@@ -16,26 +16,81 @@ validated (see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)).
 
 1. Hold **left click** on a visible trunk block until the log enters your bag.
    Bare hands work. An equipped axe is faster. Each swing cuts one block.
-2. Gather two logs. Press **I**, select **Plank**, set **Batches** to 2 and
-   craft. One batch of sticks uses two planks. A wooden pickaxe costs three
-   planks and two sticks. Select the pickaxe in the bag and press **Equip / use selected**.
-3. Mine the exposed stone bordering the blue spring, four blocks east and four
+2. Gather three logs. Press **I**, select **Plank**, set **Batches** to 3 and
+   craft. Make one batch of sticks and a crafting table. Move the table into
+   the hotbar, select its slot, and right-click a block face to place it.
+3. Aim at the table and press **E**. Craft a wooden pickaxe from three planks
+   and two sticks. Move it into the hotbar and select it to equip.
+4. Mine the exposed stone bordering the blue spring, four blocks east and four
    north of spawn. Stone also lies beneath the soil. Dirt and leaves clear by
    hand. Stone tools use three stone and two sticks each.
-4. Harvest bushes for berries. Eat or drink from the inventory. Drinking leaves
+5. Harvest bushes for berries. Eat or drink from the inventory. Drinking leaves
    an empty flask. Use **Refill flask** beside the spring. **Rest** takes three
    seconds of standing still. Movement interrupts it.
-5. Approach a villager and press **E**. Ask them to gather two logs or mine
+6. Approach a villager and press **E**. Ask them to gather two logs or mine
    stone, collect a log they own, or give them berries. A busy villager can
    finish the current job or you can cancel it in the dialogue.
 
-The bag has 16 slots. Matching items stack automatically. A full bag leaves the
+The bag has 24 slots, with eight in the hotbar and sixteen in the backpack.
+Matching items stack automatically. A full bag leaves the
 resource in the world. The HUD shows food, water and energy reserves from 0 to
 100, plus the day and time. Sprinting requires all three reserves above 12.
-A day takes 20 real minutes by default. Releasing
-the mouse or opening inventory, dialogue or the console pauses simulation.
+A day takes 20 real minutes by default. Escape opens a pause menu and freezes
+simulation. Inventory, dialogue and the developer console also suspend simulation.
 **Switch to creative** in the inventory restores the full block hotbar and
 structure tool. Legacy worlds open in creative mode.
+
+### HUD and usability
+
+- A modular code-built HUD: bottom-centre hotbar with procedural block/item
+  icons, quantities and a selected-slot highlight; bottom-left hunger, thirst
+  and energy bars; a compact top-right day/time pill; crosshair-adjacent
+  interaction prompts; and stacked harvest/craft/save/task notifications.
+- Press `1`–`8` or scroll the mouse wheel to select one of the eight real hotbar
+  slots. The active slot equips a tool, selects a block or consumable, or leaves
+  the player with bare hands. Right-click uses selected berries or a flask.
+- Survival harvests provide dirt from grass and dirt, plus leaves, logs, stone,
+  planks and cobblestone from matching blocks. Stone and cobblestone require a
+  pickaxe. Right click to place a selected block and spend one item. Paid blocks
+  can be recovered. Free creative placements give no survival drops.
+- The pause menu offers Resume, Settings, Save Game, Return to Main Menu and
+  Quit Game. Leaving the world requires confirmation. Settings apply immediately.
+- `F1` hides the HUD; `F3` shows an optional FPS/frame/chunk/position overlay.
+  Both preferences, V-Sync, FPS cap and display mode persist in
+  `user://settings.cfg` (machine-level, not per world).
+- In the inventory, left-click to pick up, place, merge or swap stacks.
+  Right-click picks up the larger half or places one item. Shift-click transfers
+  between the hotbar and backpack, merging first. With keyboard focus on a slot,
+  Enter or Space performs the left-click action. Add Alt to split or Shift to
+  quick-transfer. Closing returns a held stack to its reserved slot.
+- The recipe book shows ingredients, availability and batch output. Planks,
+  sticks, and the crafting table use personal crafting. Axes and pickaxes
+  require a reachable table. Villagers keep field crafting for their existing
+  jobs.
+- World rendering is prepared incrementally after deterministic data
+  generation: chunk meshes and collision commit in bounded frame slices with a
+  progress overlay, and cancellation is safe on teardown/save/load.
+
+### NPC communication foundation
+
+- A central, bounded event stream records NPC speech, task start/completion/
+  failure, important need-band changes and general NPC/world events. Events are
+  schema-validated dictionaries with IDs, simulation timestamps, optional
+  targets, text, priority and small serializable metadata.
+- `NpcManager.speak(actor_id, text, target_id)` lets a villager talk without
+  pausing movement, gathering or crafting. It validates the speaker, target and
+  text, applies a cooldown and never interprets text as a command.
+- Nearby villagers hear speech within a configurable 8-block radius. Directed
+  speech marks the target; others in range overhear it. Each villager keeps its
+  own bounded, expiring inbox, so there is no omniscient shared memory.
+- Receiving an event never changes a task by itself. A deterministic attention
+  policy labels events informational, conversational or important, and a
+  future planner can explicitly continue, respond, suspend or resume through
+  `request_social_action()`. This reuses the existing task executor.
+- Directed speech opens a short-lived conversation record for future
+  turn-taking. There is no speech generation, external model or HTTP call.
+- Speech and relevant task or need outcomes can appear as brief HUD notifications.
+  Gameplay feedback expires separately from the event bus's bounded history.
 
 ### World and building
 
@@ -90,9 +145,10 @@ structure tool. Legacy worlds open in creative mode.
 - Solid leaves use outward-facing collision triangles on all six sides.
   Placement and teleport checks use the actual centered body footprint. Hold
   Ctrl to crawl under a low canopy. The player stands again when clear.
-- Save format 3 stores both actors’ inventories, tools and needs, player
-  posture and mode, time, builder-placed resources and villager task progress.
-  The loader accepts formats 1 and 2.
+- Save format 4 stores the player’s ordered stacks and active hotbar slot.
+  Loading format 3 converts its shortcut assignments into real stacks and
+  preserves equipment and quantities. Formats 1 and 2 still load, and villager
+  inventories, needs, task progress and world edits are preserved.
 - Restored villager positions are validated and relocated to safe ground.
 
 ## Requirements
@@ -124,7 +180,7 @@ godot --headless --path . --script res://tests/run_tests.gd
    If a save exists, a confirmation dialog appears first (single save slot).
 2. **Continue Saved World** restores the seed, size, edits, player transform and
    villagers.
-3. Click the window if the mouse is released; `Escape` releases it.
+3. Press `Escape` in gameplay to pause or resume.
 
 ## Controls
 
@@ -136,14 +192,16 @@ godot --headless --path . --script res://tests/run_tests.gd
 | Shift | Sprint |
 | Ctrl (hold) | Crouch and crawl. Standing requires headroom |
 | I | Open or close inventory, crafting, supplies and mode selection |
-| Escape | Release / recapture mouse, close dialogue |
-| Hold left click | Harvest in survival |
+| Escape | Pause or resume gameplay, close inventory or dialogue |
+| Hold left click / right click | Harvest / place or use the selected item in survival |
+| Mouse wheel / 1–8 | Select hotbar slot in either mode |
 | Left click / right click | Break / place in creative. Left places the preview in structure mode |
-| Mouse wheel / 1–7 | Select creative hotbar block |
 | B | Toggle creative structure mode |
 | R | Rotate structure 90° (structure mode) |
-| E | Talk to a nearby villager / close dialogue |
+| E | Use an aimed crafting table, talk to a nearby villager, or close dialogue |
 | V | Show / hide the first-person viewmodel |
+| F1 | Show / hide the HUD |
+| F3 | Toggle the FPS/performance overlay |
 | F5 | Save world |
 | F9 | Reload saved world |
 | H | Toggle controls overlay |
@@ -195,10 +253,13 @@ godot --headless --path . --script res://tests/run_tests.gd       # full suite a
 godot --headless --path . --script res://tests/bench_edits.gd     # edit costs
 godot --headless --path . --script res://tests/bench_worlds.gd    # preset costs
 godot --headless --path . --script res://tests/bench_npcs.gd      # 3 villagers
+godot --headless --path . --script res://tests/bench_mesh.gd      # meshing evidence
+godot --headless --path . --script res://tests/run_social.gd      # focused social suite
 godot --path . --resolution 1280x720 --script res://tests/bench_survival.gd
 ```
 
-The current suite reports **667 checks, 0 failures**. It covers coordinate math,
+The current suite reports **1,006 checks, 0 failures**; the focused social suite
+reports **97 checks, 0 failures**. It covers coordinate math,
 chunk storage, deterministic terrain,
 meshing/culling, collision, edits, selective rebuilds, edit profiling, world
 sizes, vegetation, save compatibility, structures, teleport safety, console
@@ -206,17 +267,31 @@ parsing/isolation, canopy collision regressions, NPC definitions/ids/spawns,
 navigation (flat, steps, obstacles, drops, bounds, unreachable), dynamic path
 invalidation, controller recovery, NPC save/load and dialogue. The smoke test
 also runs villagers under real physics, tests `E` interaction, physics rays on
-foliage and console commands. Survival suites exercise actual crouch movement
-and held-click harvesting, transactions, crafting, pausing, needs, interruption
-and resumption, physical NPC work, and v1/v2/v3 save loading.
+foliage and console commands. It also covers HUD state updates, hotbar equipping,
+inventory/craft feedback, three HUD resolutions, settings persistence and
+incremental preparation cancellation/save-load behaviour, social event
+validation, hearing boundaries, inbox bounds/deduplication, explicit task
+suspend/resume and activity-feed deduplication. Survival suites
+exercise actual crouch movement and held-click harvesting, transactions,
+crafting, pausing, needs, interruption and resumption, physical NPC work, and
+v1–v4 save loading, cursor reservations, hotbar cycling and workstation access.
 
 The graphical survival benchmark runs for 20 seconds after warm-up. On Windows
 with a GTX 750 Ti, OpenGL 3.3, a 1280×720 window, Medium world (seed 2026),
-and three active villagers, a verification run averaged **603 FPS uncapped** at
-a stationary spawn view. Median frame time was 1.55 ms, p95 was 2.52 ms and the
-longest frame was 16.89 ms. Three local tasks finished during the run. Earlier
-runs on the same machine measured up to 742 FPS, so treat these figures as a
+and three active villagers, two Milestone 3.1 verification runs measured
+**456.5 and 412.8 FPS uncapped** at a stationary spawn view. Median frame time
+was 2.04–2.11 ms, p95 was 3.32–4.24 ms and the longest frame was 17.47–33.44 ms.
+Three local tasks finished during each run. Treat these figures as a
 representative range rather than a fixed target.
+
+`bench_mesh.gd` measured 17,468 visible quads (34,936 triangles) for the 4×4
+world. The current face-culled mesher took 117–365 ms for all 16 chunks
+(7.3–22.8 ms/chunk) and collision creation 25–33 ms. A greedy-meshing
+investigation found 79.5% fewer quads without tint preservation and 43.0% fewer
+with four tint buckets, but the GDScript analysis alone took 2.5–4.3 s. The
+mesher was therefore retained; see [`docs/MESHING.md`](docs/MESHING.md).
+Incremental preparation committed the same 16 chunks in 169 ms wall time with a
+15.9 ms worst step (10.7 ms median) after shared-resource warm-up.
 
 ## Project layout
 
@@ -231,10 +306,13 @@ scripts/npc/             villager scene script/model, navigation, controllers,
 scripts/player/          first-person controller + arm viewmodel
 scripts/survival/        items, inventory, recipes, needs and timed harvesting
 scripts/building/        block editing + structure tool
-scripts/ui/              HUD, crosshair, main menu, dialogue
+scripts/ui/              HUD, crosshair, main menu, dialogue, inventory
+scripts/ui/hud/          theme, item icons, bars, hotbar components
+scripts/social/          events, speech/perception, inbox, attention, conversations
 scripts/dev/             developer console + command registry
 tests/                   headless suites, smoke test, manual benchmarks
 docs/ARCHITECTURE.md     storage, meshing, NPC/navigation design, AI-facing API
+docs/MESHING.md          meshing benchmark evidence and decision
 ```
 
 ## Save files
@@ -245,17 +323,27 @@ Saves use Godot's `user://` directory:
 - Linux: `~/.local/share/godot/app_userdata/Good Blocks/saves/world_save.json`
 
 `world_save.json.bak` holds the previous save. The loader regenerates unchanged
-terrain from the seed. Migrating actors receive two berry servings, one filled
+terrain from the seed. Actors from formats 1 and 2 receive two berry servings, one filled
 flask and full reserves. Old worlds start on day 1 at 08:00. The spring is
-installed on eligible grass at the village plateau. Display preferences live
-separately in `user://display.cfg`.
+installed on eligible grass at the village plateau. Machine preferences live
+separately in `user://settings.cfg` (`user://display.cfg` is still read for
+backwards compatibility).
 
 ## Known limitations
 
 - Finite worlds up to 8×8 chunks; no streaming, no infinite terrain, no vertical
   chunk sections (navigation is already independent of rendered chunks).
-- One save slot; world size cannot be changed after creation.
-- Generation is synchronous (status shown), ~1.5–1.8 s for a large world.
+- One save slot. World size is fixed at creation.
+- A split-stack swap needs a free slot when the original slot still contains
+  items. The bag keeps both stacks if there is no room.
+- Sand is deferred. World generation is unchanged.
+- Older saves only record provenance for the resources they marked as
+  player-built. Unmarked blocks from those saves use the ordinary harvest rules.
+- Procedural block-data generation is synchronous; render/collision preparation
+  is incremental with a progress overlay. A large world still spends several
+  seconds in deterministic generation on slower machines.
+- Greedy meshing is not implemented; the investigation and evidence are in
+  `docs/MESHING.md`. Edits still rebuild one chunk (and a neighbour at a border).
 - One structure template (wooden shelter).
 - Flat per-face colors, baked shading, unshaded terrain/characters, no textures,
   shadows or post-processing.
@@ -268,7 +356,16 @@ separately in `user://display.cfg`.
 - Collision is one trimesh per chunk rebuilt synchronously on edits.
 - The graphical benchmark samples a stationary view. Interactive frame times
   depend on camera motion, placement edits, rendering resolution and V-Sync.
-- V-Sync/FPS-cap changes are not persisted (V-Sync defaults on).
+- Speech, perception inboxes, conversations and the bounded event history are
+  session state, not save data. A reload starts with empty inboxes and clears
+  the old event stream, avoiding stale actor IDs.
+- Hearing is distance-only with no walls, occlusion or acoustic propagation.
+  Speech is script-validated text; there is no generated dialogue or LLM
+  personality logic yet.
+- Windowed game sessions on this Godot/GLES3 build print two GPU texture leak
+  warnings at shutdown. Headless runs and menu-only shutdown are clean, and no
+  nodes, scripts or RIDs are reported leaked; this appears to be a renderer
+  shutdown-order warning rather than a gameplay lifecycle defect.
 
 ## Recommended next steps
 

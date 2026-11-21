@@ -25,5 +25,9 @@ saves/
 .DS_Store
 Thumbs.db
 
-# Manual render-check output
+# Manual render/HUD-check output
 tests/render_check.png
+tests/hud_check.png
+tests/hud_debug_check.png
+tests/inventory_check.png
+tests/*.png.import

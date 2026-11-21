@@ -9,12 +9,16 @@ const SUITES := [
 	preload("res://tests/test_chunk.gd"),
 	preload("res://tests/test_world.gd"),
 	preload("res://tests/test_mesh.gd"),
+	preload("res://tests/test_preparation.gd"),
 	preload("res://tests/test_structures.gd"),
 	preload("res://tests/test_save.gd"),
 	preload("res://tests/test_console.gd"),
+	preload("res://tests/test_settings.gd"),
+	preload("res://tests/test_social.gd"),
 	preload("res://tests/test_milestone12.gd"),
 	preload("res://tests/test_milestone2.gd"),
 	preload("res://tests/test_survival.gd"),
+	preload("res://tests/test_inventory_slots.gd"),
 ]
 const SMOKE_TEST := preload("res://tests/smoke_test.gd")
 

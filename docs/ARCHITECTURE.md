@@ -28,8 +28,15 @@ inventory transactions, resource checks and crafting recipes.
 | Task execution and target search | `scripts/npc/villager_tasks.gd`, `resource_search.gd` |
 | Actor state, items and recipes | `scripts/survival/` |
 | Simulation time | `scripts/world/simulation_clock.gd` |
-| Spawning, registry, debug, persistence | `scripts/npc/npc_manager.gd` (`NpcManager`) |
-| HUD / menu / dialogue | `scripts/ui/hud.gd`, `main_menu.gd`, `dialogue_ui.gd` |
+| Spawning, registry, debug, persistence, speech API | `scripts/npc/npc_manager.gd` (`NpcManager`) |
+| Structured event bus and schema | `scripts/social/world_event_bus.gd`, `world_event.gd` |
+| Speech, hearing, attention and planner context | `scripts/social/social_pipeline.gd` |
+| Per-actor inbox and conversation lifecycle | `scripts/social/perception_inbox.gd`, `conversation_ledger.gd` |
+| Event classification | `scripts/social/attention_policy.gd` |
+| HUD / menu / dialogue | `scripts/ui/hud.gd`, `scripts/ui/hud/`, `main_menu.gd`, `dialogue_ui.gd` |
+| Inventory / crafting panel | `scripts/ui/inventory_panel.gd` |
+| Pause and in-game preferences | `scripts/ui/pause_menu.gd`, `scripts/main.gd` |
+| Machine settings persistence | `scripts/core/game_settings.gd` (`GameSettings`) |
 | Console UI + commands | `scripts/dev/dev_console.gd`, `console_registry.gd` |
 | Teleport / unstuck safety | `scripts/player/player_safety.gd` (`PlayerSafety`) |
 | Session flow, saves, interaction | `scripts/main.gd` |
@@ -66,6 +73,39 @@ or chunk nodes, so it remains valid with future chunk streaming.
   geometry and is replaced synchronously with the mesh.
 
 One `MeshInstance3D` and one `StaticBody3D` per chunk; no per-block nodes.
+
+Greedy meshing was investigated in Milestone 3.1 and **rejected** for now. The
+mesher's deterministic per-block tint is part of the visual identity; preserving
+it needs tint buckets, and a GDScript merge pass benchmarked far slower than the
+current build even though it would emit 43% fewer quads. Measurements, method
+and the localized-update trade-off are in
+[`MESHING.md`](MESHING.md). `ChunkMesher.warm_up()` only precompiles shared
+material/array resources; it does not change output.
+
+## 3b. Incremental chunk preparation
+
+World **data** generation stays synchronous and deterministic. Rendering and
+collision are committed through a bounded main-thread queue so a new game or a
+load does not freeze for the whole mesh build:
+
+- `VoxelWorld.begin_preparation()` snapshots the chunks that need meshes,
+  starts at 0% and records `geometry_revision`.
+- `step_preparation(budget_ms)` commits chunk nodes and vegetation until the
+  time budget (5 ms in `Main`) is exhausted, then returns progress and the
+  current step duration. `Main` shows this in the loading overlay and keeps
+  processing input.
+- Each chunk is still built by the unchanged `ChunkMesher`; there is no
+  threading, no partial mesh, and no change to collision layout.
+- `finish_preparation()` drains the queue synchronously. Edits call it first
+  when preparation is active so a raycast never hits stale collision.
+- `cancel_preparation()` clears the queue and revision. Save/load and shutdown
+  cancel before mutating or freeing the world; deferred save payloads are
+  applied only after the previous session is gone.
+- A stale prepared result is guarded by the revision counter and by the world
+  instance that owns the queue, so late steps cannot commit into a new world.
+
+Tests cover progress, budget bounds, cancellation, stale deferral and save/load
+during preparation (`tests/test_preparation.gd`).
 
 ## 4. World edits
 
@@ -225,10 +265,71 @@ the console closes dialogue first.
   action types can follow the request and result contract in section 14.
 - The developer console is never reachable from `Villager` or `NpcController`.
 - No engine assumptions tie NPCs to rendered chunks, leaving room for streaming.
+- Speech and perception are exposed as data and explicit actions, never as
+  permission to run text or mutate tasks directly (section 6f).
+
+### 6f. Social events, speech and perception
+
+`NpcManager` owns one `WorldEventBus` and one `SocialPipeline` for the session.
+Gameplay signals (task `finished`, world edits, HUD bindings) remain in place;
+the bus adds a structured stream rather than replacing them.
+
+**Event schema.** `WorldEvent` validates every dictionary before publication:
+`id`, `type`, `source`, `timestamp`, optional `target`, `text`, `priority`
+(0..1) and small metadata. Metadata is recursively checked for JSON-safe values
+and bounded depth/size. IDs are session-monotonic. Types are speech, task
+started/completed/failed, need changed, status and general world events. The
+bus keeps the most recent 128 events; callers can inspect `recent()` but there
+is no unbounded log.
+
+**Speech.** `NpcManager.speak(actor_id, text, target_id = "")` returns
+`{ok, error, event, heard_by}`. It validates that the speaker and optional
+target exist, rejects non-string/empty/overlong text, normalizes whitespace and
+applies a per-actor simulation-time cooldown. Text is stored and displayed as
+data only; it is never parsed as a console command or executable expression.
+Speech does not touch movement or tasks, so a villager can talk while walking,
+gathering or crafting.
+
+**Hearing.** The pipeline compares the speaker's world position with each live
+villager. Actors at or inside `hearing_radius` (default 8 blocks, with a small
+boundary epsilon) receive a copy; the speaker is skipped. Directed speech marks
+the target's copy `directed_at_me`; other listeners overhear it. Missing or
+despawned actors are skipped/validated, and each listener stores only what it
+actually heard in its own inbox.
+
+**Inbox.** `PerceptionInbox` holds 12 entries by default, ordered by arrival,
+with a 120-simulated-second retention window. Re-delivery of the same event ID
+is rejected even after acknowledgement within the bounded seen-ID window.
+Actors can inspect, acknowledge or consume events. Inboxes live on the villager,
+so removal discards them. Reload clears event history, conversations, rate
+limits and need baselines, then rebinds the bus to `VoxelWorld.clock`.
+
+**Attention and interruption.** `AttentionPolicy` only labels events:
+directed speech is conversational; overheard speech and ordinary status are
+informational; failed tasks and critical need bands are important. Reception
+never suspends work. A future planner calls
+`NpcManager.request_social_action(actor_id, action, event_id)` with `continue`,
+`respond`, `suspend` or `resume`. Suspend reuses `VillagerTasks`: movement
+stops, execution state resets, the original job remains in place and ticking is
+paused. Resume clears that flag. No new scheduler is introduced.
+
+**Context.** `get_social_context(actor_id)` returns actor ID/name, compact
+current task, pending event summaries, needs and suspension state. It contains
+only dictionaries, strings and numbers, so it can become planner input later.
+
+**Conversations.** Directed speech opens a `ConversationLedger` record with two
+participants, an ID, open time and a bounded expiry. Records are reused for the
+same pair, pruned on access/open, and capped at 16. `end()` exists for a future
+turn manager; there is no automatic back-and-forth dialogue.
+
+**Activity feed.** `Main` subscribes to the bus and maps selected events to the
+existing HUD notification stack: speech, completed/failed tasks, critical needs
+and need-maintenance starts. It ignores ordinary task starts and need-band
+improvements, deduplicates by event ID, and the HUD keeps at most four toasts.
 
 ## 7. Save / load
 
-The following is the legacy format 2 layout. Format 3 retains these fields.
+The following is the legacy format 2 layout. Formats 3 and 4 retain these fields.
 
 ```json
 {
@@ -262,10 +363,19 @@ mode and crouch state, and `survival` on each actor. The latter contains item
 stacks, equipped item ID and numeric reserves. NPCs checkpoint current and
 suspended intentions, committed quantity, remaining timeout and retries.
 Loading reconstructs a fresh search and swing. Inventory gains from completed
-units survive a reload exactly once. The list of builder-placed resource
+units survive a reload exactly once. Social event history, perception inboxes
+and conversation records are intentionally session-only; saves store task
+checkpoints, not overheard dialogue. The list of builder-placed resource
 coordinates is checked against the saved chunks. For older chunks, comparison
 with seeded terrain identifies added resource blocks. Earlier saves cannot
 distinguish a natural block replaced with an identical block in the same cell.
+
+Format 4 stores `player.survival.inventory.slots` as 24 stack records or empty
+objects, plus `selected` (zero-based, 0–7). A format-3 migration places one real
+stack at each matching `player.hotbar` assignment, fills remaining slots in
+saved order, and moves the equipped tool into the hotbar when necessary.
+Unoccupied or stale assignments produce no items. NPCs retain their
+16-slot stack list and explicit equipped ID. The settings file is unchanged.
 
 ## 8. Developer console boundary
 
@@ -288,14 +398,60 @@ reference to the console, so villagers and future agents cannot reach it.
   wrist band, hand, thumb, fingers) with idle/walk bob and a short swing. No
   collision, camera change or raycast involvement; `V`/`viewmodel` toggles it.
 
+## 9b. HUD and settings
+
+`Hud` is code-built (no textures) and split into reusable controls under
+`scripts/ui/hud/`: `HudTheme` (palette, spacing, panel and bar styles),
+`ItemIcon` and `NeedIcon` (procedural previews from `Blocks`/`Items` colours),
+`NeedMeter`, `SurvivalBar` and `HotbarSlot` (selection/quantity rendering).
+
+- Inventory and tool changes arrive through `Inventory.changed` and
+  `Player.survival_mode_changed`, so the HUD never owns a second copy of
+  authoritative state. Slow values (needs, clock) are polled at 5 Hz.
+- The survival hotbar reads slots 0–7 of the 24-slot player inventory. The
+  remaining slots are the backpack. The building tool handles wheel and number
+  input only during captured gameplay. Equipment derives from the active slot.
+  UI controls reuse `HotbarSlot` and redraw on inventory signals.
+- `Inventory` validates stack moves, merges, splits and cross-section transfers.
+  The cursor reserves units in an existing slot. Committed moves update the
+  ordered stacks, and saving or closing retains any remaining units in their
+  reserved slot. Split swaps require room for the displaced stack.
+- The recipe book previews atomic batch transactions. Personal recipes include
+  planks, sticks and the crafting table. Tool recipes require a table opened with
+  E within 3.4 blocks. Crafting rechecks the selected station for block identity,
+  reach, and line of sight. NPC tasks explicitly use field crafting for their
+  existing tool recipes and keep their shared transaction rules.
+- Survival edits use an inventory transaction around the voxel write. Protected
+  resource coordinates identify player-built blocks to NPCs. The optional
+  `paid_resources` list identifies placements that can return survival drops.
+- Prompts, notifications and the loading overlay are transient and layered near
+  the crosshair; no permanent debug text is shown. `F1` toggles the whole HUD,
+  `F3` the FPS/frame/chunk/position overlay, and both choices persist.
+- Layout is anchored to viewport edges with size-aware wrapping, verified at
+  1280×720, 1920×1080 and 960×540 in `tests/hud_smoke.gd`.
+
+`GameSettings` writes machine preferences (V-Sync, FPS cap, display mode, HUD
+and debug-overlay visibility) to `user://settings.cfg`. It reads the legacy
+`user://display.cfg` when the new file is absent and still writes the legacy
+file for backward compatibility; world saves remain separate. Invalid or
+missing keys fall back to documented defaults.
+
 ## 10. Performance
 
 Measured headless debug builds (not a GTX 750 Ti gameplay test):
 
-- Block edits: interior 12 ms, border 22 ms, 96-cell shelter 9 ms (profiler:
-  `bench_edits.gd`).
-- Generation: ~0.4 s small, ~0.9 s medium, ~1.5–1.8 s large; save reloads
-  rebuild once.
+- Block edits (debug build, same unchanged edit path): interior 12–26 ms,
+  border 22–83 ms, 96-cell shelter 9–12 ms across runs. Run-to-run variance on
+  the development machine is large; the mesher itself did not change in 3.1
+  (`bench_edits.gd`).
+- Block-data generation: 1.6–3.6 s small, 3.6–7.0 s medium, 8.4–16.6 s large
+  in debug headless runs; these are not release timings (`bench_worlds.gd`).
+- Mesh preparation after warm-up (4×4 world): 169 ms wall time, 16 steps,
+  10.7 ms median and 15.9 ms worst step, so every step fits a frame budget.
+  Without warm-up the first step reached 92.7 ms.
+- Mesh build and collision for the 4×4 world: 17,468 quads, 34,936 triangles,
+  117–365 ms mesh creation, 25–33 ms collision setup, ~5.2 MB total geometry
+  (`bench_mesh.gd`).
 - Villager path planning (6×6 world, 120 goals, radius 11): median 2.3 ms,
   average 3.3 ms after the heap + walkability cache (was 7.4 ms average before
   those two changes). Searches are bounded at 1,500 expansions.
@@ -304,16 +460,23 @@ Measured headless debug builds (not a GTX 750 Ti gameplay test):
 - Debug overlays refresh at 4 Hz and use one `ImmediateMesh`; they are off by
   default.
 
-The Milestone 3 graphical benchmark (`tests/bench_survival.gd`) sampled a
+The Milestone 3.1 graphical benchmark (`tests/bench_survival.gd`) sampled a
 stationary Windows spawn view with three working villagers, 36 chunks and the
-GTX 750 Ti at 1280×720. A verification run over 20 uncapped seconds measured
-603 FPS, a 1.55 ms median frame time, 2.52 ms p95 and a 16.89 ms worst frame;
-three tasks completed. Earlier runs reached 742 FPS, so the result varies with
-background load. This benchmark includes rendering, voxel searches, work, clock
-updates and needs.
+GTX 750 Ti at 1280×720. Two verification runs over 20 uncapped seconds measured
+456.5 and 412.8 FPS, 2.04–2.11 ms median frame time, 3.32–4.24 ms p95 and
+17.47–33.44 ms worst frame; three tasks completed in each. Background load
+shifts these figures. This benchmark includes rendering, voxel searches, work,
+clock updates and needs.
 
 Collision and navigation stay on the main thread: no delayed invisible walls and
 no off-thread voxel mutation.
+
+Windowed game sessions on this Godot/GLES3 build report two
+`Texture with GL ID … leaked 349524 bytes` warnings at shutdown; a flat-sky probe
+reported four. Menu-only shutdown and the entire headless suite (which creates
+worlds, HUD instances and villagers) are clean, with no leaked nodes, scripts or
+RIDs. This points to renderer shutdown ordering rather than game-state lifetime
+and is documented as a known limitation.
 
 ## 11. Chunk streaming readiness
 
@@ -335,16 +498,31 @@ world existence remain separate concepts.
 - `test_survival`: inventory transactions, stack limits, recipes, atomic
   ingredient use, clock rollover, reserve depletion, timed harvesting, tool
   requirements, builder-resource protection, task interruption/resumption,
-  cancellation, bounded search failure and v3 save validation;
+  cancellation, bounded search failure and v4 save validation;
 - `smoke_test`: scene startup, console isolation, real-physics villager walking,
   `E` dialogue, physics ray on foliage and the new console commands;
 - `survival_smoke`: real crouch movement and low ceilings, canopy landing
   regressions, held-click harvesting, inventory crafting, timed rest, physical
   NPC gathering/mining/refilling, dialogue transfers and orders, display
-  transitions, and v1/v2/v3 session reloads.
+  transitions, and legacy/current session reloads;
+- `test_inventory_slots` and `inventory_scene_smoke`: moves, splits, merge limits,
+  cursor persistence, wheel wraparound, station access and v3 slot migration;
+- `test_settings`: defaults, persistence round-trip, legacy `display.cfg`
+  fallback and malformed values;
+- `test_preparation`: bounded steps, progress, cancellation, revision/stale
+  results and save/load ownership;
+- `test_social`: event schema/history, speech validation and cooldown, hearing
+  boundaries, directed/overheard delivery, self-hearing prevention, inbox
+  bounds/expiry/deduplication, acknowledgement, planner context, need events,
+  explicit suspend/resume, activity deduplication, actor removal and reload;
+- `hud_smoke`: HUD construction, inventory-driven hotbar updates, number-key
+  equipping, three viewport sizes, prompt/notification state and social feed
+  delivery without duplicates.
 
-Benchmarks (`bench_edits.gd`, `bench_worlds.gd`, `bench_npcs.gd`,
-`bench_survival.gd`) are manual helpers, not pass/fail checks.
+`tests/run_tests.gd` runs the full suite. `tests/run_social.gd` runs
+the focused social tests alone (97 checks). Benchmarks (`bench_edits.gd`,
+`bench_worlds.gd`, `bench_npcs.gd`, `bench_mesh.gd`, `bench_survival.gd`) are
+manual helpers, not pass/fail checks.
 
 ## 13. Survival and simulation
 
@@ -356,7 +534,8 @@ for ingredient consumption and batched output. `HarvestAction` validates the
 voxel, reach, line of sight and held tool at the work site and on completion.
 It reserves space for a deterministic drop, removes one voxel through
 `VoxelWorld`, and returns the drop directly to the bag. NPC selection skips
-builder-placed resources. Clearing a leaf or soil yields no collectible.
+builder-placed resources. Leaf and soil blocks now yield inventory items.
+Decorative flowers and tall grass can be cleared without collectible drops.
 
 `SimulationClock.advance(seconds)` returns elapsed simulated minutes.
 `Main` advances the clock and each actor's reserves on unpaused physics ticks.

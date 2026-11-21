@@ -171,6 +171,8 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 							color = dirt_color
 						else:
 							color = grass_side
+					elif block_id == Blocks.CRAFTING_TABLE and face_index == 2:
+						color = Blocks.TABLE_TOP_COLOR
 					color *= brightness_table[face_index] * tint
 
 					var corners := corners_table[face_index]
@@ -206,6 +208,11 @@ static func _at(blocks: PackedByteArray, index: int) -> int:
 	if index < 0 or index >= blocks.size():
 		return Blocks.AIR
 	return int(blocks[index])
+
+## Builds the static block/geometry tables ahead of an incremental rebuild so
+## the first prepared chunk does not carry the one-time table cost.
+static func warm_up() -> void:
+	_ensure_tables()
 
 ## Builds the id-indexed tables once (block registry and face geometry are
 ## static for the lifetime of the process).

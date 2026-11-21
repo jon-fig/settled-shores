@@ -1,12 +1,12 @@
 class_name Items
 extends RefCounted
-## String item IDs live in bags and recipes. Only HARVEST maps voxel IDs to drops.
+## String item IDs live in bags, recipes and save files.
 
 const DEFINITIONS := {
-	"log": {"name": "Wood log", "category": "material", "stack": 16},
-	"plank": {"name": "Plank", "category": "material", "stack": 32},
+	"log": {"name": "Wood log", "block": Blocks.WOOD, "category": "material", "stack": 16},
+	"plank": {"name": "Plank", "block": Blocks.PLANKS, "category": "material", "stack": 32},
 	"stick": {"name": "Stick", "category": "material", "stack": 32},
-	"stone": {"name": "Stone", "category": "material", "stack": 16},
+	"stone": {"name": "Stone", "block": Blocks.STONE, "category": "material", "stack": 16},
 	"wooden_axe": {"name": "Wooden axe", "category": "tool", "stack": 1, "kind": "axe", "speed": 2.0},
 	"wooden_pickaxe": {"name": "Wooden pickaxe", "category": "tool", "stack": 1, "kind": "pickaxe", "speed": 1.0},
 	"stone_axe": {"name": "Stone axe", "category": "tool", "stack": 1, "kind": "axe", "speed": 3.0},
@@ -14,17 +14,45 @@ const DEFINITIONS := {
 	"food": {"name": "Wild berries", "category": "food", "stack": 12, "recovery": 45.0},
 	"water": {"name": "Full water flask", "category": "drink", "stack": 1, "recovery": 55.0},
 	"empty_flask": {"name": "Empty water flask", "category": "container", "stack": 1},
+	"dirt": {"name": "Dirt", "category": "block", "stack": 32, "block": Blocks.DIRT},
+	"leaves": {"name": "Leaves", "category": "block", "stack": 32, "block": Blocks.LEAVES},
+	"crafting_table": {"name": "Crafting table", "category": "station", "stack": 8, "block": Blocks.CRAFTING_TABLE},
+	"cobblestone": {"name": "Cobblestone", "category": "block", "stack": 32, "block": Blocks.COBBLESTONE},
 }
 
 const HARVEST := {
 	Blocks.WOOD: {"item": "log", "seconds": 1.8, "tool": "axe"},
 	Blocks.STONE: {"item": "stone", "seconds": 1.4, "tool": "pickaxe", "required": true},
 	Blocks.BUSH: {"item": "food", "seconds": 0.5},
-	Blocks.LEAVES: {"seconds": 0.25}, Blocks.DIRT: {"seconds": 0.45},
-	Blocks.GRASS: {"seconds": 0.45}, Blocks.TALL_GRASS: {"seconds": 0.15},
+	Blocks.LEAVES: {"item": "leaves", "seconds": 0.25},
+	Blocks.DIRT: {"item": "dirt", "seconds": 0.45},
+	Blocks.GRASS: {"item": "dirt", "seconds": 0.45},
+	Blocks.CRAFTING_TABLE: {"item": "crafting_table", "seconds": 0.8, "tool": "axe"},
+	Blocks.PLANKS: {"item": "plank", "seconds": 0.6, "tool": "axe"},
+	Blocks.COBBLESTONE: {"item": "cobblestone", "seconds": 1.2, "tool": "pickaxe", "required": true}, Blocks.TALL_GRASS: {"seconds": 0.15},
 	Blocks.FLOWER_RED: {"seconds": 0.15}, Blocks.FLOWER_BLUE: {"seconds": 0.15},
 	Blocks.FLOWER_YELLOW: {"seconds": 0.15},
 }
+
+static func placeable_block(id: String) -> int:
+	return int(DEFINITIONS.get(id, {}).get("block", Blocks.AIR))
+
+static func description(id: String) -> String:
+	if id == "crafting_table":
+		return "Place it, then look at it and press E to craft tools."
+	var item: Dictionary = DEFINITIONS.get(id, {})
+	match item.get("category", ""):
+		"tool":
+			return "Select its hotbar slot to equip. Speeds up %s harvests." % String(item.kind)
+		"food":
+			return "Restores hunger. Use from the bag or right-click with it selected."
+		"drink":
+			return "Restores hydration and returns an empty flask."
+		"container":
+			return "Refill this flask beside the village spring."
+	if item.has("block"):
+		return "Select its hotbar slot and right-click to place."
+	return "Ingredient for crafting."
 
 static func label(id: String) -> String:
 	return String(DEFINITIONS.get(id, {}).get("name", id))
