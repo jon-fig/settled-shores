@@ -7,6 +7,8 @@ func run(tf: TestFramework) -> void:
 	_harvesting(tf)
 	_water_refill(tf)
 	_ground_items(tf)
+	_competing_gatherers(tf)
+	_resource_search(tf)
 	_tasks(tf)
 	_saves(tf)
 
@@ -254,8 +256,13 @@ func _tasks(tf: TestFramework) -> void:
 	jobs.tick(npc, 0.1)
 	tf.equal(jobs.visual_activity(), "", "failed stone task has no mining pose")
 	tf.equal(jobs.last_result.get("status"), "failed", "missing NPC pickaxe yields a bounded failure")
+	tf.equal(jobs.last_result.diagnostics.code, "MISSING_REQUIRED_TOOL", "missing equipment is distinct from a search failure")
 	npc.survival.needs.satiety = 0.0
 	jobs.tick(npc, 0.1)
+	for tick in range(80):
+		jobs.tick(npc, 0.1)
+		if jobs.current.is_empty():
+			break
 	tf.equal(jobs.last_need_result.get("status"), "failed", "unavailable food yields a result")
 	npc.survival.inventory.add("food")
 	jobs.tick(npc, 1.0)
@@ -291,12 +298,19 @@ func _tasks(tf: TestFramework) -> void:
 	tf.equal(VillagerTasks.validate_checkpoint(checkpoint), "", "suspended and active tasks form a valid checkpoint")
 	var resumed := VillagerTasks.new()
 	tf.equal(resumed.restore(checkpoint), "", "interrupted task checkpoint restores")
-	for _i in range(40):
+	for _i in range(80):
 		resumed.tick(npc, 0.1)
 		if not resumed.last_need_result.is_empty():
 			break
 	tf.equal(resumed.last_need_result.get("status"), "failed", "no reachable water source yields a bounded result")
 	tf.equal(resumed.current.get("request"), request, "work resumes after an unavailable critical supply")
+	var hungry := VillagerTasks.new()
+	npc.survival.needs.hydration = 100
+	npc.survival.needs.satiety = 4
+	npc.survival.inventory.remove("food", npc.survival.inventory.count("food"))
+	world.set_block(alternate, Blocks.BUSH)
+	hungry.tick(npc, 1.0)
+	tf.check(hungry.last_need_result.get("status") == "completed" and npc.survival.needs.satiety > 4, "critical hunger harvests a reachable bush and eats")
 	var bad := checkpoint.duplicate(true)
 	bad.suspended.retries = 500
 	tf.check(resumed.restore(bad) != "", "malformed checkpoint rejected before replacing the live job")
@@ -335,4 +349,60 @@ func _saves(tf: TestFramework) -> void:
 		for key: String in ["survival", "mode", "crouched"]:
 			legacy.player.erase(key)
 		tf.equal(SaveManager.validate_payload(legacy), "", "genuine v%d shape still validates" % version)
+	world.free()
+
+func _search_result(world: VoxelWorld, origin: Vector3i, block: int) -> Dictionary:
+	var search := ResourceSearch.new(origin)
+	for tick in range(100):
+		var result := search.step(world, block, {})
+		if result.status != "searching":
+			return result
+	return {"status": "timeout"}
+
+func _resource_search(tf: TestFramework) -> void:
+	var world := VoxelWorld.new()
+	world.chunks_x = 4
+	world.chunks_z = 4
+	for cx in range(4):
+		for cz in range(4):
+			var key := Vector2i(cx, cz)
+			var chunk := Chunk.new(key)
+			world.chunks[key] = chunk
+			for x in range(16):
+				for z in range(16):
+					chunk.set_block(Vector3i(x, 10, z), Blocks.GRASS)
+	var origin := Vector3i(24, 11, 24)
+	var stone := origin + Vector3i(29, -1, 0)
+	world.set_block(stone, Blocks.STONE)
+	var result := _search_result(world, origin, Blocks.STONE)
+	tf.equal(result.get("cell"), stone, "exposed stone beyond the standing-cell flood has a work site")
+	tf.equal(_search_result(world, origin, Blocks.STONE), result, "repeated searches select the same work site")
+	world.remove_block(stone)
+	tf.equal(_search_result(world, origin, Blocks.STONE).get("code"), "SEARCH_BUDGET_EXHAUSTED", "terrain edit invalidates previous target and reports truncated flood")
+	world.set_block(origin + Vector3i.UP * 4, Blocks.WOOD)
+	var perch := origin + Vector3i.UP * 5
+	for dir in VoxelNavigation.DIRS_4:
+		world.set_block(perch + Vector3i(dir.x, 0, dir.y), Blocks.LEAVES)
+	tf.check(VoxelNavigation.neighbours(world, perch, VoxelNavigation.MAX_DROP, {}).all(func(edge): return edge.cell.y >= perch.y), "enclosed elevated log has no safe downward step")
+	world.free()
+func _competing_gatherers(tf: TestFramework) -> void:
+	var world := _small_world()
+	var a: Villager = preload("res://scenes/villager.tscn").instantiate()
+	var b: Villager = preload("res://scenes/villager.tscn").instantiate()
+	var first := Vector3i(9, 11, 8)
+	var second := Vector3i(8, 11, 9)
+	world.set_block(first, Blocks.STONE)
+	world.set_block(second, Blocks.STONE)
+	for npc in [a, b]:
+		npc.world = world
+		npc.position = world.spawn_position
+		npc.survival.inventory.add("wooden_pickaxe")
+		npc.request_task({"action": "gather", "resource": "stone"})
+		npc.tasks.tick(npc, 0.05)
+	for turn in range(5):
+		for npc in [a, b]:
+			npc.tasks.tick(npc, 2.0)
+	tf.equal([a.survival.inventory.count("stone"), b.survival.inventory.count("stone")], [1, 1], "competing miners retarget without duplicating stone")
+	a.free()
+	b.free()
 	world.free()

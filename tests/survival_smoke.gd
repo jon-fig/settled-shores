@@ -42,6 +42,29 @@ func _console_and_clock() -> void:
 	console._recall_history(-1)
 	tf.equal(console._input_line.text, "time", "command history recalls a submitted line")
 	console.open()
+	console._input_line.text = "partial"
+	console._recall_history(-1)
+	console._recall_history(1)
+	tf.equal(console._input_line.text, "partial", "history restores the current draft")
+	for i in range(40):
+		console._on_submitted("time")
+	await _frames(3)
+	var enter := InputEventKey.new()
+	enter.keycode = KEY_ENTER
+	enter.pressed = true
+	console._input_line.text = "time"
+	console.get_viewport().push_input(enter)
+	await _frames(2)
+	tf.equal(console._input_line.text, "", "Enter submits and clears the command")
+	tf.check(console._input_line.has_focus(), "input keeps focus across repeated submissions")
+	var bar := console._scroll.get_v_scroll_bar()
+	tf.check(bar.value >= bar.max_value - bar.page - 1, "output follows submitted commands")
+	console._scroll.scroll_vertical = 0
+	console._append_line("background output")
+	await _frames(3)
+	tf.equal(console._scroll.scroll_vertical, 0, "background output preserves history inspection")
+	tf.check(console.execute("tp 1,2,3").contains("space-separated"), "coordinate usage explains separators")
+	tf.check(console.execute("npc_spawn Milo").contains("new villager"), "spawn usage distinguishes visiting")
 	console.execute("time set 23:59")
 	var clock_before := world.clock.total_minutes
 	await _frames(5)
