@@ -60,7 +60,8 @@ var _path_index := 0
 var _path_valid := true
 var _replan_cooldown := 0.0
 var _stuck_time := 0.0
-var _stuck_anchor := Vector3.ZERO
+var _stuck_waypoint := -1
+var _stuck_distance := INF
 var _stuck_strikes := 0
 var _dialogue_lines: Array[String] = []
 var _dialogue_index := 0
@@ -139,7 +140,7 @@ func move_to_cell(goal: Vector3i) -> bool:
 	last_failure = ""
 	_stuck_strikes = 0
 	_stuck_time = 0.0
-	_stuck_anchor = get_world_position()
+	_stuck_waypoint = -1
 	if path.is_empty():
 		_set_state(STATE_IDLE)
 		destination = get_cell()
@@ -365,13 +366,14 @@ func _tick_stuck(delta: float) -> void:
 	_stuck_time += delta
 	if _stuck_time < STUCK_INTERVAL:
 		return
-	var travelled := Vector2(
-		global_position.x - _stuck_anchor.x,
-		global_position.z - _stuck_anchor.z
-	).length()
-	_stuck_anchor = global_position
+	if _path_index >= path.size():
+		return
+	var distance := global_position.distance_to(VoxelNavigation.center_of(path[_path_index]))
+	var progressed := _stuck_waypoint != _path_index or _stuck_distance - distance >= STUCK_MIN_TRAVEL
+	_stuck_waypoint = _path_index
+	_stuck_distance = distance
 	_stuck_time = 0.0
-	if travelled >= STUCK_MIN_TRAVEL:
+	if progressed:
 		_stuck_strikes = 0
 		return
 	_stuck_strikes += 1
@@ -384,6 +386,7 @@ func _tick_stuck(delta: float) -> void:
 func _replan_current() -> bool:
 	if world == null:
 		return false
+	_stuck_waypoint = -1
 	replan_count += 1
 	if replan_count > MAX_REPLANS_PER_GOAL:
 		return false
@@ -470,6 +473,7 @@ func get_debug_info() -> Dictionary:
 		"path_index": _path_index,
 		"path_valid": _path_valid,
 		"replans": replan_count,
+		"stalled_intervals": _stuck_strikes,
 		"last_failure": last_failure,
 		"controller": controller.controller_id() if controller != null else "none",
 	}

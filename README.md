@@ -248,6 +248,7 @@ is evaluated, and villagers/LLM controllers never receive access to it.
 | `npcs` | List active villagers and their states |
 | `npc_info ID` | Show state, destination, path, replans and last failure |
 | `npc_debug on\|off` | Toggle path lines, destination markers and state labels |
+| `npc_visit ID` | Move the player to a safe spot near an existing villager |
 | `npc_spawn` | Spawn a villager on safe ground near the player |
 | `visuals on\|off` | Toggle the optional sky/sun treatment |
 | `save` | Save the world (including villagers) |
@@ -442,10 +443,10 @@ and fluid simulation are not part of this version.
 - Greedy meshing is not implemented; the investigation and evidence are in
   `docs/MESHING.md`. Edits still rebuild one chunk (and a neighbour at a border);
   decoration-only edits now rebuild vegetation but not cube geometry or collision.
-- Villager target searches are capped at 900 standing cells. Nearest natural
-  ponds are outside that budget from spawn on representative seeds, so a water
-  job requested at spawn can fail even though bounded A* can walk to the pond.
-  The search is intentionally unchanged in 4.3; see the recommended next steps.
+- Villagers check up to 900 reachable standing cells and also look for exposed
+  resource columns within 32 blocks horizontally. Distant, enclosed or
+  disconnected resources can still produce a bounded search failure. Inspect
+  the last result with `npc_info ID` and visit the site with `npc_visit ID`.
 - Edit spikes are dominated by synchronous chunk mesh generation, then
   collision-shape replacement. Pickup and small inventory transactions measured
   well below 1 ms. Collision remains deliberately synchronous with the visible mesh.
@@ -474,9 +475,7 @@ and fluid simulation are not part of this version.
 
 ## Recommended next steps
 
-1. Close the villager water/stone target-search gap: widen the bounded search
-   or let a villager continue from a nearby loaded region, without making the
-   failure path unbounded.
+1. Extend village rest and shelter behavior in Milestone 5.2.
 2. Incremental/greedy meshing and background chunk preparation.
 3. Chunk streaming using the "world data first, rendering second" separation and
    the prerequisites in [`docs/STREAMING.md`](docs/STREAMING.md).

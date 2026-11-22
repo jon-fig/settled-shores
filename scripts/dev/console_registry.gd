@@ -59,7 +59,7 @@ func parse(input: String) -> Dictionary:
 	var command: Dictionary = _commands[name]
 	var args := parts.slice(1)
 	if args.size() < int(command["min_args"]) or args.size() > int(command["max_args"]):
-		return {"ok": false, "error": "usage: %s" % String(command["usage"])}
+		return {"ok": false, "error": "usage: %s. %s" % [command.usage, command.description]}
 
 	return {"ok": true, "name": name, "args": args, "error": ""}
 

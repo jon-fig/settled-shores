@@ -620,6 +620,40 @@ Dialogue and paused UI stop the simulation. `VillageController` supplies a
 short stocking routine and inherits seeded wandering when idle. Future
 controllers can use the same request and result boundary.
 
+### Resource discovery and navigation in 5.1
+
+Alongside the reachable-cell search, each job scans up to 64 loaded columns
+per tick in an outward spiral with a horizontal radius of 32. The scan reads
+chunk data down to the first non-foliage surface. A natural resource needs an
+adjacent standing cell with headroom and a clear harvest ray. Up to eight
+candidate routes can be probed with bounded A* (256 nodes each, at most one
+per tick). Local standing-cell search also detects resources below a canopy.
+Travel and harvesting revalidate the route, block, equipment and interaction
+distance. Neither search claims to inventory the entire world.
+
+Inspect the last work and maintenance results with `npc_info ID`. Failed
+searches report examined standing cells and columns, candidate observations
+(which can repeat), valid stands and path probes. Codes distinguish an empty
+search region, inaccessible candidates, missing interaction positions, and an
+exhausted budget. Equipment, blocked routes and changed targets have separate
+diagnostics. Reissuing a request starts a fresh search from the current cell.
+
+The motion watchdog samples distance to the current waypoint. Advancing a
+waypoint resets the progress check. Repeated stalls consume the existing
+two-replan allowance. A physically enclosed villager can still need a terrain
+edit before a safe exit exists. Critical hunger without stored food now starts
+a bush harvest inside the meal task. Drinking uses water or refills an empty
+flask at a reachable spring or pond. Rest requires ground contact.
+
+### Developer console
+
+Enter submits and keeps the input editable. Up and Down recall commands and
+restore the draft at the end of history. Output follows scroll-range changes
+while at the bottom. Scrolling upward preserves the reading position until
+another command is submitted or the user returns to the bottom.
+`npc_spawn` creates a new villager. `npc_visit ID` moves the player near an
+existing one. Use `npcs` for IDs and spaces between the coordinates of `tp`.
+
 ## First-person and villager animation
 
 The camera owns a rigid box arm for bare-handed punching and a tool grip that
