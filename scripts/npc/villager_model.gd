@@ -1,113 +1,227 @@
 class_name VillagerModel
 extends Node3D
-## Procedural blocky humanoid: head, torso, arms, legs, simple face and a name
-## label. No external assets, no skeleton, no animation player: the limbs are
-## plain pivots rotated by [method animate].
-##
-## All geometry is unshaded, matching the voxel terrain art and costing no
-## lighting or shadow work. The model is purely visual; physics lives on
-## [Villager].
+## Rigid pixel-skinned limbs. Local -Z is the face, chest, and toe direction.
 
+const SkinMesh := preload("res://scripts/core/skin_mesh.gd")
+const ToolModel := preload("res://scripts/player/tool_model.gd")
+const SKINS: Image = preload("res://assets/characters/villagers.png")
+const SKIN_SIZE := Vector2i(64, 64)
 const BODY_HEIGHT := 1.6
-const WALK_SWING := 0.6
-const IDLE_SWING := 0.045
+const HIP_HEIGHT := 0.575
+const SHOULDER_HEIGHT := 1.109
+const NECK_HEIGHT := 1.135
+const STEP_LENGTH := 0.64
+## Editable source swatches run shadow to highlight. Trim and eye colors are fixed.
+const SWATCHES := {
+	"skin": [0xa26f55, 0xc38d67, 0xe3b287, 0xf5cb9b],
+	"hair": [0x2d2223, 0x43302b, 0x5c4333, 0x77583f],
+	"shirt": [0x3e5269, 0x516b86, 0x6483a1, 0x86a0b3],
+	"pants": [0x363d4c, 0x444d59, 0x525e68, 0x65727a],
+	"shoes": [0x282729, 0x353136, 0x453d3b, 0x645449],
+}
+## Back-of-head panels, painted per actor from the hair palette. The template
+## pattern read as a face from behind, which made villagers look like they were
+## walking backwards; these keep the hair fall plain and give each style one
+## readable detail. Indices run darkest to lightest hair.
+const BACK_HAIR := [
+	[ # Ada: a single braid line down the centre
+		[2, 2, 2, 3, 3, 2, 2, 2],
+		[1, 2, 2, 3, 2, 2, 1, 2],
+		[1, 1, 2, 3, 2, 1, 1, 2],
+		[1, 1, 2, 3, 2, 1, 1, 1],
+		[1, 1, 2, 3, 2, 1, 1, 1],
+		[1, 1, 2, 2, 2, 1, 1, 1],
+		[0, 1, 1, 2, 1, 1, 1, 0],
+		[0, 0, 1, 1, 1, 0, 0, 0],
+	],
+	[ # Milo: short hair with a tuft on one side
+		[2, 2, 2, 2, 2, 2, 2, 2],
+		[2, 2, 2, 2, 3, 2, 2, 2],
+		[1, 2, 2, 2, 2, 2, 2, 2],
+		[1, 1, 2, 2, 2, 2, 1, 2],
+		[1, 1, 1, 2, 2, 1, 1, 1],
+		[1, 1, 1, 1, 1, 1, 1, 1],
+		[0, 1, 1, 1, 1, 1, 1, 0],
+		[0, 0, 0, 1, 1, 0, 0, 0],
+	],
+	[ # Tess: a hair-tie band below the bun
+		[2, 2, 2, 2, 2, 2, 2, 2],
+		[1, 2, 2, 2, 2, 2, 2, 2],
+		[1, 1, 2, 2, 2, 2, 1, 2],
+		[1, 1, 1, 2, 2, 1, 1, 1],
+		[1, 1, 1, 2, 2, 1, 1, 1],
+		[1, 2, 3, 3, 3, 2, 1, 1],
+		[1, 1, 1, 2, 2, 1, 1, 1],
+		[0, 0, 1, 1, 1, 0, 0, 0],
+	],
+]
 
-var _materials: Dictionary = {}
+var _skin := StandardMaterial3D.new()
 var _appearance: Dictionary = {}
-var _name_text := "Villager"
-
+var _style := -1
 var _leg_left: Node3D
 var _leg_right: Node3D
 var _arm_left: Node3D
 var _arm_right: Node3D
 var _head: Node3D
 var _torso: MeshInstance3D
-var _name_label: Label3D
-
+var _detail: MeshInstance3D
+var _shadow: MeshInstance3D
+var _name_label := Label3D.new()
 var _stride := 0.0
-var _walk_time := 0.0
+var _phase := 0.0
 var _idle_time := 0.0
-const ToolModel := preload("res://scripts/player/tool_model.gd")
-var tool: ToolModel
-var shown_tool := ""
-var _built := false
-
-func _init() -> void:
-	# Build immediately so a model is complete even in a headless test that never
-	# adds the villager to a scene tree.
-	_ensure_built()
-
-func _ready() -> void:
-	_ensure_built()
-	_apply_appearance()
-	_name_label.text = _name_text
-
-func set_appearance(appearance: Dictionary) -> void:
-	_appearance = appearance
-	if _built:
-		_apply_appearance()
-
-func set_name_text(value: String) -> void:
-	_name_text = value
-	if _built and _name_label != null:
-		_name_label.text = value
-
-## [param moving] drives the walk cycle; [param speed] scales its pace.
+var _work_time := 0.0
 var _gesture := ""
 var _gesture_left := 0.0
+var tool: ToolModel
+var shown_tool := ""
 
-func on_task_finished(result: Dictionary) -> void:
-	if result.status == "completed" and result.action in ["craft", "eat", "drink"]:
-		_gesture = result.action
-		_gesture_left = 0.48
-	else:
-		_gesture_left = 0.0
+func _init() -> void:
+	_skin.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_skin.vertex_color_use_as_albedo = true
+	_skin.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	_leg_left = _make_leg("LeftLeg", -0.12)
+	_leg_right = _make_leg("RightLeg", 0.12)
+	_torso = _part(self, "Torso", Vector3(0, 0.855, 0), Vector3(0.49, 0.56, 0.30), Vector3i(8, 11, 5), Vector2i(0, 16))
+	_head = _pivot("Head", Vector3(0, NECK_HEIGHT, 0))
+	_part(_head, "HeadSkin", Vector3(0, 0.222, -0.007), Vector3(0.444, 0.444, 0.424), Vector3i(8, 8, 8), Vector2i.ZERO)
+	_arm_left = _make_arm("LeftArm", -0.343)
+	_arm_right = _make_arm("RightArm", 0.343)
+	_detail = _part(_head, "Accessory", Vector3.ZERO, Vector3(0.21, 0.235, 0.105), Vector3i(4, 5, 2), Vector2i(0, 40))
+	_shadow = _make_shadow()
+	_name_label.name = "NameLabel"
+	_name_label.position.y = 1.80
+	_name_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_name_label.font_size = 30
+	_name_label.outline_size = 6
+	_name_label.outline_modulate = Color(0.05, 0.06, 0.08, 0.9)
+	_name_label.modulate = Color(1, 0.97, 0.85)
+	_name_label.pixel_size = 0.0038
+	_name_label.text = "Villager"
+	add_child(_name_label)
+	set_appearance({})
 
-func animate(delta: float, moving: bool, speed: float, activity := "") -> void:
-	_ensure_built()
-	_idle_time += delta
-	_gesture_left = maxf(0.0, _gesture_left - delta)
-	if moving or activity != "" or delta == 0.0:
-		_gesture_left = 0.0
-	elif _gesture_left > 0.0:
-		activity = _gesture
-	_stride = move_toward(_stride, 1.0 if moving else 0.0, delta * 6.0)
-	if moving:
-		_walk_time += delta * clampf(3.6 + speed * 1.1, 3.6, 9.0)
-		var swing := sin(_walk_time) * WALK_SWING * _stride
-		_leg_left.rotation.x = swing
-		_leg_right.rotation.x = -swing
-		_arm_left.rotation.x = -swing * 0.8
-		_arm_right.rotation.x = swing * 0.8
-		_torso.position.y = 0.85 + absf(sin(_walk_time * 2.0)) * 0.018
-		_head.rotation.y = lerp_angle(_head.rotation.y, 0.0, clampf(delta * 6.0, 0.0, 1.0))
-	else:
-		var idle := sin(_idle_time * 1.8) * IDLE_SWING
-		_leg_left.rotation.x = lerp_angle(_leg_left.rotation.x, 0.0, clampf(delta * 8.0, 0.0, 1.0))
-		_leg_right.rotation.x = lerp_angle(_leg_right.rotation.x, 0.0, clampf(delta * 8.0, 0.0, 1.0))
-		_arm_left.rotation.x = lerp_angle(_arm_left.rotation.x, idle, clampf(delta * 6.0, 0.0, 1.0))
-		_arm_right.rotation.x = lerp_angle(_arm_right.rotation.x, -idle, clampf(delta * 6.0, 0.0, 1.0))
-		_torso.position.y = 0.85 + sin(_idle_time * 1.4) * 0.004
-		_head.rotation.y = sin(_idle_time * 0.7) * 0.07
+func _pivot(node_name: String, at: Vector3) -> Node3D:
+	var pivot := Node3D.new()
+	pivot.name = node_name
+	pivot.position = at
+	add_child(pivot)
+	return pivot
 
-	var beat := sin(_idle_time * 10.0)
-	match activity:
-		"wood", "stone", "food":
-			_arm_right.rotation.x = 0.85 + beat * 0.65
-			_arm_right.rotation.z = -0.18 - beat * 0.30 if activity == "wood" else -0.05
-		"craft":
-			_arm_left.rotation.x = 0.8 + beat * 0.3
-			_arm_right.rotation.x = 0.8 - beat * 0.3
-		"eat", "drink":
-			_arm_right.rotation.x = 2.45 * sin(PI * _gesture_left / 0.48)
-		"rest":
-			_leg_left.rotation.x = 0.75
-			_leg_right.rotation.x = 0.75
-			_head.rotation.x = 0.16
-	if activity != "wood":
-		_arm_right.rotation.z = -0.05
-	if activity != "rest":
-		_head.rotation.x = 0.0
+func _part(parent: Node3D, node_name: String, at: Vector3, size: Vector3, pixels: Vector3i, uv: Vector2i) -> MeshInstance3D:
+	var part := MeshInstance3D.new()
+	part.name = node_name
+	part.position = at
+	part.mesh = SkinMesh.box(size, pixels, uv, SKIN_SIZE)
+	part.material_override = _skin
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(part)
+	return part
+
+func _make_leg(label: String, x: float) -> Node3D:
+	var leg := _pivot(label, Vector3(x, HIP_HEIGHT, 0))
+	_part(leg, "Trouser", Vector3(0, -0.247, 0), Vector3(0.216, 0.51, 0.214), Vector3i(4, 10, 4), Vector2i(32, 16))
+	_part(leg, "Boot", Vector3(0, -0.488, -0.041), Vector3(0.226, 0.16, 0.288), Vector3i(4, 3, 5), Vector2i(32, 32))
+	return leg
+
+func _make_arm(label: String, x: float) -> Node3D:
+	var arm := _pivot(label, Vector3(x, SHOULDER_HEIGHT, 0))
+	_part(arm, "SleeveAndHand", Vector3(0, -0.27, 0), Vector3(0.188, 0.54, 0.20), Vector3i(4, 11, 4), Vector2i(32, 0))
+	return arm
+
+func _make_shadow() -> MeshInstance3D:
+	var surface := QuadMesh.new()
+	surface.size = Vector2(0.68, 0.52)
+	var ink := StandardMaterial3D.new()
+	ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ink.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ink.albedo_texture = preload("res://assets/characters/contact.png")
+	ink.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	var shadow := MeshInstance3D.new()
+	shadow.name = "ContactShadow"
+	shadow.mesh = surface
+	shadow.material_override = ink
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	shadow.rotation.x = -PI * 0.5
+	shadow.position.y = 0.012
+	add_child(shadow)
+	return shadow
+
+func set_appearance(appearance: Dictionary, actor_id := "") -> void:
+	var colors := NpcDefinition.sanitize_appearance(appearance)
+	var style := posmod(actor_id.hash(), 3)
+	match actor_id:
+		"", "villager_1": style = 0
+		"villager_2": style = 1
+		"villager_3": style = 2
+	if _style == style and _appearance == colors:
+		return
+	_appearance = colors
+	_style = style
+	# The CPU-imported template stays intact. Each actor gets their saved palette.
+	var sheet := SKINS.get_region(Rect2i(Vector2i(style * SKIN_SIZE.x, 0), SKIN_SIZE))
+	var palette := {}
+	for role: String in SWATCHES:
+		var base := Color(colors[role])
+		var shades := [base.darkened(0.32), base.darkened(0.16), base, base.lightened(0.15)]
+		for i in range(4):
+			palette[(int(SWATCHES[role][i]) << 8) | 255] = shades[i]
+	for y in range(sheet.get_height()):
+		for x in range(sheet.get_width()):
+			var key := sheet.get_pixel(x, y).to_rgba32()
+			if palette.has(key):
+				sheet.set_pixel(x, y, palette[key])
+	var hair_shades := _shades(colors["hair"])
+	var leather_shades := _shades(colors["shoes"])
+	var shirt_shades := _shades(colors["shirt"])
+	_paint_back_hair(sheet, style, hair_shades)
+	_paint_accessory(sheet, style, hair_shades, leather_shades, shirt_shades)
+	_skin.albedo_texture = ImageTexture.create_from_image(sheet)
+	var parent := _torso if style == 1 else _head
+	if _detail.get_parent() != parent:
+		_detail.reparent(parent, false)
+	match style:
+		0: # Ada's plait falls past her collar
+			_detail.position = Vector3(-0.012, -0.060, 0.226)
+			_detail.scale = Vector3(0.50, 1.55, 1.0)
+		1: # Milo's cross-body field bag sits proud of his lower back
+			_detail.position = Vector3(-0.10, -0.145, 0.185)
+			_detail.scale = Vector3(1.35, 0.95, 1.2)
+		2: # Tess's bun sits high on her nape
+			_detail.position = Vector3(0.0, 0.165, 0.258)
+			_detail.scale = Vector3(1.35, 1.25, 1.4)
+
+static func _shades(base: Color) -> Array:
+	return [base.darkened(0.32), base.darkened(0.16), base, base.lightened(0.15)]
+
+## Repaints the back of the head after the palette swap so every actor keeps a
+## plain hair fall with one style detail of their own.
+func _paint_back_hair(sheet: Image, style: int, hair: Array) -> void:
+	var rows: Array = BACK_HAIR[style]
+	for y in range(8):
+		for x in range(8):
+			sheet.set_pixel(24 + x, 8 + y, hair[rows[y][x]])
+
+## Accessory swatch (origin 0,40): a solid piece with its own tie, coloured
+## from the actor's hair, or leather for Milo's bag.
+func _paint_accessory(sheet: Image, style: int, hair: Array, leather: Array, shirt: Array) -> void:
+	var shades: Array = leather if style == 1 else hair
+	for y in range(7):
+		for x in range(12):
+			var border := x == 0 or x == 11 or y == 0 or y == 6
+			sheet.set_pixel(x, 40 + y, shades[1] if border else shades[2])
+	if style == 0:
+		# Shirt-coloured tie at the top of the plait.
+		for x in range(2, 10):
+			sheet.set_pixel(x, 42, shirt[2])
+	elif style == 2:
+		# A darker band at the root of the bun so it separates from the hair.
+		for x in range(12):
+			sheet.set_pixel(x, 45, shades[1])
+
+func set_name_text(value: String) -> void:
+	_name_label.text = value
 
 func show_tool(id: String) -> void:
 	if id == shown_tool:
@@ -116,138 +230,74 @@ func show_tool(id: String) -> void:
 	if tool == null:
 		tool = ToolModel.new()
 		_arm_right.add_child(tool)
-		tool.position = Vector3(0, -0.54, -0.03)
-		tool.rotation.x = -1.25
-		tool.build(_tool_box)
+		tool.position = Vector3(-0.012, -0.48, -0.035)
+		tool.rotation = Vector3(-1.21, 0.18, -0.26)
+		tool.scale = Vector3.ONE * 0.91
 	tool.equip(id)
 
-func _tool_box(size: Vector3, offset: Vector3, color: Color, parent: Node3D) -> MeshInstance3D:
-	var part := _add_box(parent, "ToolPart", size, offset, color)
-	part.material_override = part.material_override.duplicate()
-	return part
+func on_task_finished(result: Dictionary) -> void:
+	if result.status == "completed" and result.action in ["craft", "eat", "drink"]:
+		_gesture = result.action
+		_gesture_left = 0.48
+	else:
+		_gesture_left = 0.0
 
-func _ensure_built() -> void:
-	if _built:
-		return
-	_built = true
-
-	_leg_left = _pivot("LeftLeg", Vector3(-0.14, 0.55, 0.0))
-	_add_box(_leg_left, "Leg", Vector3(0.22, 0.5, 0.24), Vector3(0.0, -0.25, 0.0), _pants_color())
-	_add_box(_leg_left, "Shoe", Vector3(0.24, 0.10, 0.30), Vector3(0.0, -0.48, 0.03), _shoe_color())
-	_leg_right = _pivot("RightLeg", Vector3(0.14, 0.55, 0.0))
-	_add_box(_leg_right, "Leg", Vector3(0.22, 0.5, 0.24), Vector3(0.0, -0.25, 0.0), _pants_color())
-	_add_box(_leg_right, "Shoe", Vector3(0.24, 0.10, 0.30), Vector3(0.0, -0.48, 0.03), _shoe_color())
-
-	_torso = _add_box(self, "Torso", Vector3(0.54, 0.60, 0.30), Vector3(0.0, 0.85, 0.0), _shirt_color())
-	_add_box(self, "Collar", Vector3(0.42, 0.06, 0.32), Vector3(0.0, 1.13, 0.0), _shirt_color().darkened(0.2))
-
-	_head = _pivot("Head", Vector3(0.0, 1.15, 0.0))
-	_add_box(_head, "Skull", Vector3(0.40, 0.40, 0.36), Vector3(0.0, 0.20, 0.0), _skin_color())
-	_add_box(_head, "Hair", Vector3(0.42, 0.11, 0.38), Vector3(0.0, 0.40, 0.015), _hair_color())
-	_add_box(_head, "HairBack", Vector3(0.42, 0.20, 0.06), Vector3(0.0, 0.30, 0.17), _hair_color())
-	_add_box(_head, "EyeLeft", Vector3(0.06, 0.07, 0.03), Vector3(-0.09, 0.24, -0.185), Color(0.10, 0.10, 0.12))
-	_add_box(_head, "EyeRight", Vector3(0.06, 0.07, 0.03), Vector3(0.09, 0.24, -0.185), Color(0.10, 0.10, 0.12))
-	_add_box(_head, "Mouth", Vector3(0.10, 0.025, 0.02), Vector3(0.0, 0.10, -0.185), Color(0.42, 0.24, 0.22))
-
-	_arm_left = _pivot("LeftArm", Vector3(-0.35, 1.12, 0.0))
-	_add_box(_arm_left, "Sleeve", Vector3(0.17, 0.30, 0.19), Vector3(0.0, -0.15, 0.0), _shirt_color())
-	_add_box(_arm_left, "Forearm", Vector3(0.15, 0.24, 0.17), Vector3(0.0, -0.40, 0.0), _skin_color())
-	_add_box(_arm_left, "Hand", Vector3(0.16, 0.11, 0.18), Vector3(0.0, -0.55, 0.0), _skin_color().darkened(0.05))
-	_arm_right = _pivot("RightArm", Vector3(0.35, 1.12, 0.0))
-	_add_box(_arm_right, "Sleeve", Vector3(0.17, 0.30, 0.19), Vector3(0.0, -0.15, 0.0), _shirt_color())
-	_add_box(_arm_right, "Forearm", Vector3(0.15, 0.24, 0.17), Vector3(0.0, -0.40, 0.0), _skin_color())
-	_add_box(_arm_right, "Hand", Vector3(0.16, 0.11, 0.18), Vector3(0.0, -0.55, 0.0), _skin_color().darkened(0.05))
-
-	_arm_left.rotation.z = 0.05
-	_arm_right.rotation.z = -0.05
-
-	_name_label = Label3D.new()
-	_name_label.name = "NameLabel"
-	_name_label.text = _name_text
-	_name_label.position = Vector3(0.0, 1.86, 0.0)
-	_name_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	_name_label.font_size = 30
-	_name_label.outline_size = 8
-	_name_label.outline_modulate = Color(0.05, 0.06, 0.08, 0.9)
-	_name_label.modulate = Color(1.0, 0.97, 0.85)
-	_name_label.pixel_size = 0.005
-	_name_label.no_depth_test = false
-	add_child(_name_label)
-
-	_apply_appearance()
-
-func _pivot(node_name: String, position_value: Vector3) -> Node3D:
-	var pivot := Node3D.new()
-	pivot.name = node_name
-	pivot.position = position_value
-	add_child(pivot)
-	return pivot
-
-func _add_box(
-	parent: Node3D,
-	node_name: String,
-	size: Vector3,
-	position_value: Vector3,
-	color: Color
-) -> MeshInstance3D:
-	var node := MeshInstance3D.new()
-	node.name = node_name
-	var box := BoxMesh.new()
-	box.size = size
-	node.mesh = box
-	node.material_override = _material(color)
-	node.position = position_value
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(node)
-	return node
-
-func _material(color: Color) -> StandardMaterial3D:
-	var key := color.to_html(false)
-	if _materials.has(key):
-		return _materials[key]
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = color
-	material.disable_receive_shadows = true
-	_materials[key] = material
-	return material
-
-func _apply_appearance() -> void:
-	if not _built or _appearance.is_empty():
-		return
-	var skin := NpcDefinition.parse_color(_appearance.get("skin", NpcDefinition.SKIN_FALLBACK), Color(NpcDefinition.SKIN_FALLBACK))
-	var shirt := NpcDefinition.parse_color(_appearance.get("shirt", NpcDefinition.SHIRT_FALLBACK), Color(NpcDefinition.SHIRT_FALLBACK))
-	var pants := NpcDefinition.parse_color(_appearance.get("pants", NpcDefinition.PANTS_FALLBACK), Color(NpcDefinition.PANTS_FALLBACK))
-	var hair := NpcDefinition.parse_color(_appearance.get("hair", NpcDefinition.HAIR_FALLBACK), Color(NpcDefinition.HAIR_FALLBACK))
-	var shoes := NpcDefinition.parse_color(_appearance.get("shoes", NpcDefinition.SHOES_FALLBACK), Color(NpcDefinition.SHOES_FALLBACK))
-
-	for node: Node in _leg_left.get_children():
-		_apply_part_color(node, pants if node.name == "Leg" else shoes)
-	for node: Node in _leg_right.get_children():
-		_apply_part_color(node, pants if node.name == "Leg" else shoes)
-	for node: Node in _head.get_children():
-		match node.name:
-			"Skull":
-				_apply_part_color(node, skin)
-			"Hair", "HairBack":
-				_apply_part_color(node, hair)
-	for node: Node in _arm_left.get_children():
-		_apply_part_color(node, shirt if node.name == "Sleeve" else skin)
-	for node: Node in _arm_right.get_children():
-		_apply_part_color(node, shirt if node.name == "Sleeve" else skin)
-	_apply_part_color(_torso, shirt)
-
-func _apply_part_color(node: Node, color: Color) -> void:
-	if node is MeshInstance3D:
-		(node as MeshInstance3D).material_override = _material(color)
-
-func _skin_color() -> Color:
-	return NpcDefinition.parse_color(_appearance.get("skin", NpcDefinition.SKIN_FALLBACK), Color(NpcDefinition.SKIN_FALLBACK))
-func _shirt_color() -> Color:
-	return NpcDefinition.parse_color(_appearance.get("shirt", NpcDefinition.SHIRT_FALLBACK), Color(NpcDefinition.SHIRT_FALLBACK))
-func _pants_color() -> Color:
-	return NpcDefinition.parse_color(_appearance.get("pants", NpcDefinition.PANTS_FALLBACK), Color(NpcDefinition.PANTS_FALLBACK))
-func _hair_color() -> Color:
-	return NpcDefinition.parse_color(_appearance.get("hair", NpcDefinition.HAIR_FALLBACK), Color(NpcDefinition.HAIR_FALLBACK))
-func _shoe_color() -> Color:
-	return NpcDefinition.parse_color(_appearance.get("shoes", NpcDefinition.SHOES_FALLBACK), Color(NpcDefinition.SHOES_FALLBACK))
+func animate(delta: float, moving: bool, speed: float, activity := "", look_pitch := 0.0, grounded := true) -> void:
+	_idle_time += delta
+	_shadow.visible = grounded
+	_gesture_left = maxf(_gesture_left - delta, 0.0)
+	if moving or activity != "" or delta == 0.0:
+		_gesture_left = 0.0
+	elif _gesture_left > 0.0:
+		activity = _gesture
+	_stride = move_toward(_stride, 1.0 if moving else 0.0, delta * 9.0)
+	if moving:
+		_phase = fmod(_phase + speed * delta * PI / STEP_LENGTH, TAU)
+	var swing := sin(_phase) * _stride
+	var lift := cos(_phase) * _stride
+	_leg_left.rotation.x = swing * 0.59
+	_leg_right.rotation.x = -swing * 0.59
+	_leg_left.position.y = HIP_HEIGHT + maxf(lift, 0.0) * 0.065
+	_leg_right.position.y = HIP_HEIGHT + maxf(-lift, 0.0) * 0.065
+	var bob := absf(lift) * 0.024 + sin(_idle_time * 1.8) * 0.003 * (1.0 - _stride)
+	_torso.position.y = 0.855 + bob
+	_head.position.y = NECK_HEIGHT + bob
+	_arm_left.position.y = SHOULDER_HEIGHT + bob
+	_arm_right.position.y = SHOULDER_HEIGHT + bob
+	_torso.rotation = Vector3(-0.045 * _stride, -swing * 0.10, 0)
+	_head.rotation = Vector3(0, sin(_idle_time * 0.8) * 0.045 * (1.0 - _stride), 0)
+	var idle := sin(_idle_time * 1.8) * 0.025 * (1.0 - _stride)
+	_arm_left.rotation = Vector3(-swing * 0.52 + idle, 0, -0.035)
+	_arm_right.rotation = Vector3(swing * 0.52 - idle, 0, 0.035)
+	if activity in ["wood", "stone", "food"]:
+		_work_time += delta
+		var beat := Viewmodel.stroke(_work_time)
+		# The whole body faces the target (Villager._process), while the head
+		# and shoulders add the wind-up and follow-through on top.
+		_head.rotation.x = look_pitch
+		_head.rotation.y = -0.10 * beat.x + 0.14 * beat.y
+		_torso.rotation.x = -0.045 * _stride - 0.06 * beat.y
+		_torso.rotation.y = -0.24 * beat.x + 0.30 * beat.y
+		_arm_left.rotation.x = -0.22 * beat.x + 0.12 * beat.y
+		_arm_left.rotation.z = -0.035 - 0.06 * beat.y
+		if activity == "wood":
+			_arm_right.rotation.x = 0.95 + 0.95 * beat.x - 0.45 * beat.y
+			_arm_right.rotation.z = -0.22 - 0.45 * beat.x + 0.30 * beat.y
+		elif activity == "stone":
+			_arm_right.rotation.x = 1.15 + 0.85 * beat.x - 0.55 * beat.y
+			_arm_right.rotation.z = 0.10 + 0.18 * beat.x - 0.22 * beat.y
+		else:
+			_arm_right.rotation.x = 0.78 + 0.55 * beat.x - 0.30 * beat.y
+			_arm_right.rotation.z = 0.05
+	else:
+		_work_time = 0.0
+		match activity:
+			"craft":
+				_arm_left.rotation.x = 0.87 + sin(_idle_time * 13.0) * 0.28
+				_arm_right.rotation.x = 0.87 - sin(_idle_time * 13.0) * 0.28
+			"eat", "drink":
+				_arm_right.rotation.x = 2.45 * sin(PI * _gesture_left / 0.48)
+			"rest":
+				_leg_left.rotation.x = 0.75
+				_leg_right.rotation.x = 0.75
+				_head.rotation.x = -0.16

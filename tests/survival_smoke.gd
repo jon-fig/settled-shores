@@ -200,14 +200,18 @@ func _inventory_and_input() -> void:
 	mouse.position = main.get_viewport().get_visible_rect().size * 0.5
 	mouse.pressed = true
 	Input.parse_input_event(mouse)
-	await _frames(20)
+	# Sample well inside the harvest, after the first impact has been presented.
+	await _frames(32)
+	await tree.process_frame
 	tf.check(player.building_tool.work.active and world.get_block(cell) == Blocks.WOOD, "holding left starts timed work through the building tool")
 	tf.check(player.viewmodel.stance in ["punch", "chop"], "held harvest selects a work pose")
 	tf.check(is_instance_valid(player.building_tool.fragments), "held harvest produces contact fragments")
+	tf.check(player.building_tool._fracture.is_visible_in_tree(), "partial work shows a fracture on the aimed face")
 	_press("inventory")
 	tf.check(main.inventory_ui.visible and not player.building_tool._is_active(), "inventory captures gameplay input")
 	await _frames(3)
 	tf.check(not player.building_tool.work.active, "opening inventory cancels a partial harvest")
+	tf.check(not player.building_tool._fracture.is_visible_in_tree(), "cancelling the harvest clears its fracture")
 	mouse.pressed = false
 	Input.parse_input_event(mouse)
 	await _frames(3)

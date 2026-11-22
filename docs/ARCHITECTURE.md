@@ -63,10 +63,10 @@ or chunk nodes, so it remains valid with future chunk streaming.
 
 - visits each block's six neighbours (including adjacent chunks) and emits only
   faces whose neighbour is not opaque;
-- writes packed vertex/normal/colour arrays and commits once with
+- writes packed vertex, normal, colour and atlas UV arrays and commits once with
   `add_surface_from_arrays()`;
-- bakes face brightness and a deterministic per-block tint into vertex colours;
-  leaves use a wider tint range so canopies read as leaf clumps;
+- bakes face brightness, deterministic tint and top-edge contact shading into
+  vertex colours. Grass and leaves alternate between two tile patterns.
 - skips buried blocks and decoration blocks entirely;
 - returns `{mesh, faces, face_count}`. `ChunkNode` hands the same triangle list
   to `ConcavePolygonShape3D.set_faces()`, so collision always matches visible
@@ -122,10 +122,9 @@ The five decorations (`TALL_GRASS`, three flower colours, `BUSH`) are block ids
 with `solid: false`, `opaque: false`, `decoration: true`.
 
 - The mesher skips them, so they produce no cubes and no collision.
-- `Vegetation` builds one `MultiMesh` per chunk and plant type from shared
-  tapered-quad meshes: five-blade grass tufts, flower stems with four petals and
-  a centre, and layered bushes. Per-instance colours add deterministic hue and
-  brightness variation; transforms come from position hashes.
+- `Vegetation` builds one `MultiMesh` per chunk and plant type from crossed
+  pixel-art cutouts. A top face gives each flower a visible crown from above.
+  Position hashes vary the orientation, scale and colour of each plant.
 - `ChunkNode` owns the `MultiMeshInstance3D` nodes and hides types that vanish.
 - `world.is_walkable()` treats decorations as passable; villagers walk through
   them. Removing the support removes the plant.
@@ -187,10 +186,10 @@ colours, greeting, responses) plus generated names/appearances for extra
 spawns. `NpcDefinition.sanitize_appearance()` always returns a complete valid
 palette, so corrupted saves cannot produce invisible characters.
 
-`VillagerModel` builds head, torso, arms, legs, shoes, hair, eyes, mouth and a
-billboard name label from boxes with unshaded materials. Animation is pure code:
-limb pivots swing in a walk cycle, idle breathing/sway otherwise. No skeleton,
-animation player, external assets or collision on the visual nodes.
+`VillagerModel` maps a pixel skin onto rigid limb pivots. The stable actor ID
+selects a skin and accessory, and the saved appearance recolours its palette.
+The face and boot toes point along local −Z. Horizontal travel sets the stride
+phase, and the feet pause while the body turns around.
 
 ### 6b. Villager and controllers
 
@@ -390,19 +389,17 @@ reference to the console, so villagers and future agents cannot reach it.
 
 - Terrain and characters remain unshaded for the flat voxel look and to avoid
   lighting/shadow cost on the target GPU.
-- Environment uses a flat colour by default; the optional enhancement uses
-  `ProceduralSkyMaterial` (gradient sky, horizon, sun disk) plus a shadow-free
-  `DirectionalLight3D`. `visuals on|off` switches between sky and flat colour and
-  hides the sun.
-- The first-person arm is a compact set of boxes (sleeve, cuff, bare forearm,
-  wrist band, hand, thumb, fingers) with idle/walk bob and a short swing. No
-  collision, camera change or raycast involvement; `V`/`viewmodel` toggles it.
+- The default sky uses `ProceduralSkyMaterial` and a shadow-free
+  `DirectionalLight3D`. `visuals off` selects a flat background and hides the sun.
+- The camera holds a painted fist for bare-handed punches, replaced by a
+  diagonal tool grip whenever a tool is equipped, so only the tool is drawn.
+  It is purely visual. `V` or `viewmodel` toggles it.
 
 ## 9b. HUD and settings
 
-`Hud` is code-built (no textures) and split into reusable controls under
-`scripts/ui/hud/`: `HudTheme` (palette, spacing, panel and bar styles),
-`ItemIcon` and `NeedIcon` (procedural previews from `Blocks`/`Items` colours),
+`Hud` is built from reusable controls under `scripts/ui/hud/`.
+These include `HudTheme` (palette, spacing, panel and bar styles),
+`ItemIcon` (block atlas faces and item sprites), `NeedIcon`,
 `NeedMeter`, `SurvivalBar` and `HotbarSlot` (selection/quantity rendering).
 
 - Inventory and tool changes arrive through `Inventory.changed` and
@@ -579,12 +576,19 @@ controllers can use the same request and result boundary.
 
 ## First-person and villager animation
 
-The camera owns a rigid box arm. Its overlay shader keeps the sleeve, fist and
-tool in front of nearby terrain. Horizontal ground speed blends the breathing
-and stride amplitudes. Active harvest work takes priority over short placement,
-use and creative edit gestures. Both the strike pose and contact feedback sample
-elapsed HarvestAction time on a 0.52-second cycle. Cancelling work removes the
-pose on the next presentation update. Only HarvestAction grants items.
+The camera owns a rigid box arm for bare-handed punching and a tool grip that
+replaces it, so an equipped tool is drawn on its own, held diagonally around
+the sprite's grip pixel. Its overlay shader keeps the fist and tool in front of
+nearby terrain. A sine bob follows ground speed and stops dead when standing
+still, so a strike aimed at one voxel never wanders; changing hotbar slots
+drops the new item out of the bottom of the frame and rises it back. Active
+harvest work takes priority over short placement, use and creative edit
+gestures. Wind-up, drive and recovery are smoothstepped pieces of one
+0.52-second cycle, asymmetric so the downward drive is the fastest segment and
+contact falls halfway through, matching the material chips. Both the strike
+pose and contact feedback sample elapsed HarvestAction time on that cycle.
+Cancelling work removes the pose on the next presentation update. Only
+HarvestAction grants items.
 
 BuildingTool reuses one world-owned CPU particle emitter. Contact throws three
 opaque material-colored cubes from the struck face. Completion throws eight.
@@ -596,8 +600,8 @@ brief gestures after successful instantaneous crafting, eating and drinking.
 Travel uses the ordinary walk cycle. Save data contains gameplay state only.
 The scene tree freezes presentation during pause.
 
-Add tool shapes in scripts/player/tool_model.gd. Its caller supplies the
-box material so villager tools obey world depth while player tools use the
-overlay. For a timed NPC activity, expose its execution phase in visual_activity
+Edit tool silhouettes in `assets/items/tools.png`. `ToolModel` extrudes the
+opaque pixels into a cached mesh for each item. Villager tools use world depth
+and player tools use the overlay. For a timed NPC activity, expose its execution phase in visual_activity
 and pose the limbs in VillagerModel.animate. Instantaneous activities can use
 the executor's finished signal.

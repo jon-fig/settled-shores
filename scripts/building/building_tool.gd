@@ -34,6 +34,8 @@ var structure_rotation := 0
 var template_id := StructureLibrary.SHELTER_ID
 
 var _highlight: MeshInstance3D = null
+var _fracture: MeshInstance3D
+var _fracture_ink: StandardMaterial3D
 var _preview: MeshInstance3D = null
 var _preview_valid := false
 var _preview_origin := Vector3i.ZERO
@@ -122,6 +124,20 @@ func _update_highlight(hit: Dictionary) -> void:
 	_preview.visible = false
 	_highlight.visible = true
 	_highlight.global_position = Vector3(hit["position"])
+	var normal: Vector3i = hit.normal
+	if not work.active or hit.position != work.cell or not Blocks.is_solid(work.block) or normal == Vector3i.ZERO:
+		_fracture.hide()
+		return
+	contact_face = normal
+	var elapsed := work.duration - work.remaining
+	var first_crack := minf(Viewmodel.IMPACT_TIME, work.duration / 6.0)
+	_fracture.visible = elapsed >= first_crack
+	if _fracture.visible:
+		var progress := (elapsed - first_crack) / (work.duration - first_crack)
+		var stage := clampi(floori(progress * 5.0), 0, 4)
+		_fracture_ink.uv1_offset.x = stage / 5.0
+		_fracture.position = Vector3.ONE * 0.5 + Vector3(normal) * 0.502
+		_fracture.basis = Basis.looking_at(-Vector3(normal), Vector3.BACK if normal.y != 0 else Vector3.UP)
 
 func _update_preview(hit: Dictionary) -> void:
 	if _highlight == null or _preview == null:
@@ -300,6 +316,8 @@ func hide_target() -> void:
 
 func cancel_harvest() -> void:
 	work.active = false
+	if is_instance_valid(_fracture):
+		_fracture.visible = false
 
 func _physics_process(delta: float) -> void:
 	if not work.active:
@@ -387,6 +405,19 @@ func _build_visual_helpers() -> void:
 
 	_highlight = MeshInstance3D.new()
 	_highlight.name = "BlockHighlight"
+	_fracture = MeshInstance3D.new()
+	_fracture.name = "Fracture"
+	_fracture.mesh = QuadMesh.new()
+	_fracture_ink = StandardMaterial3D.new()
+	_fracture_ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_fracture_ink.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	_fracture_ink.albedo_texture = preload("res://assets/blocks/fractures.png")
+	_fracture_ink.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	_fracture_ink.uv1_scale = Vector3(0.2, 1, 1)
+	_fracture.material_override = _fracture_ink
+	_fracture.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_fracture.visible = false
+	_highlight.add_child(_fracture)
 	_highlight.mesh = _build_outline_mesh()
 	_highlight.material_override = _make_outline_material()
 	_highlight.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

@@ -65,6 +65,8 @@ func _ensure_environment() -> void:
 		_material = StandardMaterial3D.new()
 		_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		_material.vertex_color_use_as_albedo = true
+		_material.albedo_texture = Blocks.TERRAIN_ATLAS
+		_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
 		_material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 		# Double-sided: internal faces are already culled by the mesher, and
 		# disabling back-face culling removes hairline sky slivers where a top
@@ -88,10 +90,8 @@ func _ensure_environment() -> void:
 		_sun = DirectionalLight3D.new()
 		_sun.name = "Sun"
 		_sun.rotation_degrees = Vector3(-52.0, 38.0, 0.0)
-		_sun.light_energy = 0.55
-		_sun.light_color = Color(1.0, 0.96, 0.88)
 		_sun.shadow_enabled = false
-		_sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
+		_sun.sky_mode = DirectionalLight3D.SKY_MODE_SKY_ONLY
 		add_child(_sun)
 
 	_apply_visuals()
@@ -146,9 +146,13 @@ func update_daylight() -> void:
 		var sky := env.sky.sky_material as ProceduralSkyMaterial
 		sky.sky_top_color = Color(0.025, 0.04, 0.10).lerp(Color(0.25, 0.45, 0.78), light)
 		sky.sky_horizon_color = horizon
-		sky.ground_horizon_color = horizon.darkened(0.18)
+		sky.ground_horizon_color = horizon
 	_sun.rotation.x = -angle
-	_sun.light_energy = 0.55 * light
+	# The unshaded world takes its daylight tint below. Keep the visible disk
+	# luminous against the horizon even when the surrounding ground is dim.
+	_sun.visible = _enhanced_visuals and sin(angle) > -0.04
+	_sun.light_color = Color("#ffc382").lerp(Color("#fff2ce"), light)
+	_sun.light_energy = 1.25
 	# One shared unshaded material tints all terrain, including flat-sky mode.
 	_material.albedo_color = Color(0.52, 0.56, 0.68).lerp(Color.WHITE, light)
 

@@ -42,7 +42,7 @@ structure tool. Legacy worlds open in creative mode.
 
 ### HUD and usability
 
-- A modular code-built HUD: bottom-centre hotbar with procedural block/item
+- A modular code-built HUD: bottom-centre hotbar with textured block/item
   icons, quantities and a selected-slot highlight; bottom-left hunger, thirst
   and energy bars; a compact top-right day/time pill; crosshair-adjacent
   interaction prompts; and stacked harvest/craft/save/task notifications.
@@ -130,15 +130,24 @@ structure tool. Legacy worlds open in creative mode.
 
 ### Visuals
 
-- Reworked first-person arm made of a sleeve, cuff, bare forearm, wrist band,
-  hand, thumb and fingers, with idle/walk bob and a short break/place swing.
-  Toggle with `V` or `viewmodel on|off`.
-- Improved vegetation silhouettes: five-blade tapered grass tufts, four-petal
-  flowers with stems and centers, layered bushes, per-instance color variation.
+- An equipped tool replaces the first-person hand entirely and is held
+  diagonally, Minecraft-style: it bobs with each footstep while walking, dips
+  when the hotbar selection changes, and swings down and inward on every
+  strike. Each tool's hotbar sprite also defines its 3D silhouette. Chopping,
+  mining and bare-hand gathering have distinct strokes, with chips at impact
+  and progressive cracks on the targeted block. Toggle it with `V` or
+  `viewmodel on|off`.
+- Original 16-pixel terrain tiles distinguish bark from end grain and grass
+  tops from dirt banks. Stepped grass, flower crowns and berry bushes use
+  instanced pixel cutouts.
+- Villagers wear individual skins and accessories. Their boots point along
+  their path, and the walk cycle follows distance travelled. Back-of-head hair
+  and accessory swatches are repainted per actor, so a villager seen from
+  behind keeps a clean hair fall instead of a face-like pattern.
 - Refined tree generation: minimum trunk spacing, lean and pruned canopies,
   visible branches, varied heights, and leaf color variation.
 - Optional procedural sky and sun (`visuals on|off`). Terrain and characters
-  stay unshaded and shadow-free, so this adds no lighting cost to blocks.
+  use baked face shading, and villagers have a small contact shadow underfoot.
 
 ### Safety and persistence
 
@@ -231,7 +240,7 @@ is evaluated, and villagers/LLM controllers never receive access to it.
 | `chunks` | Show chunk count and world dimensions |
 | `seed` | Show the world seed |
 | `edit_stats` | Show edit timings and rebuilt-chunk counts |
-| `viewmodel on\|off` | Show or hide the first-person arm |
+| `viewmodel on\|off` | Show or hide the first-person hand and tool |
 | `npcs` | List active villagers and their states |
 | `npc_info ID` | Show state, destination, path, replans and last failure |
 | `npc_debug on\|off` | Toggle path lines, destination markers and state labels |
@@ -352,8 +361,8 @@ backwards compatibility).
 - Greedy meshing is not implemented; the investigation and evidence are in
   `docs/MESHING.md`. Edits still rebuild one chunk (and a neighbour at a border).
 - One structure template (wooden shelter).
-- Flat per-face colors, baked shading, unshaded terrain/characters, no textures,
-  shadows or post-processing.
+- Terrain uses baked face and contact shading. The renderer targets OpenGL
+  Compatibility and does not use dynamic shadow maps or post-processing.
 - Villagers search a bounded local area. They can report an inaccessible
   resource, a full bag or a missing tool. Berries and ore deposits are finite.
 - A deliberately enclosed pit may still require clearing blocks or using

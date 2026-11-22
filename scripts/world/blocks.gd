@@ -33,6 +33,34 @@ const TABLE_TOP_COLOR := Color(0.83, 0.57, 0.30)
 const GRASS_TOP_COLOR := Color(0.35, 0.63, 0.28)
 const GRASS_SIDE_COLOR := Color(0.42, 0.55, 0.27)
 
+## Each 16-pixel tile has eight pixels of padding on every edge for mipmapping.
+const TERRAIN_ATLAS: Texture2D = preload("res://assets/blocks/terrain.png")
+enum Tile {
+	GRASS_TOP, GRASS_SIDE, DIRT, STONE, BARK, END_GRAIN, LEAVES, LEAVES_ALT,
+	BOARDS, COBBLE, WATER, TABLE_TOP, TABLE_SIDE, GRASS_TOP_ALT,
+}
+
+static func face_uv_rect(id: int, normal: Vector3i, alternate := false) -> Rect2:
+	var tile := Tile.DIRT
+	match id:
+		GRASS:
+			if normal.y > 0:
+				tile = Tile.GRASS_TOP_ALT if alternate else Tile.GRASS_TOP
+			elif normal.y == 0:
+				tile = Tile.GRASS_SIDE
+		STONE: tile = Tile.STONE
+		WOOD: tile = Tile.END_GRAIN if normal.y != 0 else Tile.BARK
+		LEAVES: tile = Tile.LEAVES_ALT if alternate else Tile.LEAVES
+		PLANKS: tile = Tile.BOARDS
+		COBBLESTONE: tile = Tile.COBBLE
+		SPRING: tile = Tile.WATER
+		CRAFTING_TABLE:
+			tile = Tile.TABLE_SIDE
+			if normal.y != 0:
+				tile = Tile.TABLE_TOP if normal.y > 0 else Tile.BOARDS
+	var origin := Vector2(tile % 4, floori(tile / 4.0)) * 32.0 + Vector2(8, 8)
+	return Rect2(origin / 128.0, Vector2.ONE * (16.0 / 128.0))
+
 const DEFINITIONS := {
 	CRAFTING_TABLE: {
 		"id": CRAFTING_TABLE, "name": "Crafting Table", "solid": true, "opaque": true,

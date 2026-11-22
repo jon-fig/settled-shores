@@ -208,6 +208,8 @@ func _definition_tests(tf: TestFramework) -> void:
 	tf.check(villager.model.get_node_or_null("Torso") != null, "model has a torso")
 	tf.check(villager.model.get_node_or_null("LeftArm") != null, "model has arms")
 	tf.check(villager.model.get_node_or_null("RightLeg") != null, "model has legs")
+	var boot := villager.model.get_node("RightLeg/Boot") as MeshInstance3D
+	tf.check(boot.position.z < 0.0, "the boot toe points toward the villager's face")
 	tf.check(villager.model.get_node_or_null("NameLabel") != null, "model has a name label")
 	var collision := villager.get_node_or_null("Collision") as CollisionShape3D
 	tf.check(collision != null and collision.shape is CapsuleShape3D, "villager has a capsule collider")

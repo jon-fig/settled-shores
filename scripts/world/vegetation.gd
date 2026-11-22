@@ -5,44 +5,23 @@ extends RefCounted
 ## Decorations are stored as block ids in chunk data, so they generate
 ## deterministically and save/load with the world. They are non-solid, excluded
 ## from the chunk mesh, and rendered as one MultiMesh per chunk and plant type:
-## a few crossed, tapered quads with baked color gradients. There are no
-## per-plant nodes, no collision bodies and no textures, and removing the
-## supporting block removes the plant.
-##
+## crossed pixel-art cutouts. Flower crowns also read from directly above.
+## Removing a supporting block removes the plant.
 ## Per-instance colors (MultiMesh.use_colors) add a small deterministic hue and
 ## brightness variation so a meadow does not look like one repeated sprite.
 
+const PLANTS: Texture2D = preload("res://assets/blocks/plants.png")
+## Card dimensions in blocks. Columns 5–7 hold the top views of the flowers.
 const SHAPES := {
-	Blocks.TALL_GRASS: {
-		"height": 0.78, "width": 0.74,
-		"base": Color(0.24, 0.47, 0.20), "tip": Color(0.48, 0.74, 0.33),
-	},
-	Blocks.FLOWER_RED: {
-		"height": 0.46, "width": 0.34,
-		"base": Color(0.30, 0.52, 0.24), "tip": Color(0.86, 0.30, 0.33),
-		"petal": Color(0.86, 0.30, 0.33),
-	},
-	Blocks.FLOWER_YELLOW: {
-		"height": 0.44, "width": 0.34,
-		"base": Color(0.31, 0.54, 0.24), "tip": Color(0.94, 0.82, 0.34),
-		"petal": Color(0.94, 0.82, 0.34),
-	},
-	Blocks.FLOWER_BLUE: {
-		"height": 0.46, "width": 0.34,
-		"base": Color(0.30, 0.52, 0.24), "tip": Color(0.48, 0.60, 0.90),
-		"petal": Color(0.48, 0.60, 0.90),
-	},
-	Blocks.BUSH: {
-		"height": 0.92, "width": 1.02,
-		"base": Color(0.17, 0.37, 0.19), "tip": Color(0.34, 0.56, 0.28),
-	},
+	Blocks.TALL_GRASS: {"column": 0, "size": Vector2(0.70, 0.60)},
+	Blocks.FLOWER_RED: {"column": 1, "size": Vector2(0.54, 0.50)},
+	Blocks.FLOWER_YELLOW: {"column": 2, "size": Vector2(0.49, 0.46)},
+	Blocks.FLOWER_BLUE: {"column": 3, "size": Vector2(0.52, 0.49)},
+	Blocks.BUSH: {"column": 4, "size": Vector2(1.04, 0.89)},
 }
 
-const PETAL_CENTER := Color(0.96, 0.90, 0.58)
-const BLADE_ANGLES := [0.0, 0.8, 1.7, 2.6, 3.5]
-
 static var _meshes := {}
-static var _materials := {}
+static var _material: StandardMaterial3D
 
 ## Returns {block_id: MultiMesh} for every decoration in the chunk, in
 ## world-space instance transforms and with per-instance colors.
@@ -116,162 +95,46 @@ static func warm_up() -> void:
 		mesh_for(block_id)
 		material_for(block_id)
 
-## Shared mesh for one plant type (built once per process).
+## Vertical crossed cards give a plant depth while the texture defines its outline.
 static func mesh_for(block_id: int) -> ArrayMesh:
 	if _meshes.has(block_id):
 		return _meshes[block_id]
-	var mesh: ArrayMesh
-	match block_id:
-		Blocks.TALL_GRASS:
-			mesh = _build_grass()
-		Blocks.BUSH:
-			mesh = _build_bush()
-		_:
-			mesh = _build_flower(block_id)
-	_meshes[block_id] = mesh
-	return mesh
-
-## A tuft of five tapered blades at different heights and angles.
-static func _build_grass() -> ArrayMesh:
+	var size: Vector2 = SHAPES[block_id]["size"]
+	var column: int = SHAPES[block_id].column
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var shape: Dictionary = SHAPES[Blocks.TALL_GRASS]
-	var base: Color = shape["base"]
-	var tip: Color = shape["tip"]
-	var heights := [0.98, 0.76, 0.88, 0.62, 0.70]
-	for index in range(BLADE_ANGLES.size()):
-		_add_blade(
-			surface,
-			BLADE_ANGLES[index],
-			float(shape["height"]) * float(heights[index]),
-			float(shape["width"]) * (0.15 if index > 1 else 0.20),
-			0.05 + 0.06 * float(index % 3),
-			base, tip
-		)
-	return surface.commit()
+	var rise := Vector3.UP * size.y
+	for across: Vector3 in [Vector3.RIGHT, Vector3.BACK]:
+		var half_width := across * size.x * 0.5
+		_card(surface, [-half_width + rise, half_width + rise, half_width, -half_width], column)
+	if block_id in [Blocks.FLOWER_RED, Blocks.FLOWER_YELLOW, Blocks.FLOWER_BLUE]:
+		var center := rise * 0.84
+		var edge := size.x * 0.29
+		_card(surface, [
+			center + Vector3(-edge, 0, -edge), center + Vector3(edge, 0, -edge),
+			center + Vector3(edge, 0, edge), center + Vector3(-edge, 0, edge),
+		], column + 4)
+	_meshes[block_id] = surface.commit()
+	return _meshes[block_id]
 
-## Stem plus four petals and a pale centre.
-static func _build_flower(block_id: int) -> ArrayMesh:
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var shape: Dictionary = SHAPES[block_id]
-	var stem: Color = shape["base"]
-	var petal: Color = shape["petal"]
-	var height := float(shape["height"])
+static func _card(surface: SurfaceTool, points: PackedVector3Array, column: int) -> void:
+	var uv := [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN]
+	for corner: int in ChunkMesher.QUAD_ORDER:
+		surface.set_uv((Vector2(column, 0) + Vector2(uv[corner])) / Vector2(8, 1))
+		surface.set_color(Color.WHITE)
+		surface.add_vertex(points[corner])
 
-	_add_blade(surface, 0.4, height * 0.72, 0.035, 0.01, stem.darkened(0.15), stem)
-	_add_blade(surface, 1.9, height * 0.72, 0.035, 0.01, stem.darkened(0.15), stem)
-
-	# Four small petals fanning outward just below the top, each a flat quad
-	# tilted down slightly so they catch different light-like tints.
-	var top := height * 0.78
-	for index in range(4):
-		var angle := float(index) * TAU / 4.0 + 0.4
-		_add_petal(surface, angle, top, 0.19, petal)
-	_add_quad(
-		surface,
-		Vector3(-0.055, top + 0.015, -0.055), Vector3(0.055, top + 0.015, -0.055),
-		Vector3(0.055, top + 0.015, 0.055), Vector3(-0.055, top + 0.015, 0.055),
-		PETAL_CENTER, PETAL_CENTER, PETAL_CENTER.lightened(0.12), PETAL_CENTER.lightened(0.12)
-	)
-	return surface.commit()
-
-## A broad, ragged bush: five wide blades plus two crossed top fans.
-static func _build_bush() -> ArrayMesh:
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var shape: Dictionary = SHAPES[Blocks.BUSH]
-	var base: Color = shape["base"]
-	var tip: Color = shape["tip"]
-	for index in range(BLADE_ANGLES.size()):
-		var angle: float = BLADE_ANGLES[index] + 0.35
-		_add_blade(
-			surface,
-			angle,
-			float(shape["height"]) * (0.86 + 0.12 * float(index % 2)),
-			float(shape["width"]) * 0.30,
-			0.16,
-			base, tip
-		)
-	# A low, wider fan closes the silhouette near the ground without using boxes.
-	for index in range(2):
-		var angle := 0.0 if index == 0 else PI * 0.5
-		_add_petal(surface, angle, float(shape["height"]) * 0.34, 0.46, tip.darkened(0.18))
-	return surface.commit()
-
-## Vertical tapered quad (one blade/petal wall).
-static func _add_blade(
-	surface: SurfaceTool,
-	angle: float,
-	height: float,
-	half_width: float,
-	lean: float,
-	base: Color,
-	tip: Color
-) -> void:
-	var across := Vector3(cos(angle), 0.0, sin(angle))
-	var forward := Vector3(-sin(angle), 0.0, cos(angle))
-	var bottom_a := -across * half_width
-	var bottom_b := across * half_width
-	var top_a := -across * half_width * 0.28 + forward * lean + Vector3.UP * height
-	var top_b := across * half_width * 0.28 + forward * lean + Vector3.UP * height
-	_add_quad_tapered(surface, bottom_a, bottom_b, top_b, top_a, base, tip)
-
-## Small horizontal petal tilted around [param angle].
-static func _add_petal(surface: SurfaceTool, angle: float, y: float, size: float, color: Color) -> void:
-	var across := Vector3(cos(angle), 0.0, sin(angle))
-	var forward := Vector3(-sin(angle), 0.0, cos(angle))
-	var center := Vector3.UP * y
-	_add_quad(
-		surface,
-		center - across * size * 0.5,
-		center + across * size * 0.5,
-		center + across * size * 0.5 + forward * size + Vector3.UP * size * 0.35,
-		center - across * size * 0.5 + forward * size + Vector3.UP * size * 0.35,
-		color.darkened(0.10), color.darkened(0.10), color, color
-	)
-
-static func _add_quad_tapered(
-	surface: SurfaceTool,
-	a: Vector3,
-	b: Vector3,
-	c: Vector3,
-	d: Vector3,
-	base: Color,
-	tip: Color
-) -> void:
-	_add_quad(surface, a, b, c, d, base, base, tip, tip)
-
-static func _add_quad(
-	surface: SurfaceTool,
-	a: Vector3,
-	b: Vector3,
-	c: Vector3,
-	d: Vector3,
-	color_a: Color,
-	color_b: Color,
-	color_c: Color,
-	color_d: Color
-) -> void:
-	var points := [a, b, c, d]
-	var tints := [color_a, color_b, color_c, color_d]
-	for index: int in ChunkMesher.QUAD_ORDER:
-		surface.set_color(tints[index])
-		surface.add_vertex(points[index])
-
-## Shared unshaded material for one plant type. Vertex colors carry the plant
-## palette; MultiMesh instance colors modulate it.
 static func material_for(_block_id: int) -> Material:
-	if _materials.has(_block_id):
-		return _materials[_block_id]
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.vertex_color_use_as_albedo = true
-	material.albedo_color = Color.WHITE
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	material.disable_receive_shadows = true
-	_materials[_block_id] = material
-	return material
+	if _material == null:
+		_material = StandardMaterial3D.new()
+		_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_material.vertex_color_use_as_albedo = true
+		_material.albedo_texture = PLANTS
+		_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+		_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		_material.alpha_scissor_threshold = 0.42
+		_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _material
 
 static func _hash01(x: int, z: int, salt: int) -> float:
 	var h: int = x * 73856093 ^ z * 19349663 ^ salt * 83492791
