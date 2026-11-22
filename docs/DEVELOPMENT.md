@@ -1,0 +1,55 @@
+# Development
+
+Good Blocks uses the standard Godot 4.7.x build, GDScript and the Compatibility renderer. Open the repository root as a Godot project or launch it with `godot --path .`. On Windows, use the installed Godot executable path if `godot` is absent from PATH. Linux installations may expose `godot4`. No external service is needed for the deterministic simulation.
+
+## Run and verify
+
+Import assets through the editor on first use or run:
+
+```text
+godot --headless --path . --import
+```
+
+The primary suite runs data checks and scene smoke tests:
+
+```text
+godot --headless --path . --script res://tests/run_tests.gd
+```
+
+The windowed form exercises the Compatibility renderer and graphical scene assertions. Use an OpenGL 3.3 capable machine and a visible desktop session:
+
+```text
+godot --path . --resolution 1280x720 --windowed --script res://tests/run_tests.gd
+```
+
+`tests/run_tests.gd` calls the unit suites, then `tests/smoke_test.gd` instantiates the main scene. The smoke path invokes survival, HUD, inventory, gameplay and bed scene checks. `tests/run_social.gd` runs the focused social suite. `tests/test_milestone43.gd` pins generation hashes and checks resource reachability and save compatibility. These script names are historical filenames; their checks remain part of the current suite.
+
+## Debug and benchmark scripts
+
+The in-game console opens with backtick. `help` lists registered commands, `npc_info ID` shows task and routine context, `npc_visit ID` moves to a villager, and `edit_stats` reports recent edit costs. The complete command reference is in [gameplay](GAMEPLAY.md#developer-console).
+
+| Command | Purpose |
+| --- | --- |
+| `godot --headless --path . --script res://tests/bench_worlds.gd` | World generation and preparation phases |
+| `godot --headless --path . --script res://tests/bench_mesh.gd` | Visible-face mesh and collision cost |
+| `godot --headless --path . --script res://tests/bench_edits.gd` | Interior and border edit costs |
+| `godot --headless --path . --script res://tests/bench_npcs.gd` | NPC workload |
+| `godot --headless --path . --script res://tests/world_diagnostics.gd` | Read-only terrain and reachability JSON |
+| `godot --path . --resolution 1280x720 --script res://tests/bench_survival.gd` | Windowed gameplay frame sample |
+
+`tests/world_diagnostics.gd` accepts `-- SEED PRESET VERSION` for one case. Other manual helpers include `bench_terrain_variety.gd`, `polish_capture.gd` and `terrain_capture.gd`. The capture scripts write images under `.godot/`. Benchmarks are measurements, not pass/fail gates. See [performance notes](PERFORMANCE.md) for recorded hardware and results.
+
+## Project layout
+
+| Path | Responsibility |
+| --- | --- |
+| `project.godot`, `scenes/` | Project configuration and main, world, player and villager scenes |
+| `scripts/core/` | Configuration and input bindings |
+| `scripts/world/` | Blocks, chunks, generator, renderer, furniture, clock and persistence |
+| `scripts/player/`, `scripts/building/` | Movement, viewmodel and placement |
+| `scripts/survival/` | Inventory, recipes, needs and harvesting |
+| `scripts/npc/`, `scripts/social/` | NPC tasks, controllers, navigation, events and perception |
+| `scripts/ui/`, `scripts/dev/` | Gameplay UI and console |
+| `tests/` | Automated suites, smoke checks, diagnostics and benchmarks |
+
+Voxel data is authoritative for terrain, collision and navigation. New gameplay work should use existing inventory transactions and world edit APIs so failed operations cannot leave partial state. Existing save formats and generation versions have regression coverage. The [architecture guide](ARCHITECTURE.md) explains these contracts, and the [NPC guide](NPC_SYSTEM.md) describes the controller boundary.
