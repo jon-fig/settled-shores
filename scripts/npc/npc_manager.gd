@@ -375,7 +375,7 @@ func info_report(npc_id: String) -> String:
 		"ID: %s   Name: %s   State: %s   Controller: %s\n"
 		+ "Position: %.2f, %.2f, %.2f   Destination: %d, %d, %d\n"
 		+ "Path: %d remaining, valid=%s, replans=%d\n"
-		+ "Last failure: %s\nTask: %s\nLast result: %s\nLast need: %s\nNeeds: %s\nBag: %s"
+		+ "Last failure: %s\nTask: %s\nLast result: %s\nLast need: %s\nNeeds: %s\nBag: %s\nRest: %s"
 	) % [
 		info["id"], info["name"], info["state"], info["controller"],
 		position.x, position.y, position.z,
@@ -386,6 +386,7 @@ func info_report(npc_id: String) -> String:
 		JSON.stringify(villager.tasks.current), JSON.stringify(villager.tasks.last_result),
 		JSON.stringify(villager.tasks.last_need_result),
 		JSON.stringify(villager.survival.needs), JSON.stringify(villager.survival.inventory.stacks()),
+		JSON.stringify(info.rest),
 	]
 
 func _process(delta: float) -> void:
