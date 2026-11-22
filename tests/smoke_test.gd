@@ -142,6 +142,18 @@ func _console_checks(tf: TestFramework, main) -> void:
 	console.execute("fps_limit 0")
 	tf.check(main.settings.fps_limit == 0, "uncapped FPS persists")
 	tf.check(console.execute("fps").contains("vsync:"), "fps reports the v-sync state and cap")
+	tf.check(console.execute("fps on").contains("on") and main.hud._dev_fps_enabled, "fps on enables the compact HUD counter")
+	tf.check(console.execute("fps off").contains("off") and not main.hud._dev_fps_enabled, "fps off hides the counter")
+	tf.check(console.execute("coords on").contains("on") and main.hud._dev_coords_enabled, "coords on enables player coordinates")
+	var player_position: Vector3 = main.player.global_position
+	main.hud._refresh_dev_overlay()
+	var expected_coords := "XYZ: %.1f, %.1f, %.1f" % [player_position.x, player_position.y, player_position.z]
+	tf.check(main.hud._dev_coords_label.text == expected_coords, "coordinate overlay uses the player world position format")
+	tf.check(console.execute("coords nope").begins_with("Error"), "coords rejects invalid values")
+	console.execute("coords off")
+	tf.check(console.execute("fly on").contains("on") and main.player.flying, "fly on enables collision-preserving flight")
+	tf.check(console.execute("fly off").contains("off") and not main.player.flying, "fly off restores ordinary gravity")
+	tf.check(console.execute("fly maybe").begins_with("Error"), "fly rejects invalid values")
 	tf.check(console.execute("vsync maybe").begins_with("Error"), "vsync requires on or off")
 	tf.check(console.execute("vsync off").begins_with("VSync"), "vsync off is accepted")
 	tf.check(not main.settings.vsync_enabled, "vsync off persists in machine settings")
@@ -278,6 +290,18 @@ func _villager_checks(tf: TestFramework, main) -> void:
 			main.player.apply_saved_transform(far["position"], [0.0, 0.0])
 			main._unhandled_input(interact)
 			tf.check(not main.dialogue.is_open, "interaction requires being close to a villager")
+
+	main.player.set_controls_enabled(true)
+	main.player.set_mouse_captured(true)
+	main.player.set_flying(true)
+	var flight_start: Vector3 = main.player.global_position
+	Input.action_press("jump")
+	for _frame in range(12):
+		await get_tree().physics_frame
+	Input.action_release("jump")
+	tf.check(main.player.global_position.y > flight_start.y + 0.4, "Space ascends during developer flight under real physics")
+	tf.check(not PlayerSafety.is_body_blocked(main.world, main.player.global_position, main.player.get_body_size()), "collision remains active during flight")
+	tf.equal(main.player.set_flying(false), "", "flight safely disables in clear air")
 
 ## A safe standing spot far away from every villager.
 func _empty_corner(main) -> Dictionary:

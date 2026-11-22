@@ -195,7 +195,9 @@ func _register_commands() -> void:
 	registry.register("tp", "tp x y z", "Use three space-separated numbers, for example tp 10 24 30 (no commas)", 3, 3, _cmd_tp)
 	registry.register("unstuck", "unstuck", "Move to a nearby safe position", 0, 0, _cmd_unstuck)
 	registry.register("spawn", "spawn", "Return to the world spawn", 0, 0, _cmd_spawn)
-	registry.register("fps", "fps", "Show FPS, FPS cap and V-Sync", 0, 0, _cmd_fps)
+	registry.register("fps", "fps [on|off]", "Show FPS, FPS cap and V-Sync, or toggle its HUD display", 0, 1, _cmd_fps)
+	registry.register("coords", "coords [on|off]", "Toggle the player coordinate display", 0, 1, _cmd_coords)
+	registry.register("fly", "fly [on|off]", "Toggle collision-preserving developer flight", 0, 1, _cmd_fly)
 	registry.register("vsync", "vsync on|off", "Enable or disable V-Sync", 1, 1, _cmd_vsync)
 	registry.register("fps_limit", "fps_limit N", "Set the FPS cap (0 = uncapped)", 1, 1, _cmd_fps_limit)
 	registry.register("chunks", "chunks", "Show chunk count and world size", 0, 0, _cmd_chunks)
@@ -332,7 +334,36 @@ func _cmd_spawn(_args: PackedStringArray) -> String:
 		return "Error: no safe position near the world spawn."
 	return "Returned to the world spawn."
 
-func _cmd_fps(_args: PackedStringArray) -> String:
+func _cmd_coords(args: PackedStringArray) -> String:
+	if main == null or main.hud == null:
+		return NO_SESSION
+	var enabled: bool = not main.hud._dev_coords_enabled if args.is_empty() else args[0].to_lower() == "on"
+	if not args.is_empty() and args[0].to_lower() not in ["on", "off"]:
+		return "Error: usage: coords [on|off]"
+	main.hud.set_coords_overlay(enabled)
+	return "Coordinate display %s." % ("on" if enabled else "off")
+
+func _cmd_fly(args: PackedStringArray) -> String:
+	var player := _player()
+	if player == null:
+		return NO_SESSION
+	var enabled: bool = not player.flying if args.is_empty() else args[0].to_lower() == "on"
+	if not args.is_empty() and args[0].to_lower() not in ["on", "off"]:
+		return "Error: usage: fly [on|off]"
+	var error: String = player.set_flying(enabled)
+	if error != "":
+		return "Error: " + error
+	return "Flight %s (Space ascends, Ctrl descends)." % ("on" if enabled else "off")
+
+func _cmd_fps(args: PackedStringArray) -> String:
+	if not args.is_empty():
+		if args[0].to_lower() not in ["on", "off"]:
+			return "Error: usage: fps [on|off]"
+		if main == null or main.hud == null:
+			return NO_SESSION
+		var enabled := args[0].to_lower() == "on"
+		main.hud.set_fps_overlay(enabled)
+		return "FPS display %s." % ("on" if enabled else "off")
 	var cap := Engine.max_fps
 	return "FPS: %d   cap: %s   vsync: %s" % [
 		Engine.get_frames_per_second(),

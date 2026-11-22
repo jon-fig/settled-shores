@@ -53,6 +53,7 @@ var state := STATE_IDLE
 var destination := Vector3i.ZERO
 var path: Array[Vector3i] = []
 var last_failure := ""
+var rest_decision := "not evaluated"
 var replan_count := 0
 var home_cell := Vector3i.ZERO
 var debug_visible := false
@@ -487,6 +488,7 @@ func get_debug_info() -> Dictionary:
 		"replans": replan_count,
 		"stalled_intervals": _stuck_strikes,
 		"last_failure": last_failure,
+		"rest_decision": rest_decision,
 		"controller": controller.controller_id() if controller != null else "none",
 		"rest": tasks.rest_context(self) if world != null else {},
 	}

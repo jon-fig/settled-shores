@@ -22,6 +22,7 @@ var rng := RandomNumberGenerator.new()
 var home := Vector3i.ZERO
 var request_count := 0
 var failure_count := 0
+var return_check_failures := 0
 
 var _timer := 0.0
 var _clock := 0.0
@@ -89,6 +90,11 @@ func _choose_destination(villager: Villager) -> void:
 			continue
 		if goal == _failed_goal and _clock < _failed_until:
 			continue
+		if not has_safe_return(villager.world, goal, origin):
+			return_check_failures += 1
+			_failed_goal = goal
+			_failed_until = _clock + FAILED_COOLDOWN
+			continue
 		if villager.move_to_cell(goal):
 			_last_goal = goal
 			_timer = 0.0
@@ -100,3 +106,6 @@ func _choose_destination(villager: Villager) -> void:
 	# Every sample was unreachable: rest for a while instead of hammering the
 	# pathfinder with the same failed requests every frame.
 	_timer = rng.randf_range(IDLE_MIN, IDLE_MAX) * 1.5
+
+func has_safe_return(world: VoxelWorld, goal: Vector3i, origin: Vector3i) -> bool:
+	return bool(VoxelNavigation.find_path(world, goal, origin, VoxelNavigation.DEFAULT_MAX_NODES).ok)

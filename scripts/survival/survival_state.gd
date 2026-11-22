@@ -7,7 +7,8 @@ const RATES := {"satiety": 1.6, "hydration": 2.4, "energy": 1.8}
 const NEED_ACTIONS := {"hydration": "drink", "satiety": "eat", "energy": "rest"}
 const REST_SECONDS := 3.0
 const GROUND_REST_GAIN := 60.0
-const BED_GAIN_PER_MINUTE := 28.0
+const BED_GAIN_PER_SECOND := 3.6
+const BED_MIN_SLEEP_SECONDS := 25.0
 const MOVING_ENERGY_PER_HOUR := 0.45
 const WORKING_ENERGY_PER_HOUR := 1.2
 const CRITICAL_RESERVE := 12.0
@@ -25,9 +26,9 @@ func advance(minutes: float, energy_surcharge := 0.0) -> void:
 		needs[key] = maxf(0.0, float(needs[key]) - float(RATES[key]) * minutes / 60.0)
 	needs.energy = maxf(0.0, float(needs.energy) - energy_surcharge * minutes / 60.0)
 
-func sleep_for(minutes: float) -> void:
-	if is_finite(minutes) and minutes > 0.0:
-		needs.energy = minf(100.0, float(needs.energy) + minutes * BED_GAIN_PER_MINUTE)
+func sleep_for(seconds: float) -> void:
+	if is_finite(seconds) and seconds > 0.0:
+		needs.energy = minf(100.0, float(needs.energy) + seconds * BED_GAIN_PER_SECOND)
 
 func can_sprint() -> bool:
 	return minf(needs.satiety, minf(needs.hydration, needs.energy)) > CRITICAL_RESERVE

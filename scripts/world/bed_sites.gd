@@ -9,6 +9,7 @@ const NONE := Vector3i(-1, -1, -1)
 
 var entries := {}
 var footprint := {}
+var revision := 0
 
 static func bounds(cell: Vector3i, facing: int) -> AABB:
 	var other: Vector3i = cell + DIRECTIONS[facing]
@@ -50,6 +51,7 @@ func place(world: Node, cell: Vector3i, facing: int) -> bool:
 			_piece(model, Vector3(x, 0.06, z), Vector3(0.17, 0.12, 0.17), Color("#6b452f"))
 	world.add_child(body)
 	entries[cell] = {"facing": facing, "body": body, "owner": null}
+	revision += 1
 	footprint[cell] = cell
 	footprint[cell + DIRECTIONS[facing]] = cell
 	return true
@@ -86,6 +88,7 @@ func remove(cell: Vector3i) -> void:
 	footprint.erase(cell + DIRECTIONS[entry.facing])
 	footprint.erase(cell)
 	entries.erase(cell)
+	revision += 1
 	entry.body.hide()
 	entry.body.collision_layer = 0
 	entry.body.queue_free()

@@ -38,8 +38,10 @@ var survival_mode := true
 ## Developer-only free terrain editing. This is deliberately separate from
 ## survival_mode so normal survival state and inventory remain intact.
 var terrain_placement_mode := false
+var flying := false
 var rest_remaining := 0.0
 var sleeping_bed := BedSites.NONE
+var _sleep_elapsed := 0.0
 
 func _ready() -> void:
 	InputActions.setup()
@@ -100,6 +102,18 @@ func set_mouse_captured(captured: bool) -> void:
 
 func is_controlling() -> bool:
 	return controls_active and mouse_captured
+
+func set_flying(enabled: bool) -> String:
+	if flying == enabled:
+		return ""
+	if not enabled and world != null and PlayerSafety.is_body_blocked(world, global_position, get_body_size()):
+		var safe := PlayerSafety.find_safe_position(world, global_position, get_body_size(), 6, 6, true)
+		if not safe.ok:
+			return "Cannot disable flight safely here; move to clear space first."
+		global_position = safe.position
+	flying = enabled
+	velocity = Vector3.ZERO
+	return ""
 
 func get_camera() -> Camera3D:
 	return camera
@@ -191,15 +205,22 @@ func _physics_process(delta: float) -> void:
 		else:
 			velocity = Vector3.DOWN
 			move_and_slide()
-			survival.sleep_for(world.clock.minutes_for(delta))
+			survival.sleep_for(delta)
+			_sleep_elapsed += delta
+			if _sleep_elapsed >= SurvivalState.BED_MIN_SLEEP_SECONDS:
+				wake()
 			return
 
-	update_posture(Input.is_action_pressed("crouch"), delta)
-	if is_on_floor():
-		if not crouched and Input.is_action_just_pressed("jump"):
-			velocity.y = JUMP_VELOCITY
+	if flying:
+		var vertical := float(Input.is_action_pressed("jump")) - float(Input.is_action_pressed("crouch"))
+		velocity.y = vertical * WALK_SPEED
 	else:
-		velocity.y -= GRAVITY * delta
+		update_posture(Input.is_action_pressed("crouch"), delta)
+		if is_on_floor():
+			if not crouched and Input.is_action_just_pressed("jump"):
+				velocity.y = JUMP_VELOCITY
+		else:
+			velocity.y -= GRAVITY * delta
 
 	var input_vector := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	if rest_remaining > 0.0:
@@ -237,6 +258,7 @@ func begin_sleep(bed: Vector3i) -> String:
 	if not world.beds.reserve(bed, self):
 		return "That bed is in use."
 	sleeping_bed = bed
+	_sleep_elapsed = 0.0
 	rest_remaining = 0.0
 	velocity = Vector3.ZERO
 	building_tool.cancel_harvest()
@@ -251,6 +273,7 @@ func wake() -> void:
 	if is_instance_valid(world):
 		world.beds.release(sleeping_bed, self)
 	sleeping_bed = BedSites.NONE
+	_sleep_elapsed = 0.0
 	camera.rotation.z = 0.0
 	set_viewmodel_visible(viewmodel_enabled)
 	if is_instance_valid(hud):
