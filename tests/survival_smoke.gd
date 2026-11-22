@@ -199,6 +199,12 @@ func _inventory_and_input() -> void:
 	mouse.button_index = MOUSE_BUTTON_LEFT
 	mouse.position = main.get_viewport().get_visible_rect().size * 0.5
 	mouse.pressed = true
+	player.building_tool._unhandled_input(mouse)
+	mouse.pressed = false
+	player.building_tool._unhandled_input(mouse)
+	player.viewmodel._process(Viewmodel.IMPACT_TIME)
+	tf.check(not player.building_tool.work.active and player.viewmodel.stance == "punch", "press and release between physics ticks still presents a punch")
+	mouse.pressed = true
 	Input.parse_input_event(mouse)
 	# Sample well inside the harvest, after the first impact has been presented.
 	await _frames(32)
@@ -221,7 +227,10 @@ func _inventory_and_input() -> void:
 	await _frames(125)
 	mouse.pressed = false
 	Input.parse_input_event(mouse)
-	tf.equal(bag.count("log"), old_count + 1, "player input collected one real log")
+	tf.equal(bag.count("log"), old_count, "harvest outside pickup range leaves the bag alone")
+	player.teleport_to(Vector3(cell) + Vector3(0.5, -0.98, 0.5))
+	await _frames(20)
+	tf.equal(bag.count("log"), old_count + 1, "approaching the harvested voxel collects one real log")
 	tf.equal(world.get_block(cell), Blocks.AIR, "collected log is absent from authoritative terrain")
 	_press("inventory")
 	var ui: InventoryPanel = main.inventory_ui
@@ -253,24 +262,31 @@ func _villager_work() -> void:
 	world.set_block(protected, Blocks.WOOD, true)
 	world.set_block(resource, Blocks.WOOD)
 	var before := npc.survival.inventory.count("log")
+	npc.survival.inventory.add("wooden_axe")
+	var saw_axe := false
 	npc.tasks.submit(npc, {"action":"gather","resource":"wood"})
 	for _i in range(600):
 		await tree.physics_frame
+		saw_axe = saw_axe or npc.model.shown_tool == "wooden_axe"
 		if npc.tasks.current.is_empty():
 			break
 	tf.equal(npc.tasks.last_result.get("status"), "completed", "one intention navigates and harvests under real physics")
 	tf.check(npc.position.distance_to(start) > 1.0, "NPC physically travelled to work")
 	tf.equal(npc.survival.inventory.count("log"), before + 1, "NPC received exactly the committed resource")
 	tf.equal(world.get_block(resource), Blocks.AIR, "NPC removed the target from generated terrain")
+	tf.check(saw_axe, "working villager displays the wooden axe")
 	tf.equal(world.get_block(protected), Blocks.WOOD, "NPC left the closer built log intact")
 	var bag := npc.survival.inventory
 	bag.add("wooden_pickaxe")
+	var saw_pick := false
 	npc.tasks.submit(npc, {"action":"gather","resource":"stone"})
 	for _i in range(600):
 		await tree.physics_frame
+		saw_pick = saw_pick or npc.model.shown_tool == "wooden_pickaxe"
 		if npc.tasks.current.is_empty():
 			break
 	tf.check(npc.tasks.last_result.get("status") == "completed" and bag.count("stone") > 0, "owned pickaxe mines exposed spring stone")
+	tf.check(saw_pick, "working villager switches to the wooden pickaxe")
 	npc.survival.needs.hydration = 5.0
 	for _i in range(600):
 		await tree.physics_frame

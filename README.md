@@ -51,7 +51,8 @@ structure tool. Legacy worlds open in creative mode.
   the player with bare hands. Right-click uses selected berries or a flask.
 - Survival harvests provide dirt from grass and dirt, plus leaves, logs, stone,
   planks and cobblestone from matching blocks. Stone and cobblestone require a
-  pickaxe. Right click to place a selected block and spend one item. Paid blocks
+  pickaxe. Walk up to the dropped item to collect it. A full bag leaves the
+  remainder on the ground, including across saves. Right click to place a selected block and spend one item. Paid blocks
   can be recovered. Free creative placements give no survival drops.
 - The pause menu offers Resume, Settings, Save Game, Return to Main Menu and
   Quit Game. Leaving the world requires confirmation. Settings apply immediately.
@@ -292,13 +293,26 @@ near-wall arm render test. The same stationary benchmark described below
 measured 475.2 FPS, 1.92 ms median, 3.17 ms p95 and a 29.04 ms longest frame
 in one Milestone 3.2 run.
 
-The graphical survival benchmark runs for 20 seconds after warm-up. On Windows
+The graphical survival benchmark samples 20 seconds at spawn and another
+20 seconds with scripted harvests and pickup attempts. On Windows
 with a GTX 750 Ti, OpenGL 3.3, a 1280×720 window, Medium world (seed 2026),
 and three active villagers, two Milestone 3.1 verification runs measured
 **456.5 and 412.8 FPS uncapped** at a stationary spawn view. Median frame time
 was 2.04–2.11 ms, p95 was 3.32–4.24 ms and the longest frame was 17.47–33.44 ms.
 Three local tasks finished during each run. Treat these figures as a
 representative range rather than a fixed target.
+
+On the i5-4590 / GTX 750 Ti machine, the game-feel branch measured 299.4 FPS
+at spawn (median 2.49 ms, p95 7.22 ms, worst 108.57 ms). In the second window,
+40 scripted harvests with pile creation and pickup measured 301.9 FPS
+(median 2.26 ms, p95 5.85 ms, worst 179.49 ms). These are single runs.
+The edit window includes chunk mesh and collision rebuilds. The benchmark
+does not attribute the longest frame to a particular subsystem.
+
+For visual inspection, run `tests/polish_capture.gd` with the graphical
+command above in place of `tests/bench_survival.gd`. It writes PNGs of the
+punch, axe strike, dropped item, pickup, food, flask and two villager poses
+to `.godot/polish-*.png`.
 
 `bench_mesh.gd` measured 17,468 visible quads (34,936 triangles) for the 4×4
 world. The current face-culled mesher took 117–365 ms for all 16 chunks

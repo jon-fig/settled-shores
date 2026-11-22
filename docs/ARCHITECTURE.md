@@ -529,8 +529,12 @@ debits and credits against final slot capacity, and commits only a valid
 exchange. Transfers validate both bags first. `Recipes` uses the same exchange
 for ingredient consumption and batched output. `HarvestAction` validates the
 voxel, reach, line of sight and held tool at the work site and on completion.
-It reserves space for a deterministic drop, removes one voxel through
-`VoxelWorld`, and returns the drop directly to the bag. NPC selection skips
+Player harvests leave a pile in the cleared cell or the open column beneath it.
+Compatible piles in that column merge up to the registry stack limit. At 256
+piles, harvests that need a new pile leave the voxel intact. Every 0.15 seconds
+the player checks nearby cells and collects as much as the bag can hold.
+The world snapshot stores each remaining quantity. Older saves start with
+empty ground. NPC harvests validate capacity and credit their bag directly. NPC selection skips
 builder-placed resources. Leaf and soil blocks now yield inventory items.
 Decorative flowers and tall grass can be cleared without collectible drops.
 
@@ -584,11 +588,17 @@ still, so a strike aimed at one voxel never wanders; changing hotbar slots
 drops the new item out of the bottom of the frame and rises it back. Active
 harvest work takes priority over short placement, use and creative edit
 gestures. Wind-up, drive and recovery are smoothstepped pieces of one
-0.52-second cycle, asymmetric so the downward drive is the fastest segment and
+0.26-second cycle, asymmetric so the downward drive is the fastest segment and
 contact falls halfway through, matching the material chips. Both the strike
 pose and contact feedback sample elapsed HarvestAction time on that cycle.
-Cancelling work removes the pose on the next presentation update. Only
-HarvestAction grants items.
+Pressing the mouse starts a complete stroke even between physics ticks.
+Release cancels work immediately and lets the current stroke recover.
+Eating lifts a supply sprite toward the mouth and drinking also tilts the flask.
+The hotbar use gesture follows a successful inventory transaction.
+
+A future visible torso and legs could be attached to the player's yaw pivot
+and posed from the existing crouch height. Keep the head outside the camera
+view and keep body meshes independent of the collision shape and overlay arm.
 
 BuildingTool reuses one world-owned CPU particle emitter. Contact throws three
 opaque material-colored cubes from the struck face. Completion throws eight.
@@ -605,3 +615,25 @@ opaque pixels into a cached mesh for each item. Villager tools use world depth
 and player tools use the overlay. For a timed NPC activity, expose its execution phase in visual_activity
 and pose the limbs in VillagerModel.animate. Instantaneous activities can use
 the executor's finished signal.
+
+### Reproducing villager tool use
+
+The graphical suite runs the generated-world fixture in
+`tests/survival_smoke.gd`. Its villager receives a wooden axe and gathers a
+natural log, then receives a wooden pickaxe and mines stone by the spring.
+The checks sample the tool on the live model while the executor runs.
+To see both workers together, pause a debug game with two idle villagers
+near reachable natural wood and stone. From a breakpoint in Main, evaluate
+the following statements and resume the game.
+
+```gdscript
+npc_manager.npcs[0].survival.inventory.add("wooden_axe")
+npc_manager.npcs[1].survival.inventory.add("wooden_pickaxe")
+npc_manager.npcs[0].request_task({"action": "gather", "resource": "wood"})
+npc_manager.npcs[1].request_task({"action": "gather", "resource": "stone"})
+```
+
+VillageController can bootstrap a pickaxe from two reachable logs using the
+NPC field recipes for planks, sticks and the wooden pickaxe. Its ordinary
+routine has no axe-crafting step. A missing pickaxe fails the stone job, while
+an unreachable work site fails during target selection or navigation.

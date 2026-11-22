@@ -18,6 +18,21 @@ func run(tf: TestFramework, main: Node) -> void:
 	tf.equal(bag.equipped, "wooden_axe", "number key equips the axe")
 	tf.check(player.viewmodel._held != null and player.viewmodel._held.visible, "equipped axe is rendered")
 	_check_work_poses(tf, player)
+	for item: String in ["food", "water"]:
+		var need := "satiety" if item == "food" else "hydration"
+		var slot := _item_slot(bag, item)
+		bag.select_hotbar(slot)
+		player.viewmodel._process(0.3)
+		var count_before := bag.count(item)
+		player.survival.needs[need] = 100.0
+		player.building_tool._use_active_item()
+		tf.check(player.viewmodel._swing_time == 0 and bag.count(item) == count_before, "full reserve rejects use without feedback for " + item)
+		player.survival.needs[need] = 30.0
+		player.building_tool._use_active_item()
+		player.viewmodel._process(0.05)
+		var expected := "eat" if item == "food" else "drink"
+		tf.check(player.viewmodel.stance == expected and player.viewmodel._equipped == item and bag.count(item) == count_before - 1, "one successful use animates the original held " + item)
+	bag.select_hotbar(axe_slot)
 	_press_key(tree, KEY_I)
 	tf.check(main.inventory_ui.visible and player.is_viewmodel_visible(), "inventory freezes input while keeping the arm")
 	main.inventory_ui.close()
@@ -156,7 +171,10 @@ func _check_work_poses(tf: TestFramework, player: Player) -> void:
 		tf.check(arm.position.is_equal_approx(strike), "strike repeats during the same work unit")
 		player.building_tool.cancel_harvest()
 		arm._process(0.016)
-		tf.check(arm.stance not in ["mine", "chop", "punch"], "cancelled harvest releases the pose")
+		tf.check(arm.position.distance_to(start) > 0.05, "release preserves strike recovery")
+		arm._process(Viewmodel.SWING_DURATION)
+		arm._process(0.016)
+		tf.check(arm.stance not in ["mine", "chop", "punch"], "completed recovery releases the pose")
 	bag.equip("wooden_axe")
 	bag.remove("wooden_pickaxe", 1)
 
