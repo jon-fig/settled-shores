@@ -1,4 +1,4 @@
-# Good Blocks — Milestone 4.3
+# Good Blocks — Milestone 5.2
 
 Good Blocks is an original, lightweight 3D voxel sandbox built with **Godot 4.7**
 (GDScript, **Compatibility / OpenGL renderer**). The player and three villagers
@@ -39,6 +39,13 @@ simulation. Inventory, dialogue and the developer console also suspend simulatio
 Developer terrain editing is available from the console with `terrain_mode on`
 and `terrain_mode off`; it is not exposed in the survival inventory. The legacy
 `mode survival|creative` command remains as an alias.
+
+Craft a **Bed** from four planks and two sticks. Select it in the hotbar and
+right-click a solid floor. The bed extends two cells along your heading and
+needs clear headroom and support across both cells. Aim at a bed from nearby
+and press **E** to sleep. Press **E** or **Esc** to wake. Energy recovers
+gradually while world time and villager activity continue. Hold left click
+on the bed to break it and walk over the dropped item to recover it.
 
 ### HUD and usability
 
@@ -121,6 +128,11 @@ and `terrain_mode off`; it is not exposed in the survival inventory. The legacy
   failed-search limits.
 - Autonomous villagers wander, gather logs, craft a pickaxe and seek exposed
   stone. They also eat, refill at the spring, drink and rest as reserves run low.
+- Villagers try shared beds when their energy is low. Evening and night make
+  rest more likely between jobs. Critical needs interrupt ordinary work, and
+  critical hunger or thirst can wake a villager. Without a reachable, available
+  bed, villagers rest on the ground. `npc_info ID` shows routine phase, bed
+  search and reservation details, and the result of the last rest.
 - Paths invalidate when a nearby block edit blocks them; villagers replan a
   bounded number of times, then report `blocked` and recover instead of
   oscillating.
@@ -162,6 +174,8 @@ and `terrain_mode off`; it is not exposed in the survival inventory. The legacy
   preserves equipment and quantities. Formats 1 and 2 still load, and villager
   inventories, needs, task progress and world edits are preserved.
 - Restored villager positions are validated and relocated to safe ground.
+- Beds and their orientation persist. Loading wakes the player and lets
+  villagers revalidate pending rest jobs and their preferred bed.
 
 ## Requirements
 
@@ -204,13 +218,13 @@ godot --headless --path . --script res://tests/run_tests.gd
 | Shift | Sprint |
 | Ctrl (hold) | Crouch and crawl. Standing requires headroom |
 | I | Open or close inventory, crafting, supplies and mode selection |
-| Escape | Pause or resume gameplay, close inventory or dialogue |
+| Escape | Wake from sleep, pause or resume gameplay, close inventory or dialogue |
 | Hold left click / right click | Harvest / place or use the selected item in survival |
 | Mouse wheel / 1–8 | Select hotbar slot in either mode |
 | Left click / right click | Break / place in creative. Left places the preview in structure mode |
 | B | Toggle creative structure mode |
 | R | Rotate structure 90° (structure mode) |
-| E | Talk to a nearby villager or close dialogue |
+| E | Sleep in an aimed bed, wake, or talk to a nearby villager |
 | V | Show / hide the first-person viewmodel |
 | F1 | Show / hide the HUD |
 | F3 | Toggle the FPS/performance overlay |

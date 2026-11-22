@@ -280,7 +280,7 @@ func _inventory_and_input() -> void:
 
 func _villager_work() -> void:
 	tf.begin_suite("Villager work on generated terrain")
-	var npc: Villager = main.npc_manager.npcs[0]
+	var npc: Villager = main.npc_manager.get_by_id("villager_2")
 	for other: Villager in main.npc_manager.npcs.duplicate():
 		if npc != other:
 			main.npc_manager.remove_npc(other.npc_id)
@@ -319,7 +319,7 @@ func _villager_work() -> void:
 		saw_pick = saw_pick or npc.model.shown_tool == "wooden_pickaxe"
 		if npc.tasks.current.is_empty():
 			break
-	tf.check(npc.tasks.last_result.get("status") == "completed" and bag.count("stone") > 0, "owned pickaxe mines exposed spring stone")
+	tf.check(npc.tasks.last_result.get("status") == "completed" and bag.count("stone") > 0, "Milo discovers and mines exposed spring stone with a pickaxe")
 	tf.check(saw_pick, "working villager switches to the wooden pickaxe")
 	npc.survival.needs.hydration = 5.0
 	for _i in range(600):
