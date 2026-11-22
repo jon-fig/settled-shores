@@ -255,6 +255,7 @@ func set_survival_mode(enabled: bool) -> void:
 
 func set_terrain_placement_mode(enabled: bool) -> void:
 	terrain_placement_mode = enabled
+	survival_mode = not enabled
 	building_tool.cancel_harvest()
 	building_tool.structure_mode = false
 	building_tool.mode_changed.emit(false, building_tool.get_mode_description())

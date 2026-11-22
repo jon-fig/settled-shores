@@ -54,4 +54,7 @@ func _draw_face(points: PackedVector2Array, normal: Vector3i, shade: float) -> v
 	var uvs := PackedVector2Array([
 		tile.position, tile.position + Vector2(tile.size.x, 0), tile.end, tile.position + Vector2(0, tile.size.y),
 	])
-	draw_polygon(points, PackedColorArray([Color(shade, shade, shade)]), uvs, Blocks.TERRAIN_ATLAS)
+	var tint := Color(shade, shade, shade)
+	if block_id in [Blocks.SAND, Blocks.GRAVEL]:
+		tint *= Blocks.get_color(block_id).lightened(0.22)
+	draw_polygon(points, PackedColorArray([tint]), uvs, Blocks.TERRAIN_ATLAS)

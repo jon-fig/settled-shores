@@ -20,7 +20,8 @@ extends RefCounted
 ## stand in.
 
 const BASE_HEIGHT := 18
-const HILL_HEIGHT := 5.0
+const HILL_HEIGHT := 8.0
+const RIDGE_HEIGHT := 3.0
 const SPAWN_LEVEL := 18
 const FLAT_RADIUS := 8.0
 const FLAT_BLEND := 6.0
@@ -30,7 +31,7 @@ const SPAWN_CLEAR_RADIUS := 9.0
 ## Trunks are kept at least this far apart (Chebyshev) so neighbouring canopies
 ## cannot merge into sealed one-block gaps.
 const MIN_TREE_SPACING := 5
-const GENERATION_VERSION := 2
+const GENERATION_VERSION := 3
 
 ## Tree shapes, chosen deterministically per tree.
 const TREE_OAK := 0
@@ -40,7 +41,7 @@ const TREE_BUSHY := 2
 const DIRS_4 := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 
 ## Fills [param chunks] and returns the player spawn position (feet height).
-static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_z: int) -> Vector3:
+static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_z: int, version := GENERATION_VERSION) -> Vector3:
 	var width := chunks_x * WorldConfig.CHUNK_SIZE
 	var depth := chunks_z * WorldConfig.CHUNK_SIZE
 	var center_x := float(width) * 0.5
@@ -53,6 +54,18 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	noise.fractal_type = FastNoiseLite.FRACTAL_FBM
 	noise.fractal_octaves = 3
 	noise.fractal_gain = 0.5
+	var broad := FastNoiseLite.new()
+	broad.seed = world_seed ^ 0x5f3759df
+	broad.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	broad.frequency = 0.022
+	broad.fractal_type = FastNoiseLite.FRACTAL_FBM
+	broad.fractal_octaves = 2
+	var ridges := FastNoiseLite.new()
+	ridges.seed = world_seed ^ 0x16c23b7
+	ridges.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	ridges.frequency = 0.065
+	ridges.fractal_type = FastNoiseLite.FRACTAL_FBM
+	ridges.fractal_octaves = 2
 
 	var heights := PackedInt32Array()
 	heights.resize(width * depth)
@@ -60,22 +73,88 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	for z in range(depth):
 		for x in range(width):
 			var height := _height_at(noise, x, z, center_x, center_z)
+			if version >= 3:
+				var broad_height := float(BASE_HEIGHT) + broad.get_noise_2d(x, z) * 10.5 + noise.get_noise_2d(x, z) * 3.0 + absf(ridges.get_noise_2d(x, z)) * RIDGE_HEIGHT
+				var distance := Vector2(float(x) - center_x, float(z) - center_z).length()
+				var flatten := 1.0 - clampf((distance - FLAT_RADIUS) / FLAT_BLEND, 0.0, 1.0)
+				height = clampi(roundi(lerpf(broad_height, SPAWN_LEVEL, flatten)), 6, WorldConfig.WORLD_HEIGHT - 12)
 			heights[z * width + x] = height
 			_fill_column(chunks, x, z, height)
 
-	_place_rock_outcrops(chunks, heights, width, depth, center_x, center_z, world_seed)
-	_plant_trees(chunks, heights, width, depth, center_x, center_z, world_seed)
-	_scatter_vegetation(chunks, heights, width, depth, center_x, center_z, world_seed)
+	if version >= 2:
+		_place_rock_outcrops(chunks, heights, width, depth, center_x, center_z, world_seed, version)
+	if version >= 3:
+		_place_water_features(chunks, heights, width, depth, center_x, center_z, world_seed)
+	_plant_trees(chunks, heights, width, depth, center_x, center_z, world_seed, version)
+	if version >= 3:
+		_scatter_vegetation(chunks, heights, width, depth, center_x, center_z, world_seed)
+	else:
+		_scatter_vegetation_legacy(chunks, heights, width, depth, center_x, center_z, world_seed)
 
 	var spawn_x := width / 2
 	var spawn_z := depth / 2
 	var spawn_height := heights[spawn_z * width + spawn_x]
 	return Vector3(float(spawn_x) + 0.5, float(spawn_height) + 1.0, float(spawn_z) + 0.5)
 
+## Seeded shallow basins. Candidate centers are spaced widely enough to avoid
+## puddles; each bowl is carved below its surrounding terrain and receives a
+## sand/gravel bank. The spawn clearing is excluded.
+static func _place_water_features(chunks: Dictionary, heights: PackedInt32Array, width: int, depth: int, cx: float, cz: float, seed: int) -> void:
+	var candidates: Array[Vector2i] = []
+	for gz in range(8, depth - 8, 16):
+		for gx in range(8, width - 8, 16):
+			var x := clampi(gx + int(_hash01(gx, gz, seed + 1201) * 9.0) - 4, 7, width - 8)
+			var z := clampi(gz + int(_hash01(gx + 31, gz + 17, seed + 1207) * 9.0) - 4, 7, depth - 8)
+			if Vector2(float(x) - cx, float(z) - cz).length() < SPAWN_CLEAR_RADIUS + 10.0:
+				continue
+			candidates.append(Vector2i(x, z))
+	if candidates.is_empty():
+		return
+	var guaranteed := int(_hash01(seed, seed + 61, seed + 1231) * candidates.size())
+	for index in range(candidates.size()):
+		var center := candidates[index]
+		if index != guaranteed and _hash01(center.x, center.y, seed + 1213) > 0.38:
+			continue
+		_carve_pond(chunks, heights, width, depth, center.x, center.y, seed)
+
+static func _carve_pond(chunks: Dictionary, heights: PackedInt32Array, width: int, depth: int, x: int, z: int, seed: int) -> void:
+	var radius := 3 + int(_hash01(x + 5, z + 9, seed + 1217) * 3.0)
+	# Keep the waterline just below the candidate ground and shape a shallow
+	# basin around it. Choosing the minimum terrain point here made tall, steep
+	# bowl walls on rolling hills.
+	var water_y: int = heights[z * width + x] - 1
+	if water_y < 6:
+		return
+	for dz in range(-radius - 1, radius + 2):
+		for dx in range(-radius - 1, radius + 2):
+			var px := x + dx
+			var pz := z + dz
+			if px < 1 or pz < 1 or px >= width - 1 or pz >= depth - 1:
+				continue
+			var d2 := dx * dx + dz * dz
+			if d2 <= radius * radius:
+				var ground_y: int = heights[pz * width + px]
+				if ground_y < water_y - 2:
+					for y in range(ground_y + 1, water_y - 2):
+						_set_block(chunks, px, y, pz, Blocks.DIRT)
+				for y in range(water_y - 1, heights[pz * width + px] + 2):
+					_set_block(chunks, px, y, pz, Blocks.AIR)
+				_set_block(chunks, px, water_y - 2, pz, Blocks.GRAVEL if _hash01(px, pz, seed + 1223) < 0.2 else Blocks.DIRT)
+				_set_block(chunks, px, water_y - 1, pz, Blocks.SPRING)
+			elif d2 <= (radius + 1) * (radius + 1):
+				var bank_y: int = heights[pz * width + px]
+				if bank_y < water_y:
+					for y in range(bank_y + 1, water_y + 1):
+						_set_block(chunks, px, y, pz, Blocks.DIRT)
+					bank_y = water_y
+				if _get_block(chunks, px, bank_y, pz) == Blocks.GRASS or bank_y == water_y:
+					_set_block(chunks, px, bank_y, pz, Blocks.SAND if _hash01(px, pz, seed + 1229) < 0.7 else Blocks.GRAVEL)
+
 ## Small coherent deposits on exposed terrain. Candidate cells must sit on a
 ## slope, keeping flat grass readable while making stone discoverable away from
 ## the spawn spring. Every choice is coordinate-hash based.
-static func _place_rock_outcrops(chunks: Dictionary, heights: PackedInt32Array, width: int, depth: int, center_x: float, center_z: float, seed: int) -> void:
+static func _place_rock_outcrops(chunks: Dictionary, heights: PackedInt32Array, width: int, depth: int, center_x: float, center_z: float, seed: int, version: int) -> void:
+	var chance := 0.045 if version == 2 else 0.12
 	for z in range(2, depth - 2):
 		for x in range(2, width - 2):
 			if Vector2(float(x) - center_x, float(z) - center_z).length() < SPAWN_CLEAR_RADIUS + 4.0:
@@ -84,7 +163,7 @@ static func _place_rock_outcrops(chunks: Dictionary, heights: PackedInt32Array, 
 			var high := 0
 			for dir: Vector2i in DIRS_4:
 				high = maxi(high, heights[(z + dir.y) * width + x + dir.x] - top)
-			if high < 2 or _hash01(x + 71, z + 113, seed + 19) > 0.045:
+			if high < 2 or _hash01(x + 71, z + 113, seed + 19) > chance:
 				continue
 			var size := 1 + int(_hash01(x + 17, z + 29, seed + 23) * 3.0)
 			for i in range(size):
@@ -124,7 +203,8 @@ static func _plant_trees(
 	depth: int,
 	center_x: float,
 	center_z: float,
-	world_seed: int
+	world_seed: int,
+	version: int
 ) -> void:
 	var planted: Array[Vector2i] = []
 	var volumes: Array[AABB] = []
@@ -138,8 +218,12 @@ static func _plant_trees(
 				continue
 			if _too_close(planted, x, z):
 				continue
+			if version >= 3 and not _gentle_site(heights, width, depth, x, z):
+				continue
 
 			var base_y: int = heights[z * width + x]
+			if version >= 3 and _get_block(chunks, x, base_y, z) != Blocks.GRASS:
+				continue
 			# Height of the ground where the trunk stands; canopies may overhang
 			# steeper neighbours, which the sealing pass below handles.
 			var variant := int(_hash01(x + 101, z + 211, world_seed) * 3.0)
@@ -159,7 +243,7 @@ static func _plant_trees(
 	# Small worlds (and unlucky seeds) can have every candidate inside the clear
 	# spawn area. Guarantee at least one tree so the biome never generates bare.
 	if planted.is_empty():
-		var fallback := _plant_fallback_tree(chunks, heights, width, depth, center_x, center_z, world_seed)
+		var fallback := _plant_fallback_tree(chunks, heights, width, depth, center_x, center_z, world_seed, version)
 		if fallback.has_volume():
 			volumes.append(fallback)
 
@@ -174,7 +258,8 @@ static func _plant_fallback_tree(
 	depth: int,
 	center_x: float,
 	center_z: float,
-	world_seed: int
+	world_seed: int,
+	version: int
 ) -> AABB:
 	var best := Vector2i(-1, -1)
 	var best_score := -1.0
@@ -184,6 +269,8 @@ static func _plant_fallback_tree(
 			if distance < FLAT_RADIUS + 1.0:
 				continue
 			var base_y: int = heights[z * width + x]
+			if version >= 3 and (_get_block(chunks, x, base_y, z) != Blocks.GRASS or not _gentle_site(heights, width, depth, x, z)):
+				continue
 			if base_y + 11 >= WorldConfig.WORLD_HEIGHT:
 				continue
 			var score := _hash01(x + 3, z + 5, world_seed)
@@ -201,6 +288,13 @@ static func _too_close(planted: Array[Vector2i], x: int, z: int) -> bool:
 		if maxi(absi(x - other.x), absi(z - other.y)) < MIN_TREE_SPACING:
 			return true
 	return false
+
+static func _gentle_site(heights: PackedInt32Array, width: int, depth: int, x: int, z: int) -> bool:
+	var base: int = heights[z * width + x]
+	for dir: Vector2i in DIRS_4:
+		if abs(heights[(z + dir.y) * width + x + dir.x] - base) > 1:
+			return false
+	return true
 
 static func _tree_volume(x: int, base_y: int, z: int, trunk_height: int) -> AABB:
 	# Canopy max radius 2 plus a lean/prune margin, widened by one cell so the
@@ -362,7 +456,39 @@ static func _scatter_vegetation(
 			var y := top + 1
 			if y + 1 >= WorldConfig.WORLD_HEIGHT:
 				continue
+			if _get_block(chunks, x, top, z) != Blocks.GRASS:
+				continue
 			if _get_block(chunks, x, y, z) != Blocks.AIR:
+				continue
+			var roll := _hash01(x * 3 + 7, z * 5 + 13, world_seed + 5)
+			var distance := Vector2(float(x) - center_x, float(z) - center_z).length()
+			var slope := 0
+			for dir: Vector2i in DIRS_4:
+				var nx := clampi(x + dir.x, 0, width - 1)
+				var nz := clampi(z + dir.y, 0, depth - 1)
+				slope = maxi(slope, absi(top - heights[nz * width + nx]))
+			var shore := _near_water(chunks, x, top, z)
+			var density := 0.28 if shore else (0.55 if slope >= 3 else (1.12 if slope <= 1 else 0.8))
+			if roll < WorldConfig.BUSH_CHANCE * density and distance > SPAWN_CLEAR_RADIUS:
+				_set_block(chunks, x, y, z, Blocks.BUSH)
+			elif roll < (WorldConfig.BUSH_CHANCE + WorldConfig.FLOWER_CHANCE) * density:
+				var pick := _hash01(x + 3, z + 9, world_seed + 1)
+				if pick < 0.4:
+					_set_block(chunks, x, y, z, Blocks.FLOWER_RED)
+				elif pick < 0.75:
+					_set_block(chunks, x, y, z, Blocks.FLOWER_YELLOW)
+				else:
+					_set_block(chunks, x, y, z, Blocks.FLOWER_BLUE)
+			elif roll < (WorldConfig.BUSH_CHANCE + WorldConfig.FLOWER_CHANCE + WorldConfig.GRASS_CHANCE) * density:
+				_set_block(chunks, x, y, z, Blocks.TALL_GRASS)
+
+## Kept byte-for-byte in behavior for version 1 and 2 save regeneration.
+static func _scatter_vegetation_legacy(chunks: Dictionary, heights: PackedInt32Array, width: int, depth: int, center_x: float, center_z: float, world_seed: int) -> void:
+	for z in range(depth):
+		for x in range(width):
+			var top: int = heights[z * width + x]
+			var y := top + 1
+			if y + 1 >= WorldConfig.WORLD_HEIGHT or _get_block(chunks, x, y, z) != Blocks.AIR:
 				continue
 			var roll := _hash01(x * 3 + 7, z * 5 + 13, world_seed + 5)
 			var distance := Vector2(float(x) - center_x, float(z) - center_z).length()
@@ -378,6 +504,14 @@ static func _scatter_vegetation(
 					_set_block(chunks, x, y, z, Blocks.FLOWER_BLUE)
 			elif roll < WorldConfig.BUSH_CHANCE + WorldConfig.FLOWER_CHANCE + WorldConfig.GRASS_CHANCE:
 				_set_block(chunks, x, y, z, Blocks.TALL_GRASS)
+
+static func _near_water(chunks: Dictionary, x: int, y: int, z: int) -> bool:
+	for dz in range(-2, 3):
+		for dx in range(-2, 3):
+			for dy in range(-2, 2):
+				if _get_block(chunks, x + dx, y + dy, z + dz) == Blocks.SPRING:
+					return true
+	return false
 
 # ---------------------------------------------------------------------------
 # Helpers

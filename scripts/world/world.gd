@@ -198,7 +198,7 @@ func generate(
 			var chunk_pos := Vector2i(cx, cz)
 			chunks[chunk_pos] = Chunk.new(chunk_pos)
 
-	spawn_position = WorldGenerator.generate(chunks, world_seed, chunks_x, chunks_z)
+	spawn_position = WorldGenerator.generate(chunks, world_seed, chunks_x, chunks_z, generation_version)
 
 	# Terrain generation is not a player edit: chunks start unmodified so saves
 	# only contain real edits.

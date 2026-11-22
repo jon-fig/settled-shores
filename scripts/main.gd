@@ -132,8 +132,9 @@ func start_new_game(
 			world.world_seed, world.chunks_x, world.chunks_z,
 		], "success")
 	else:
+		world.generation_version = WorldGenerator.GENERATION_VERSION
 		_populate_new_world(seed_value, preset_key)
-		_finish_start("Hold left click on a trunk for logs. Press I to craft or switch to creative.", "info", 6.0)
+		_finish_start("Hold left click on a trunk for logs. Press I to open inventory and craft.", "info", 6.0)
 
 ## Interactive entry point: generation data is created immediately, then chunk
 ## meshes and collision are committed in small slices with a progress overlay.
@@ -168,7 +169,7 @@ func start_new_game_prepared(
 		if world == null or not is_instance_valid(world):
 			return
 		npc_manager.spawn_default_villagers()
-		_finish_start("Hold left click on a trunk for logs. Press I to craft or switch to creative.", "info", 6.0)
+		_finish_start("Hold left click on a trunk for logs. Press I to open inventory and craft.", "info", 6.0)
 
 ## Shared session construction: teardown, nodes, HUD bindings and the NPC manager.
 func _create_session() -> bool:
@@ -204,6 +205,7 @@ func _populate_new_world(seed_value: int, preset_key: String) -> void:
 
 ## Generates deterministic voxel data without committing any chunk geometry.
 func _populate_new_world_data(seed_value: int, preset_key: String) -> void:
+	world.generation_version = WorldGenerator.GENERATION_VERSION
 	var dims := WorldConfig.preset_chunks(preset_key)
 	world.generate(seed_value, dims.x, dims.y, false)
 	world.establish_spring()
@@ -652,34 +654,20 @@ func _process(delta: float) -> void:
 	if player == null or not player.is_controlling() or npc_manager == null:
 		hud.set_interaction_prompt("")
 		return
-	if _aimed_workbench() != null:
-		hud.set_interaction_prompt("E — Use crafting table")
-		return
 	var nearest := npc_manager.find_nearest(player.global_position, INTERACT_RANGE)
 	hud.set_interaction_prompt("" if nearest == null else "E — Talk to %s" % nearest.display_name)
 
-func _aimed_workbench() -> Variant:
-	var camera := player.camera
-	var hit := world.raycast_blocks(camera.global_position, -camera.global_basis.z, HarvestAction.WORKBENCH_REACH)
-	if not hit.is_empty() and world.get_block(hit.position) == Blocks.CRAFTING_TABLE:
-		return hit.position
-	return null
-
-func _open_inventory(station: Variant = null) -> void:
+func _open_inventory() -> void:
 	player.set_controls_enabled(false)
 	player.set_mouse_captured(false)
 	hud.set_paused(false)
 	hud.set_interaction_prompt("")
 	hud.hide()
-	inventory_ui.open(player, world, station)
+	inventory_ui.open(player, world)
 
 ## An aimed workbench takes precedence over nearby villager dialogue.
 func _try_interact() -> void:
 	if npc_manager == null or player == null or not player.is_controlling():
-		return
-	var station: Variant = _aimed_workbench()
-	if station != null:
-		_open_inventory(station)
 		return
 	var nearest := npc_manager.find_nearest(player.global_position, INTERACT_RANGE)
 	if nearest == null:

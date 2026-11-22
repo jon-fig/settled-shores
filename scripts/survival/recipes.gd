@@ -7,11 +7,10 @@ enum Access { PERSONAL, WORKBENCH, NPC_FIELD }
 const DEFINITIONS := {
 	"plank": {"cost": {"log": 1}, "yield": 4},
 	"stick": {"cost": {"plank": 2}, "yield": 4},
-	"crafting_table": {"cost": {"plank": 4}, "yield": 1},
-	"wooden_axe": {"station": "workbench", "cost": {"plank": 3, "stick": 2}, "yield": 1},
-	"wooden_pickaxe": {"station": "workbench", "cost": {"plank": 3, "stick": 2}, "yield": 1},
-	"stone_axe": {"station": "workbench", "cost": {"stone": 3, "stick": 2}, "yield": 1},
-	"stone_pickaxe": {"station": "workbench", "cost": {"stone": 3, "stick": 2}, "yield": 1},
+	"wooden_axe": {"cost": {"plank": 3, "stick": 2}, "yield": 1},
+	"wooden_pickaxe": {"cost": {"plank": 3, "stick": 2}, "yield": 1},
+	"stone_axe": {"cost": {"stone": 3, "stick": 2}, "yield": 1},
+	"stone_pickaxe": {"cost": {"stone": 3, "stick": 2}, "yield": 1},
 }
 const MAX_BATCH := 32
 
@@ -34,8 +33,6 @@ static func preview(bag: Inventory, recipe: String, batches: Variant = 1, access
 			missing[id] = shortfall
 	var output := int(definition["yield"]) * int(batches)
 	var error := bag.can_exchange(cost, {recipe: output})
-	if requires_workbench(recipe) and access == Access.PERSONAL:
-		error = "Use a crafting table to make this recipe."
 	return {"ok": error == "", "error": error, "missing": missing, "cost": cost, "output": output}
 
 static func requires_workbench(recipe: String) -> bool:

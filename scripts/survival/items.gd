@@ -14,10 +14,14 @@ const DEFINITIONS := {
 	"food": {"name": "Wild berries", "category": "food", "stack": 12, "recovery": 45.0},
 	"water": {"name": "Full water flask", "category": "drink", "stack": 1, "recovery": 55.0},
 	"empty_flask": {"name": "Empty water flask", "category": "container", "stack": 1},
+	# Kept so older inventories and placed legacy tables still load. It is no
+	# longer craftable and tables no longer unlock recipes.
+	"crafting_table": {"name": "Crafting table (legacy)", "category": "station", "stack": 8, "block": Blocks.CRAFTING_TABLE},
 	"dirt": {"name": "Dirt", "category": "block", "stack": 32, "block": Blocks.DIRT},
 	"leaves": {"name": "Leaves", "category": "block", "stack": 32, "block": Blocks.LEAVES},
-	"crafting_table": {"name": "Crafting table", "category": "station", "stack": 8, "block": Blocks.CRAFTING_TABLE},
 	"cobblestone": {"name": "Cobblestone", "category": "block", "stack": 32, "block": Blocks.COBBLESTONE},
+	"sand": {"name": "Sand", "category": "block", "stack": 32, "block": Blocks.SAND},
+	"gravel": {"name": "Gravel", "category": "block", "stack": 32, "block": Blocks.GRAVEL},
 }
 
 const HARVEST := {
@@ -27,9 +31,12 @@ const HARVEST := {
 	Blocks.LEAVES: {"item": "leaves", "seconds": 0.25},
 	Blocks.DIRT: {"item": "dirt", "seconds": 0.45},
 	Blocks.GRASS: {"item": "dirt", "seconds": 0.45},
-	Blocks.CRAFTING_TABLE: {"item": "crafting_table", "seconds": 0.8, "tool": "axe"},
+	# Legacy tables can be removed from old worlds, but never return a crafting-table item.
+	Blocks.CRAFTING_TABLE: {"seconds": 0.8, "tool": "axe"},
 	Blocks.PLANKS: {"item": "plank", "seconds": 0.6, "tool": "axe"},
 	Blocks.COBBLESTONE: {"item": "cobblestone", "seconds": 1.2, "tool": "pickaxe", "required": true}, Blocks.TALL_GRASS: {"seconds": 0.15},
+	Blocks.SAND: {"item": "sand", "seconds": 0.45},
+	Blocks.GRAVEL: {"item": "gravel", "seconds": 0.65, "tool": "pickaxe"},
 	Blocks.FLOWER_RED: {"seconds": 0.15}, Blocks.FLOWER_BLUE: {"seconds": 0.15},
 	Blocks.FLOWER_YELLOW: {"seconds": 0.15},
 }
@@ -38,8 +45,6 @@ static func placeable_block(id: String) -> int:
 	return int(DEFINITIONS.get(id, {}).get("block", Blocks.AIR))
 
 static func description(id: String) -> String:
-	if id == "crafting_table":
-		return "Place it, then look at it and press E to craft tools."
 	var item: Dictionary = DEFINITIONS.get(id, {})
 	match item.get("category", ""):
 		"tool":
@@ -49,7 +54,7 @@ static func description(id: String) -> String:
 		"drink":
 			return "Restores hydration and returns an empty flask."
 		"container":
-			return "Refill this flask beside the village spring."
+			return "Refill this flask beside a reachable water source."
 	if item.has("block"):
 		return "Select its hotbar slot and right-click to place."
 	return "Ingredient for crafting."
