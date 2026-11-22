@@ -216,13 +216,21 @@ func _villager_checks(tf: TestFramework, main) -> void:
 
 	var villager = manager.npcs[0]
 	var start_position: Vector3 = villager.global_position
+	var previous_position := start_position
+	var backward_steps := 0
 	for _frame in range(240):
 		await get_tree().physics_frame
+		var step: Vector3 = villager.global_position - previous_position
+		step.y = 0.0
+		if villager.is_walking() and step.dot(villager.basis.z) > 0.008:
+			backward_steps += 1
+		previous_position = villager.global_position
 
 	tf.check(
 		villager.global_position.distance_to(start_position) > 0.4,
 		"villager walked under real physics"
 	)
+	tf.equal(backward_steps, 0, "walking villagers face their actual direction of travel through turns")
 	tf.check(
 		not PlayerSafety.is_body_blocked(main.world, villager.global_position, Villager.BODY_SIZE),
 		"villager did not clip into terrain"

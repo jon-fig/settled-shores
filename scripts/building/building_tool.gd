@@ -34,6 +34,8 @@ var structure_rotation := 0
 var template_id := StructureLibrary.SHELTER_ID
 
 var _highlight: MeshInstance3D = null
+var _fracture: MeshInstance3D
+var _fracture_ink: StandardMaterial3D
 var _preview: MeshInstance3D = null
 var _preview_valid := false
 var _preview_origin := Vector3i.ZERO
@@ -122,6 +124,20 @@ func _update_highlight(hit: Dictionary) -> void:
 	_preview.visible = false
 	_highlight.visible = true
 	_highlight.global_position = Vector3(hit["position"])
+	var normal: Vector3i = hit.normal
+	if not work.active or hit.position != work.cell or not Blocks.is_solid(work.block) or normal == Vector3i.ZERO:
+		_fracture.hide()
+		return
+	contact_face = normal
+	var elapsed := work.duration - work.remaining
+	var first_crack := minf(Viewmodel.IMPACT_TIME, work.duration / 6.0)
+	_fracture.visible = elapsed >= first_crack
+	if _fracture.visible:
+		var progress := (elapsed - first_crack) / (work.duration - first_crack)
+		var stage := clampi(floori(progress * 5.0), 0, 4)
+		_fracture_ink.uv1_offset.x = stage / 5.0
+		_fracture.position = Vector3.ONE * 0.5 + Vector3(normal) * 0.502
+		_fracture.basis = Basis.looking_at(-Vector3(normal), Vector3.BACK if normal.y != 0 else Vector3.UP)
 
 func _update_preview(hit: Dictionary) -> void:
 	if _highlight == null or _preview == null:
@@ -183,6 +199,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed and player.rest_remaining <= 0.0:
+				_swing()
 				var hit := _current_target()
 				if not hit.is_empty():
 					contact_face = hit.normal
@@ -231,24 +248,26 @@ func _unhandled_input(event: InputEvent) -> void:
 					get_viewport().set_input_as_handled()
 
 func _break_block() -> void:
+	_swing()
 	var hit := _current_target()
 	if hit.is_empty():
 		return
 	world.remove_block(hit["position"])
-	_swing()
 
 func _use_active_item() -> void:
 	var bag: Inventory = player.survival.inventory
 	var error := ""
 	var message := ""
-	match bag.active_item():
+	var item := bag.active_item()
+	var category: String = Items.DEFINITIONS.get(item, {}).get("category", "")
+	match category:
 		"food":
 			error = player.survival.recover("eat", bag.selected_slot)
-			message = "Ate wild berries."
-		"water":
+			message = "Ate %s." % Items.label(item).to_lower()
+		"drink":
 			error = player.survival.recover("drink", bag.selected_slot)
-			message = "Drank water."
-		"empty_flask":
+			message = "Drank from the %s." % Items.label(item).to_lower()
+		"container":
 			error = HarvestAction.refill(world, bag, player.get_camera().global_position, bag.selected_slot)
 			message = "Flask filled."
 		_:
@@ -256,7 +275,7 @@ func _use_active_item() -> void:
 			return
 	if error == "":
 		cancel_harvest()
-		player.viewmodel.play_swing("use")
+		player.viewmodel.play_consumption(item, bag.selected_slot, {"food": "eat", "drink": "drink"}.get(category, "use"))
 	feedback.emit(error if error != "" else message)
 
 func _place_block() -> void:
@@ -264,7 +283,7 @@ func _place_block() -> void:
 	if hit.is_empty():
 		return
 	var target: Vector3i = hit["position"] + hit["normal"]
-	if not world.is_inside(target) or world.get_block(target) != Blocks.AIR:
+	if world.drops.has(target) or not world.is_inside(target) or world.get_block(target) != Blocks.AIR:
 		return
 	if world.block_intersects_aabb(target, _player_avoid_box()):
 		feedback.emit("You cannot place a block inside yourself.")
@@ -300,22 +319,31 @@ func hide_target() -> void:
 
 func cancel_harvest() -> void:
 	work.active = false
+	if is_instance_valid(_fracture):
+		_fracture.visible = false
+
+var pickup_delay := 0.0
 
 func _physics_process(delta: float) -> void:
+	if _is_active() and player.survival_mode:
+		pickup_delay -= delta
+		if pickup_delay <= 0:
+			pickup_delay = 0.15
+			world.collect_near(player.global_position, player.survival.inventory)
 	if not work.active:
 		return
 	if not _is_active() or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or _current_target().get("position") != work.cell:
 		cancel_harvest()
 		return
 	var before := work.duration - work.remaining
-	var result := work.advance(world, player.survival.inventory, player.get_camera().global_position, delta)
+	var result := work.advance(world, player.survival.inventory, player.get_camera().global_position, delta, true)
 	if result.status == "running":
 		var after := work.duration - work.remaining
 		if floori(before / Viewmodel.HARVEST_PERIOD + 0.5) != floori(after / Viewmodel.HARVEST_PERIOD + 0.5):
 			_burst(3)
 	elif result.status == "completed":
 		_burst(8)
-		feedback.emit("Collected %s." % Items.label(result.item) if result.item != "" else "Cleared block.")
+		feedback.emit("Dropped %s." % Items.label(result.item) if result.item != "" else "Cleared block.")
 	elif result.status == "failed":
 		feedback.emit(result.reason)
 
@@ -387,6 +415,19 @@ func _build_visual_helpers() -> void:
 
 	_highlight = MeshInstance3D.new()
 	_highlight.name = "BlockHighlight"
+	_fracture = MeshInstance3D.new()
+	_fracture.name = "Fracture"
+	_fracture.mesh = QuadMesh.new()
+	_fracture_ink = StandardMaterial3D.new()
+	_fracture_ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_fracture_ink.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	_fracture_ink.albedo_texture = preload("res://assets/blocks/fractures.png")
+	_fracture_ink.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	_fracture_ink.uv1_scale = Vector3(0.2, 1, 1)
+	_fracture.material_override = _fracture_ink
+	_fracture.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_fracture.visible = false
+	_highlight.add_child(_fracture)
 	_highlight.mesh = _build_outline_mesh()
 	_highlight.material_override = _make_outline_material()
 	_highlight.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

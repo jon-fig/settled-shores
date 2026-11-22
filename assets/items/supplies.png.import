@@ -1,0 +1,14 @@
+[remap]
+
+importer="image"
+type="Image"
+uid="uid://cbnl21cmjgum2"
+path="res://.godot/imported/supplies.png-245f67dcbd5bba85cbff1da4e47b1f59.image"
+
+[deps]
+
+source_file="res://assets/items/supplies.png"
+dest_files=["res://.godot/imported/supplies.png-245f67dcbd5bba85cbff1da4e47b1f59.image"]
+
+[params]
+

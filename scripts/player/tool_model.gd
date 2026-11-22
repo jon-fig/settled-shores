@@ -1,34 +1,69 @@
-extends Node3D
-## Both owners supply their own box factory so world and overlay depth stay independent.
-var head: MeshInstance3D
-var tip: MeshInstance3D
-var edge: MeshInstance3D
+extends MeshInstance3D
+## The hotbar and the two 3D owners use the same 16px sprite. Only exposed
+## faces of the extruded pixels are emitted, in a single cached mesh per item.
 
-func build(make_box: Callable) -> void:
-	make_box.call(Vector3(0.055, 0.53, 0.055), Vector3(0,0.14,0), Color(0.39,0.25,0.14), self)
-	head = make_box.call(Vector3.ONE, Vector3(0,0.37,0), Color.WHITE, self)
-	tip = make_box.call(Vector3(0.11,0.055,0.07), Vector3(0.18,0.34,0), Color(0.44,0.32,0.22), self)
-	tip.rotation.z = -0.52
-	edge = make_box.call(Vector3.ONE, Vector3.ZERO, Color.WHITE, self)
+const SHEET: Image = preload("res://assets/items/tools.png")
+const SPRITE_CELLS := {
+	"wooden_axe": Vector2i(0, 0), "wooden_pickaxe": Vector2i(1, 0),
+	"stone_axe": Vector2i(0, 1), "stone_pickaxe": Vector2i(1, 1),
+}
+const SUPPLIES: Image = preload("res://assets/items/supplies.png")
+const CONSUMABLE_CELLS := {"food": 1, "water": 2, "empty_flask": 3}
+const PIXEL := 0.036
+static var _icons: Dictionary = {}
+static var _meshes: Dictionary = {}
+static var _world_material: StandardMaterial3D
+
+func _init() -> void:
+	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if _world_material == null:
+		_world_material = StandardMaterial3D.new()
+		_world_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_world_material.vertex_color_use_as_albedo = true
+	material_override = _world_material
+
+static func _sprite(id: String) -> Image:
+	if id == "stick":
+		return SUPPLIES.get_region(Rect2i(0, 0, 16, 16))
+	if CONSUMABLE_CELLS.has(id):
+		return SUPPLIES.get_region(Rect2i(int(CONSUMABLE_CELLS[id]) * 16, 0, 16, 16))
+	return SHEET.get_region(Rect2i(Vector2i(SPRITE_CELLS[id]) * 16, Vector2i(16, 16)))
+
+static func icon(id: String) -> Texture2D:
+	if not _icons.has(id):
+		_icons[id] = ImageTexture.create_from_image(_sprite(id))
+	return _icons[id]
 
 func equip(id: String) -> void:
-	visible = id != ""
-	if id == "":
+	visible = SPRITE_CELLS.has(id) or CONSUMABLE_CELLS.has(id)
+	if not visible:
+		mesh = null
 		return
-	var pick: bool = Items.DEFINITIONS[id].kind == "pickaxe"
-	var color := Color(0.49,0.54,0.56) if id.begins_with("stone_") else Color(0.67,0.47,0.28)
-	tip.visible = pick
-	_tint(head, color)
-	_tint(tip, color)
-	_tint(edge, color.lightened(0.20))
-	head.scale = Vector3(0.32,0.07,0.08) if pick else Vector3(0.16,0.13,0.08)
-	edge.scale = Vector3(0.10,0.055,0.065) if pick else Vector3(0.10,0.21,0.065)
-	edge.position = Vector3(-0.19,0.345,0) if pick else Vector3(-0.095,0.35,0)
-	edge.rotation.z = 0.45 if pick else -0.23
+	if not _meshes.has(id):
+		# Both sprites share the same diagonal handle; the grip sits on it.
+		_meshes[id] = _extrude(_sprite(id), Vector2(11.0, 12.0))
+	mesh = _meshes[id]
 
-func _tint(part: MeshInstance3D, color: Color) -> void:
-	var material := part.material_override
-	if material is ShaderMaterial:
-		material.set_shader_parameter("tint", color)
-	else:
-		(material as StandardMaterial3D).albedo_color = color
+static func _extrude(sprite: Image, grip: Vector2) -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bounds := Rect2i(Vector2i.ZERO, sprite.get_size())
+	for y in range(bounds.size.y):
+		for x in range(bounds.size.x):
+			var color := sprite.get_pixel(x, y)
+			if color.a < 0.5:
+				continue
+			var origin := Vector3(x - grip.x, grip.y - y - 1.0, -1.0)
+			for face: Dictionary in ChunkMesher.FACES:
+				var normal: Vector3i = face.normal
+				var neighbour := Vector2i(x + normal.x, y - normal.y)
+				if normal.z == 0 and bounds.has_point(neighbour) and sprite.get_pixelv(neighbour).a > 0.5:
+					continue
+				var value := 1.0 if normal.z != 0 else (0.91 if normal.y > 0 else 0.73)
+				var face_color := color.darkened(1.0 - value)
+				for index: int in ChunkMesher.QUAD_ORDER:
+					var corner: Vector3 = face.corners[index]
+					surface.set_color(face_color)
+					surface.set_normal(Vector3(normal))
+					surface.add_vertex((origin + corner * Vector3(1, 1, 1.6)) * PIXEL)
+	return surface.commit()

@@ -214,6 +214,13 @@ func exchange_with_edit(cost: Dictionary, gain: Dictionary, edit: Callable, debi
 	changed.emit()
 	return ""
 
+func space_for(id: String) -> int:
+	var available := 0
+	for slot: Dictionary in _slots:
+		if slot.is_empty() or slot.item == id:
+			available += int(Items.DEFINITIONS[id].stack) - int(slot.get("count", 0))
+	return available
+
 func can_exchange(cost: Dictionary, gain: Dictionary) -> String:
 	return String(_plan(cost, gain).error)
 

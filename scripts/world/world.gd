@@ -65,6 +65,8 @@ func _ensure_environment() -> void:
 		_material = StandardMaterial3D.new()
 		_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		_material.vertex_color_use_as_albedo = true
+		_material.albedo_texture = Blocks.TERRAIN_ATLAS
+		_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
 		_material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 		# Double-sided: internal faces are already culled by the mesher, and
 		# disabling back-face culling removes hairline sky slivers where a top
@@ -88,10 +90,8 @@ func _ensure_environment() -> void:
 		_sun = DirectionalLight3D.new()
 		_sun.name = "Sun"
 		_sun.rotation_degrees = Vector3(-52.0, 38.0, 0.0)
-		_sun.light_energy = 0.55
-		_sun.light_color = Color(1.0, 0.96, 0.88)
 		_sun.shadow_enabled = false
-		_sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
+		_sun.sky_mode = DirectionalLight3D.SKY_MODE_SKY_ONLY
 		add_child(_sun)
 
 	_apply_visuals()
@@ -146,9 +146,13 @@ func update_daylight() -> void:
 		var sky := env.sky.sky_material as ProceduralSkyMaterial
 		sky.sky_top_color = Color(0.025, 0.04, 0.10).lerp(Color(0.25, 0.45, 0.78), light)
 		sky.sky_horizon_color = horizon
-		sky.ground_horizon_color = horizon.darkened(0.18)
+		sky.ground_horizon_color = horizon
 	_sun.rotation.x = -angle
-	_sun.light_energy = 0.55 * light
+	# The unshaded world takes its daylight tint below. Keep the visible disk
+	# luminous against the horizon even when the surrounding ground is dim.
+	_sun.visible = _enhanced_visuals and sin(angle) > -0.04
+	_sun.light_color = Color("#ffc382").lerp(Color("#fff2ce"), light)
+	_sun.light_energy = 1.25
 	# One shared unshaded material tints all terrain, including flat-sky mode.
 	_material.albedo_color = Color(0.52, 0.56, 0.68).lerp(Color.WHITE, light)
 
@@ -204,8 +208,80 @@ func generate(
 	if p_rebuild:
 		rebuild_all()
 
-## Drops all chunk data and rendering nodes.
+const DROP_LIMIT := 256
+var drops := {}
+var _drop_meshes := {}
+
+func drop_landing(cell: Vector3i, item: String) -> Vector3i:
+	while cell.y > 0 and get_block(cell + Vector3i.DOWN) == Blocks.AIR:
+		var below := cell + Vector3i.DOWN
+		if drops.has(below):
+			var pile: Node = drops[below]
+			if pile.get_meta("item") == item and pile.get_meta("count") < Items.DEFINITIONS[item].stack:
+				return below
+			break
+		cell = below
+	return cell
+
+func spawn_drop(cell: Vector3i, id: String, count := 1) -> void:
+	if drops.has(cell):
+		var existing: Node = drops[cell]
+		existing.set_meta("count", int(existing.get_meta("count")) + count)
+		return
+	var node := MeshInstance3D.new()
+	if not _drop_meshes.has(id):
+		var cube := BoxMesh.new()
+		cube.size = Vector3.ONE * 0.28
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Blocks.get_color(Items.placeable_block(id)) if id != "food" else Color.DARK_RED
+		cube.material = mat
+		_drop_meshes[id] = cube
+	node.mesh = _drop_meshes[id]
+	node.position = Vector3(cell) + Vector3(0.5, 0.22, 0.5)
+	node.set_meta("item", id)
+	node.set_meta("count", count)
+	add_child(node)
+	drops[cell] = node
+	if not is_inside_tree():
+		return
+	node.scale = Vector3.ONE * 0.1
+	node.create_tween().tween_property(node, "scale", Vector3.ONE, 0.15)
+
+func collect_near(feet: Vector3, bag: Inventory) -> void:
+	if drops.is_empty():
+		return
+	var origin := Vector3i(feet.floor())
+	for x in range(-1, 2):
+		for z in range(-1, 2):
+			for y in range(-1, 3):
+				var cell := origin + Vector3i(x, y, z)
+				var node: MeshInstance3D = drops.get(cell)
+				if node == null or node.scale.x < 0.99 or node.position.distance_to(feet + Vector3.UP * 0.6) > 1.55:
+					continue
+				var id: String = node.get_meta("item")
+				var count := int(node.get_meta("count"))
+				var amount := mini(count, bag.space_for(id))
+				if amount > 0:
+					bag.exchange_with_edit({}, {id: amount}, _take_drop.bind(cell, count - amount))
+
+func _take_drop(cell: Vector3i, remaining: int) -> bool:
+	var node: Node3D = drops[cell]
+	if remaining > 0:
+		node.set_meta("count", remaining)
+	else:
+		drops.erase(cell)
+		if is_inside_tree():
+			var tween := node.create_tween()
+			tween.tween_property(node, "scale", Vector3.ONE * 0.01, 0.10)
+			tween.tween_callback(node.queue_free)
+		else:
+			node.free()
+	return true
+
 func clear() -> void:
+	for node: Node in drops.values():
+		_destroy_node(node)
+	drops.clear()
 	cancel_preparation()
 	for node: Node in chunk_nodes.values():
 		_destroy_node(node)
@@ -310,6 +386,8 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 	for edit: Dictionary in edits:
 		var world_pos: Vector3i = edit.get("position", Vector3i.ZERO)
 		var block_id := int(edit.get("block", Blocks.AIR))
+		if block_id != Blocks.AIR and drops.has(world_pos):
+			return false
 		if not is_inside(world_pos) or not Blocks.is_valid(block_id):
 			return false
 		var chunk_pos := WorldConfig.world_to_chunk(world_pos)
@@ -639,6 +717,9 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 	var payload := SaveManager.build_payload(
 		world_seed, chunks_x, chunks_z, spawn_position, player_position, player_look, chunks
 	)
+	payload.ground_items = []
+	for cell: Vector3i in drops:
+		payload.ground_items.append([cell.x, cell.y, cell.z, drops[cell].get_meta("item"), drops[cell].get_meta("count")])
 	payload.clock = clock.save_data()
 	var player_state := actor if actor != null else SurvivalState.new(Inventory.PLAYER_CAPACITY)
 	if player_state.inventory.capacity != Inventory.PLAYER_CAPACITY:
@@ -679,6 +760,25 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 		if chunk_index.y < 0 or chunk_index.y >= int(payload["chunks_z"]):
 			return "save contains a chunk outside the world"
 
+	var saved_drops := {}
+	var rows: Variant = payload.get("ground_items", [])
+	if not rows is Array or rows.size() > DROP_LIMIT:
+		return "invalid ground items"
+	for row: Variant in rows:
+		if not row is Array or row.size() not in [4, 5] or not Items.DEFINITIONS.has(row[3]):
+			return "invalid ground item"
+		if not Items.whole(row[0], 0, int(payload.chunks_x) * CHUNK_SIZE - 1) or not Items.whole(row[2], 0, int(payload.chunks_z) * CHUNK_SIZE - 1) or not Items.whole(row[1], 0, WorldConfig.WORLD_HEIGHT - 1):
+			return "invalid ground item position"
+		var location := Vector3i(row[0], row[1], row[2])
+		if saved_drops.has(location):
+			return "duplicate ground item"
+		var quantity: Variant = row[4] if row.size() == 5 else 1
+		if not Items.whole(quantity, 1, Items.DEFINITIONS[row[3]].stack):
+			return "invalid ground item count"
+		var terrain: PackedByteArray = loaded.get(WorldConfig.world_to_chunk(location), PackedByteArray())
+		if terrain.is_empty() or terrain[WorldConfig.chunk_index(WorldConfig.local_from_world(location))] != Blocks.AIR:
+			return "ground item intersects terrain"
+		saved_drops[location] = [row[3], int(quantity)]
 	var protected_cells := {}
 	for coords: Array in payload.get("placed_resources", []):
 		var cell := Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
@@ -706,6 +806,8 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 					protected_cells[WorldConfig.chunk_origin(chunk_pos) + local] = true
 		chunk.replace_all(loaded[chunk_pos])
 
+	for location: Vector3i in saved_drops:
+		spawn_drop(location, saved_drops[location][0], saved_drops[location][1])
 	placed_resources = protected_cells
 	clock = SimulationClock.new()
 	if int(payload.format_version) >= 3:

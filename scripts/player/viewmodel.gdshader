@@ -1,7 +1,7 @@
 shader_type spatial;
 render_mode unshaded, shadows_disabled;
 
-uniform vec4 tint : source_color = vec4(1.0);
+uniform sampler2D albedo : source_color, hint_default_white, filter_nearest, repeat_disable;
 
 void vertex() {
 	POSITION = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
@@ -10,5 +10,5 @@ void vertex() {
 }
 
 void fragment() {
-	ALBEDO = tint.rgb;
+	ALBEDO = COLOR.rgb * texture(albedo, UV).rgb;
 }

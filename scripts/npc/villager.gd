@@ -26,6 +26,7 @@ const STATE_BLOCKED := 3
 const STATE_NAMES := ["idle", "wandering", "interacting", "blocked"]
 
 const SPEED := 2.4
+const TURN_SPEED := 12.0
 const GRAVITY := 24.0
 const STEP_JUMP_VELOCITY := 8.0
 const WAYPOINT_RADIUS := 0.30
@@ -67,7 +68,7 @@ var _rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	_ensure_model()
-	model.set_appearance(appearance)
+	model.set_appearance(appearance, npc_id)
 	model.set_name_text(display_name)
 
 ## Called by [NpcManager] right after the node enters the scene.
@@ -89,7 +90,7 @@ func setup(
 	if home_cell == Vector3i.ZERO:
 		home_cell = VoxelNavigation.cell_of(get_world_position())
 	_ensure_model()
-	model.set_appearance(appearance)
+	model.set_appearance(appearance, npc_id)
 	model.set_name_text(display_name)
 	if controller == null:
 		var wander := WanderController.new()
@@ -343,6 +344,9 @@ func _tick_walk(delta: float) -> void:
 		return
 
 	var direction := Vector2(dx / distance, dz / distance)
+	var alignment := _face(direction, delta)
+	# Plant the feet during a reversal, then lengthen the stride into the turn.
+	var pace := SPEED * clampf(alignment * 1.5, 0.0, 1.0)
 
 	# A one-block rise is climbed with a small hop, matching what the navigation
 	# graph allowed. Headroom was validated by is_walkable().
@@ -350,12 +354,12 @@ func _tick_walk(delta: float) -> void:
 		float(target.y) > global_position.y + 0.2
 		and is_on_floor()
 		and distance < 1.15
+		and pace > 0.1
 	):
 		velocity.y = STEP_JUMP_VELOCITY
 
-	velocity.x = direction.x * SPEED
-	velocity.z = direction.y * SPEED
-	_face(direction, delta)
+	velocity.x = direction.x * pace
+	velocity.z = direction.y * pace
 
 func _tick_stuck(delta: float) -> void:
 	_stuck_time += delta
@@ -414,9 +418,10 @@ func _fail(reason: String) -> void:
 	_set_state(STATE_BLOCKED)
 	path_failed.emit(npc_id, reason)
 
-func _face(direction: Vector2, delta: float) -> void:
+func _face(direction: Vector2, delta: float) -> float:
 	var target_yaw := atan2(-direction.x, -direction.y)
-	rotation.y = lerp_angle(rotation.y, target_yaw, clampf(delta * 10.0, 0.0, 1.0))
+	rotation.y = rotate_toward(rotation.y, target_yaw, TURN_SPEED * delta)
+	return cos(target_yaw - rotation.y)
 
 func _face_towards(target_position: Vector3) -> void:
 	var here := get_world_position()
@@ -438,12 +443,17 @@ func _process(delta: float) -> void:
 	if world == null or world.simulation_paused:
 		return
 	if model != null:
-		var horizontal_speed := Vector2(velocity.x, velocity.z).length()
+		var travelled := get_real_velocity()
+		var horizontal_speed := Vector2(travelled.x, travelled.z).length()
 		var activity := tasks.visual_activity()
+		var pitch := 0.0
 		if activity in ["wood", "stone", "food"]:
-			_face_towards(tasks.work_position())
+			var target := tasks.work_position()
+			_face_towards(target)
+			var offset := target - (get_world_position() + Vector3.UP * 1.40)
+			pitch = clampf(atan2(offset.y, Vector2(offset.x, offset.z).length()), -0.52, 0.48)
 		model.show_tool(survival.inventory.equipped if activity in ["wood", "stone"] else "")
-		model.animate(delta, state == STATE_WANDERING and horizontal_speed > 0.15, horizontal_speed, activity)
+		model.animate(delta, state == STATE_WANDERING and horizontal_speed > 0.15, horizontal_speed, activity, pitch, is_on_floor())
 
 # ---------------------------------------------------------------------------
 # Diagnostics / persistence

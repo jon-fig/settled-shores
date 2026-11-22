@@ -57,7 +57,7 @@ const QUAD_ORDER := [0, 2, 1, 0, 3, 2]
 static var _tables_ready := false
 static var _opaque_lookup := PackedByteArray()
 static var _decoration_lookup := PackedByteArray()
-static var _block_colors := PackedColorArray()
+static var _face_uvs: Array[PackedVector2Array] = []
 static var _corner_table: Array[PackedVector3Array] = []
 static var _normal_table := PackedVector3Array()
 static var _brightness_table := PackedFloat32Array()
@@ -90,6 +90,7 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
+	var uvs := PackedVector2Array()
 	var face_count := 0
 
 	var size := WorldConfig.CHUNK_SIZE
@@ -97,14 +98,9 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 	var height := WorldConfig.WORLD_HEIGHT
 	var opaque := _opaque_lookup
 	var decoration := _decoration_lookup
-	var block_colors := _block_colors
 	var corners_table := _corner_table
 	var normal_table := _normal_table
 	var brightness_table := _brightness_table
-	var grass_id := Blocks.GRASS
-	var grass_top := Blocks.GRASS_TOP_COLOR
-	var grass_side := Blocks.GRASS_SIDE_COLOR
-	var dirt_color := Blocks.get_color(Blocks.DIRT)
 
 	for y in range(max_y + 1):
 		var layer := y * layer_stride
@@ -138,12 +134,9 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 					continue
 
 				var position := origin + Vector3(float(x), float(y), float(z))
-				var tint := 0.94 + _variation(position) * 0.12
-				# Foliage gets a slightly wider deterministic tint range so large
-				# canopies read as several leaf clumps instead of one flat colour.
-				if block_id == Blocks.LEAVES:
-					tint = 0.88 + _variation(position + Vector3(7.0, 3.0, 11.0)) * 0.22
-				var base_color := block_colors[block_id]
+				var variation := _variation(position)
+				var tint := 0.96 + variation * 0.06
+				var uv_base := block_id * 12 + (6 if variation > 0.5 else 0)
 
 				for face_index in range(6):
 					var neighbor_id: int
@@ -162,25 +155,34 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 							neighbor_id = n_zn
 					if opaque[neighbor_id] == 1:
 						continue
-					var color := base_color
-					if block_id == grass_id:
-						# Grass keeps a green top, dirt-ish sides and a dirt bottom.
-						if face_index == 2:
-							color = grass_top
-						elif face_index == 3:
-							color = dirt_color
-						else:
-							color = grass_side
-					elif block_id == Blocks.CRAFTING_TABLE and face_index == 2:
-						color = Blocks.TABLE_TOP_COLOR
-					color *= brightness_table[face_index] * tint
+					var value := brightness_table[face_index] * tint
+					var color := Color(value, value, value)
 
 					var corners := corners_table[face_index]
 					var normal := normal_table[face_index]
+					uvs.append_array(_face_uvs[uv_base + face_index])
 					for corner_index: int in QUAD_ORDER:
 						vertices.append(position + corners[corner_index])
 						normals.append(normal)
-						colors.append(color)
+					if face_index == 2 and y + 1 < height:
+						# An adjoining higher block shades just the two top corners it touches.
+						# Only cardinal neighbours contribute, including across chunk seams.
+						var above := index + layer_stride
+						var east := opaque[data[above + 1] if x + 1 < size else _at(right, above + 1 - size)]
+						var west := opaque[data[above - 1] if x > 0 else _at(left, above + size - 1)]
+						var south := opaque[data[above + size] if z + 1 < size else _at(front, above + size - layer_stride)]
+						var north := opaque[data[above - size] if z > 0 else _at(back, above - size + layer_stride)]
+						var nw := color.darkened(0.085 * (north + west))
+						var se := color.darkened(0.085 * (south + east))
+						colors.append(nw)
+						colors.append(se)
+						colors.append(color.darkened(0.085 * (south + west)))
+						colors.append(nw)
+						colors.append(color.darkened(0.085 * (north + east)))
+						colors.append(se)
+					else:
+						for _corner in range(6):
+							colors.append(color)
 					face_count += 1
 
 	if face_count == 0:
@@ -191,6 +193,7 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return {"mesh": mesh, "faces": vertices, "face_count": face_count}
@@ -223,13 +226,20 @@ static func _ensure_tables() -> void:
 
 	_opaque_lookup.resize(256)
 	_decoration_lookup.resize(256)
-	_block_colors.resize(256)
+	_face_uvs.resize(256 * 12)
 	for key: int in Blocks.DEFINITIONS.keys():
 		if bool(Blocks.DEFINITIONS[key]["opaque"]):
 			_opaque_lookup[key] = 1
 		if bool(Blocks.DEFINITIONS[key].get("decoration", false)):
 			_decoration_lookup[key] = 1
-		_block_colors[key] = Blocks.get_color(key)
+		for variant in range(2):
+			for face_index in range(6):
+				var face: Dictionary = FACES[face_index]
+				var rect := Blocks.face_uv_rect(key, face.normal, variant == 1)
+				var uvs := PackedVector2Array()
+				for index: int in QUAD_ORDER:
+					uvs.append(rect.position + face_uv(face.corners[index], face.normal) * rect.size)
+				_face_uvs[key * 12 + variant * 6 + face_index] = uvs
 
 	_corner_table.clear()
 	_normal_table.resize(FACES.size())
@@ -245,6 +255,14 @@ static func _ensure_tables() -> void:
 static func _is_opaque(block_id: int) -> bool:
 	_ensure_tables()
 	return block_id > 0 and block_id < 256 and _opaque_lookup[block_id] == 1
+
+## Face-local texture coordinates, with V increasing down every vertical face.
+static func face_uv(corner: Vector3, normal: Vector3i) -> Vector2:
+	if normal.y != 0:
+		return Vector2(corner.x, corner.z if normal.y > 0 else 1.0 - corner.z)
+	if normal.x != 0:
+		return Vector2(1.0 - corner.z if normal.x > 0 else corner.z, 1.0 - corner.y)
+	return Vector2(corner.x if normal.z > 0 else 1.0 - corner.x, 1.0 - corner.y)
 
 ## Visible faces of a structure template, used for the placement preview.
 static func build_structure_mesh(blocks: Array) -> ArrayMesh:

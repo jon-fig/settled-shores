@@ -27,13 +27,24 @@ func recover(action: String, debit_slot := -1) -> String:
 	var key: String
 	var gain: float
 	var error := ""
+	var supply := ""
+	if debit_slot >= 0:
+		supply = inventory.slot_at(debit_slot).get("item", "")
 	match action:
 		"eat":
 			key = "satiety"
-			gain = Items.DEFINITIONS.food.recovery
+			if debit_slot < 0:
+				supply = "food"
+			if Items.DEFINITIONS.get(supply, {}).get("category") != "food":
+				return "Select food first."
+			gain = Items.DEFINITIONS[supply].recovery
 		"drink":
 			key = "hydration"
-			gain = Items.DEFINITIONS.water.recovery
+			if debit_slot < 0:
+				supply = "water"
+			if Items.DEFINITIONS.get(supply, {}).get("category") != "drink":
+				return "Select a drink first."
+			gain = Items.DEFINITIONS[supply].recovery
 		"rest":
 			key = "energy"
 			gain = 60.0
@@ -42,9 +53,9 @@ func recover(action: String, debit_slot := -1) -> String:
 	if float(needs[key]) >= 99.99:
 		return "%s is already full." % key.capitalize()
 	if action == "eat":
-		error = inventory.exchange({"food": 1}, {}, debit_slot)
+		error = inventory.exchange({supply: 1}, {}, debit_slot)
 	elif action == "drink":
-		error = inventory.exchange({"water": 1}, {"empty_flask": 1}, debit_slot)
+		error = inventory.exchange({supply: 1}, {"empty_flask": 1}, debit_slot)
 	if error == "":
 		needs[key] = minf(100.0, float(needs[key]) + gain)
 	return error

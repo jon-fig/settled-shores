@@ -42,7 +42,7 @@ structure tool. Legacy worlds open in creative mode.
 
 ### HUD and usability
 
-- A modular code-built HUD: bottom-centre hotbar with procedural block/item
+- A modular code-built HUD: bottom-centre hotbar with textured block/item
   icons, quantities and a selected-slot highlight; bottom-left hunger, thirst
   and energy bars; a compact top-right day/time pill; crosshair-adjacent
   interaction prompts; and stacked harvest/craft/save/task notifications.
@@ -51,7 +51,8 @@ structure tool. Legacy worlds open in creative mode.
   the player with bare hands. Right-click uses selected berries or a flask.
 - Survival harvests provide dirt from grass and dirt, plus leaves, logs, stone,
   planks and cobblestone from matching blocks. Stone and cobblestone require a
-  pickaxe. Right click to place a selected block and spend one item. Paid blocks
+  pickaxe. Walk up to the dropped item to collect it. A full bag leaves the
+  remainder on the ground, including across saves. Right click to place a selected block and spend one item. Paid blocks
   can be recovered. Free creative placements give no survival drops.
 - The pause menu offers Resume, Settings, Save Game, Return to Main Menu and
   Quit Game. Leaving the world requires confirmation. Settings apply immediately.
@@ -130,15 +131,24 @@ structure tool. Legacy worlds open in creative mode.
 
 ### Visuals
 
-- Reworked first-person arm made of a sleeve, cuff, bare forearm, wrist band,
-  hand, thumb and fingers, with idle/walk bob and a short break/place swing.
-  Toggle with `V` or `viewmodel on|off`.
-- Improved vegetation silhouettes: five-blade tapered grass tufts, four-petal
-  flowers with stems and centers, layered bushes, per-instance color variation.
+- An equipped tool replaces the first-person hand entirely and is held
+  diagonally, Minecraft-style: it bobs with each footstep while walking, dips
+  when the hotbar selection changes, and swings down and inward on every
+  strike. Each tool's hotbar sprite also defines its 3D silhouette. Chopping,
+  mining and bare-hand gathering have distinct strokes, with chips at impact
+  and progressive cracks on the targeted block. Toggle it with `V` or
+  `viewmodel on|off`.
+- Original 16-pixel terrain tiles distinguish bark from end grain and grass
+  tops from dirt banks. Stepped grass, flower crowns and berry bushes use
+  instanced pixel cutouts.
+- Villagers wear individual skins and accessories. Their boots point along
+  their path, and the walk cycle follows distance travelled. Back-of-head hair
+  and accessory swatches are repainted per actor, so a villager seen from
+  behind keeps a clean hair fall instead of a face-like pattern.
 - Refined tree generation: minimum trunk spacing, lean and pruned canopies,
   visible branches, varied heights, and leaf color variation.
 - Optional procedural sky and sun (`visuals on|off`). Terrain and characters
-  stay unshaded and shadow-free, so this adds no lighting cost to blocks.
+  use baked face shading, and villagers have a small contact shadow underfoot.
 
 ### Safety and persistence
 
@@ -231,7 +241,7 @@ is evaluated, and villagers/LLM controllers never receive access to it.
 | `chunks` | Show chunk count and world dimensions |
 | `seed` | Show the world seed |
 | `edit_stats` | Show edit timings and rebuilt-chunk counts |
-| `viewmodel on\|off` | Show or hide the first-person arm |
+| `viewmodel on\|off` | Show or hide the first-person hand and tool |
 | `npcs` | List active villagers and their states |
 | `npc_info ID` | Show state, destination, path, replans and last failure |
 | `npc_debug on\|off` | Toggle path lines, destination markers and state labels |
@@ -283,13 +293,26 @@ near-wall arm render test. The same stationary benchmark described below
 measured 475.2 FPS, 1.92 ms median, 3.17 ms p95 and a 29.04 ms longest frame
 in one Milestone 3.2 run.
 
-The graphical survival benchmark runs for 20 seconds after warm-up. On Windows
+The graphical survival benchmark samples 20 seconds at spawn and another
+20 seconds with scripted harvests and pickup attempts. On Windows
 with a GTX 750 Ti, OpenGL 3.3, a 1280×720 window, Medium world (seed 2026),
 and three active villagers, two Milestone 3.1 verification runs measured
 **456.5 and 412.8 FPS uncapped** at a stationary spawn view. Median frame time
 was 2.04–2.11 ms, p95 was 3.32–4.24 ms and the longest frame was 17.47–33.44 ms.
 Three local tasks finished during each run. Treat these figures as a
 representative range rather than a fixed target.
+
+On the i5-4590 / GTX 750 Ti machine, the game-feel branch measured 299.4 FPS
+at spawn (median 2.49 ms, p95 7.22 ms, worst 108.57 ms). In the second window,
+40 scripted harvests with pile creation and pickup measured 301.9 FPS
+(median 2.26 ms, p95 5.85 ms, worst 179.49 ms). These are single runs.
+The edit window includes chunk mesh and collision rebuilds. The benchmark
+does not attribute the longest frame to a particular subsystem.
+
+For visual inspection, run `tests/polish_capture.gd` with the graphical
+command above in place of `tests/bench_survival.gd`. It writes PNGs of the
+punch, axe strike, dropped item, pickup, food, flask and two villager poses
+to `.godot/polish-*.png`.
 
 `bench_mesh.gd` measured 17,468 visible quads (34,936 triangles) for the 4×4
 world. The current face-culled mesher took 117–365 ms for all 16 chunks
@@ -352,8 +375,8 @@ backwards compatibility).
 - Greedy meshing is not implemented; the investigation and evidence are in
   `docs/MESHING.md`. Edits still rebuild one chunk (and a neighbour at a border).
 - One structure template (wooden shelter).
-- Flat per-face colors, baked shading, unshaded terrain/characters, no textures,
-  shadows or post-processing.
+- Terrain uses baked face and contact shading. The renderer targets OpenGL
+  Compatibility and does not use dynamic shadow maps or post-processing.
 - Villagers search a bounded local area. They can report an inaccessible
   resource, a full bag or a missing tool. Berries and ore deposits are finite.
 - A deliberately enclosed pit may still require clearing blocks or using

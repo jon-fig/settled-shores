@@ -1,0 +1,14 @@
+[remap]
+
+importer="image"
+type="Image"
+uid="uid://rb8e33kegdw6"
+path="res://.godot/imported/tools.png-b38c44e6d2a1cf30b89861dcbd957256.image"
+
+[deps]
+
+source_file="res://assets/items/tools.png"
+dest_files=["res://.godot/imported/tools.png-b38c44e6d2a1cf30b89861dcbd957256.image"]
+
+[params]
+
