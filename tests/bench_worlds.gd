@@ -6,6 +6,7 @@ extends SceneTree
 ## world-size preset, plus decoration counts.
 
 func _initialize() -> void:
+	WorldGenerator.profile_enabled = true
 	_run()
 
 func _run() -> void:
@@ -40,6 +41,15 @@ func _run() -> void:
 				payload_ms, reload_ms,
 			]
 		)
+		var phases: Dictionary = WorldGenerator.last_profile
+		print("       phases: heightmap %d ms, columns %d ms, rocks %d ms, water %d ms, trees %d ms (plant %d, seal %d, %d trees), vegetation %d ms (data %d ms)" % [
+			int(phases.get("heightmap_us", 0)) / 1000, int(phases.get("columns_us", 0)) / 1000,
+			int(phases.get("rocks_us", 0)) / 1000, int(phases.get("water_us", 0)) / 1000,
+			int(phases.get("trees_us", 0)) / 1000, int(phases.get("trees_plant_us", 0)) / 1000,
+			int(phases.get("trees_seal_us", 0)) / 1000, int(phases.get("tree_count", 0)),
+			int(phases.get("vegetation_us", 0)) / 1000,
+			int(phases.get("total_us", 0)) / 1000,
+		])
 		root.remove_child(world)
 		world.free()
 	quit()

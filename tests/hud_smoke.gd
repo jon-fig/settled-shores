@@ -87,7 +87,7 @@ func _hud_state() -> void:
 
 	player.set_survival_mode(false)
 	await tree.process_frame
-	tf.equal(hud.get_hotbar_entries().size(), Blocks.PLACEABLE.size(), "creative mode shows all block slots")
+	tf.equal(hud.get_hotbar_entries().size(), Inventory.HOTBAR_SIZE, "terrain mode fills the eight block slots")
 	tf.check(not hud.is_survival_panel_visible(), "creative mode hides survival reserves")
 	tf.check(hud.get_hotbar_entries()[0].block == Blocks.PLACEABLE[0], "creative hotbar starts with grass")
 	player.set_survival_mode(true)
@@ -152,7 +152,7 @@ func _inventory_feedback() -> void:
 	var before := bag.save_data()
 	ui._craft()
 	tf.equal(bag.save_data(), before, "crafting an unavailable recipe spends nothing")
-	tf.check(ui._feedback.text.contains("crafting table"), "failed crafting reports a readable reason")
+	tf.check(ui._feedback.text.contains("Need 3") and ui._cost.text.contains("0 / 3"), "failed crafting reports missing ingredient availability")
 
 	bag.add("stone_axe")
 	ui.refresh()

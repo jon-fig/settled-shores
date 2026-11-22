@@ -14,6 +14,7 @@ inventory transactions, resource checks and crafting recipes.
 | Mesh generation | `scripts/world/chunk_mesher.gd` (`ChunkMesher`) |
 | Block registry | `scripts/world/blocks.gd` (`Blocks`) |
 | Terrain + trees + plants | `scripts/world/world_generator.gd` (`WorldGenerator`) |
+| Read-only world diagnostics | `scripts/world/world_diagnostics.gd` (`WorldDiagnostics`) |
 | Vegetation rendering | `scripts/world/vegetation.gd` (`Vegetation`) |
 | Save format + file IO | `scripts/world/save_manager.gd` (`SaveManager`) |
 | Player controls | `scripts/player/player.gd` (`Player`) |
@@ -112,9 +113,12 @@ during preparation (`tests/test_preparation.gd`).
 `VoxelWorld.set_blocks()` validates the whole batch, writes chunks, removes
 decorations whose support disappeared, marks dirty chunks and rebuilds meshes
 and collision. A neighbouring chunk is rebuilt only when a border edit changes
-opacity; vegetation only when a decoration changed. `block_changed` is emitted
-per changed cell and drives villager path invalidation. `EditProfiler` records
-timings for `edit_stats`.
+opacity; vegetation only when a decoration changed. Decoration <-> air edits do
+not affect cube faces or collision, so they rebuild vegetation only and skip the
+chunk mesh/collision path entirely. `block_changed` is emitted per changed cell
+and drives villager path invalidation. `EditProfiler` records total edit latency,
+mesh build, mesh assignment, collision replacement, vegetation rebuild and
+pickup transactions for `edit_stats`.
 
 ## 4b. Vegetation
 
@@ -413,11 +417,11 @@ These include `HudTheme` (palette, spacing, panel and bar styles),
   The cursor reserves units in an existing slot. Committed moves update the
   ordered stacks, and saving or closing retains any remaining units in their
   reserved slot. Split swaps require room for the displaced stack.
-- The recipe book previews atomic batch transactions. Personal recipes include
-  planks, sticks and the crafting table. Tool recipes require a table opened with
-  E within 3.4 blocks. Crafting rechecks the selected station for block identity,
-  reach, and line of sight. NPC tasks explicitly use field crafting for their
-  existing tool recipes and keep their shared transaction rules.
+- The recipe book previews atomic batch transactions. All player recipes,
+  including tools, are available directly in the inventory. Legacy crafting
+  table IDs remain loadable for old saves, but tables no longer unlock crafting
+  and are not listed as a recipe or harvest drop. NPC tasks retain field
+  crafting for their existing tool recipes and use the same transaction rules.
 - Survival edits use an inventory transaction around the voxel write. Protected
   resource coordinates identify player-built blocks to NPCs. The optional
   `paid_resources` list identifies placements that can return survival drops.
@@ -457,6 +461,32 @@ Measured headless debug builds (not a GTX 750 Ti gameplay test):
 - Debug overlays refresh at 4 Hz and use one `ImmediateMesh`; they are off by
   default.
 
+Milestone 4.3 split edit latency in the headless debug build: interior edits
+12.7–16.1 ms (mesh build 9.2–11.0 ms, mesh assignment <0.1 ms, collision
+3.3–5.0 ms), border edits 22.9–24.3 ms over two chunks (build 16.9–18.1 ms,
+collision 5.8–6.2 ms), and pickups 0.1–0.3 ms. A decoration-only edit costs
+0.9–1.1 ms of vegetation rebuilding and no cube mesh or collision work. These
+are CPU costs before rendering; the formerly reported 85.83 ms frame spike was
+not reproduced and remains attributed to a synchronous edit path rather than
+pickup or inventory work.
+
+Generation phase profiling (`tests/bench_worlds.gd`) shows the canopy-sealing
+pass as the remaining dominant cost. Optimizations preserve byte-identical block
+output: direct initial column writes, a pond-column proximity index and cached
+per-volume chunk columns during sealing. Data-only generation measured about
+0.3 s Small, 1.1 s Medium and 2.0 s Large (down from 1.5/4.8/9.2 s).
+
+`WorldDiagnostics` derives min/max/average elevation, an elevation histogram,
+surface materials, water coverage and connected body sizes, exposed stone,
+trees, flowers, bushes, approximate walkable coverage, and read-only spawn
+reachability using the authoritative chunk arrays. `tests/world_diagnostics.gd`
+runs it headless for representative seeds/presets/versions or one explicit case.
+
+`tests/test_milestone43.gd` pins SHA-256 hashes for seed 4242 Small under
+generation versions 1, 2 and 3; the same 18-case comparison used during
+optimization covered Small seeds 1111/4242/2026, Medium seeds 31337/9001 and
+Large seed 2026 and showed no block changes.
+
 The Milestone 3.1 graphical benchmark (`tests/bench_survival.gd`) sampled a
 stationary Windows spawn view with three working villagers, 36 chunks and the
 GTX 750 Ti at 1280×720. Two verification runs over 20 uncapped seconds measured
@@ -483,6 +513,11 @@ later become unrendered/unloaded, navigation can keep using authoritative data
 (existing chunks) without changing villager behaviour; rendering visibility and
 world existence remain separate concepts.
 
+The complete assessment (already compatible systems, required changes,
+scheduling, unloading, NPC behaviour near unloaded regions, collision
+synchronisation and generation-version preservation) is in
+[`STREAMING.md`](STREAMING.md).
+
 ## 12. Testing
 
 `tests/run_tests.gd` runs headless suites plus a scene smoke test:
@@ -503,7 +538,7 @@ world existence remain separate concepts.
   NPC gathering/mining/refilling, dialogue transfers and orders, display
   transitions, and legacy/current session reloads;
 - `test_inventory_slots` and `inventory_scene_smoke`: moves, splits, merge limits,
-  cursor persistence, wheel wraparound, station access and v3 slot migration;
+  cursor persistence, wheel wraparound, direct crafting and v3 slot migration;
 - `test_settings`: defaults, persistence round-trip, legacy `display.cfg`
   fallback and malformed values;
 - `test_preparation`: bounded steps, progress, cancellation, revision/stale
@@ -515,6 +550,13 @@ world existence remain separate concepts.
 - `hud_smoke`: HUD construction, inventory-driven hotbar updates, number-key
   equipping, three viewport sizes, prompt/notification state and social feed
   delivery without duplicates.
+- `test_milestone43`: pinned SHA-256 generation fixtures for versions 1–3,
+  diagnostics field consistency and read-only behavior, resource accessibility
+  by bounded A* on representative seeds, pond/slope navigation, generation-version
+  save round trips, pickup persistence, invalid generation metadata, edit
+  profiling, border rebuilds and decoration-only rebuild selectivity.
+- `world_diagnostics.gd` is a manual headless JSON reporter (not a pass/fail
+  suite) that never writes world data or saves.
 
 `tests/run_tests.gd` runs the full suite. `tests/run_social.gd` runs
 the focused social tests alone (97 checks). Benchmarks (`bench_edits.gd`,
@@ -637,3 +679,72 @@ VillageController can bootstrap a pickaxe from two reachable logs using the
 NPC field recipes for planks, sticks and the wooden pickaxe. Its ordinary
 routine has no axe-crafting step. A missing pickaxe fails the stone job, while
 an unreachable work site fails during target selection or navigation.
+### Milestone 4.1 resource and terrain rules
+
+World generation remains deterministic from the seed and now records an explicit
+`generation_version` in new saves. Existing saves without that field are treated
+as legacy version 1 metadata and continue to validate without changing the save
+format. New terrain includes sparse, slope-bound stone outcrops outside the
+spawn clearing; the existing underground stone remains authoritative.
+
+Harvest provenance is kept in `VoxelWorld.placed_resources`: free developer
+terrain placements are protected from survival recovery and paid survival
+placements retain their recovery behavior. The inventory no longer changes
+player mode. Developer terrain editing is exposed through `terrain_mode on`,
+`terrain_mode off`, and `terrain_mode`; `mode survival|creative` remains a
+backwards-compatible alias.
+
+### Milestone 4.2 generation
+
+New worlds use generator version 3. It layers broad low-frequency elevation
+with smaller hills and ridges, then carves deterministic shallow basins away
+from the spawn plateau. Basin floors use dirt or gravel, and their banks use
+the appended sand and gravel IDs (15 and 16); water uses the existing spring
+block and does not simulate flow. Shoreline vegetation is sparse, open gentle
+plains receive more grass and flowers, and tree sites avoid steep slopes.
+Rivers are deferred because the finite-world water model uses static voxels.
+
+Version 1 regenerates the pre-outcrop heightmap, version 2 retains the 4.1
+heightmap and stone outcrops, and version 3 uses the new terrain. Saves without
+generation metadata map to version 1. Saved edited chunks are overlaid after
+their versioned base terrain is generated, preserving player edits and drops.
+Generation version is independent of the save format version.
+
+The final seed comparison covered Small seeds 1111 and 7777, Medium seeds
+31337 and 9001, and Large seed 2026. Surface elevation range varied from 23 to
+24 blocks; same-size seeds differed in pond water, shoreline material, surface
+stone columns and decorative vegetation. The regression suite confirms
+version-3 determinism, height bounds, chunk seam continuity, pond/material
+presence, refill reachability and versioned save regeneration.
+
+### Milestone 4.2 performance
+
+On Windows/GTX 750 Ti, Compatibility renderer, 1280×720, Medium seed 2026 with
+three villagers: stationary 549.8 FPS, 1.68 ms median, 2.73 ms p95 and 26.68 ms
+worst; scripted editing 522.8 FPS, 1.60 ms median, 2.72 ms p95 and 85.83 ms
+worst. Instrumentation found the worst editing frame immediately after a
+synchronous edit/pickup callback of 59.47 ms. The earlier 108–179 ms spikes did
+not recur in this run, and their cause remains unknown.
+
+The 4×4 seed-2026 meshing benchmark measured 19,132 visible quads, 137.52 ms
+mesh construction, 20.50 ms collision construction and 185.1 ms incremental
+preparation (16.93 ms longest step). Full generation plus mesh/collision was
+2.40 s Small, 5.25 s Medium and 9.48 s Large; data-only generation was 1.58 s.
+The face-culled mesher and one-collision-body-per-chunk architecture remain in
+place.
+
+### Milestone 4.3 generation and performance
+
+All three generator versions retain their block output. Generation uses direct
+column writes instead of per-block validated setters during the initial fill,
+a per-pond water-column index instead of 100 voxel probes per grass column, and
+per-volume chunk-column caches during canopy sealing. The sealing scan order and
+rules are unchanged, so sealed terrain is byte-identical.
+
+Editing diagnostics distinguish total latency, mesh build, mesh assignment,
+collision, vegetation and pickups. Decoration-only edits skip cube geometry and
+collision. Resource accessibility was verified for wood, stone, bushes and water
+on five representative seeds: all are reachable by bounded A* from spawn. The
+villager target search's 900-cell budget can still miss ponds 19–21 blocks away;
+it returns a bounded failure and is left unchanged for a future milestone.
+

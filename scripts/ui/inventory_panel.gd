@@ -8,7 +8,6 @@ signal action_feedback(text: String, kind: String)
 
 var player: Player
 var world: VoxelWorld
-var station: Variant = null
 var _bag: Inventory
 var _slots: Array[HotbarSlot] = []
 var _recipe_buttons: Dictionary = {}
@@ -23,7 +22,6 @@ var _detail_meta: Label
 var _cursor: HotbarSlot
 var _held_label: Label
 var _use_button: Button
-var _mode: Button
 var _craft_button: Button
 var _quantity: SpinBox
 var _cost: RichTextLabel
@@ -64,7 +62,6 @@ func _build() -> void:
 			rest_requested.emit()
 		else:
 			_set_feedback("Put down the held stack first.", "warning"))
-	_mode = _button(actions, "Switch mode", _switch_mode)
 	_feedback = _label(actions, "", 13, HudTheme.MUTED)
 	_feedback.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_feedback.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -194,15 +191,13 @@ func _button(parent: Control, caption: String, handler: Callable) -> Button:
 	parent.add_child(button)
 	return button
 
-func open(actor: Player, terrain: VoxelWorld, cell: Variant = null) -> void:
+func open(actor: Player, terrain: VoxelWorld) -> void:
 	player = actor
 	world = terrain
-	station = cell
 	_bag = player.survival.inventory
 	_bag.changed.connect(refresh)
-	world.block_changed.connect(_on_block_changed)
 	_selected_slot = _bag.selected_slot
-	_title.text = "Crafting table" if _access() == Recipes.Access.WORKBENCH else "Inventory"
+	_title.text = "Inventory"
 	_quantity.set_value_no_signal(1)
 	_set_feedback("", "info")
 	show()
@@ -214,13 +209,11 @@ func close() -> void:
 		return
 	hide()
 	_bag.changed.disconnect(refresh)
-	world.block_changed.disconnect(_on_block_changed)
 	_bag.settle_cursor()
 	_cursor.hide()
 	_bag = null
 	player = null
 	world = null
-	station = null
 	closed.emit()
 
 func _input(event: InputEvent) -> void:
@@ -270,7 +263,6 @@ func refresh() -> void:
 		_bag.stacks().size(), _bag.capacity, roundi(needs.satiety), roundi(needs.hydration), roundi(needs.energy),
 	]
 	_equipped_label.text = "Tool  ·  " + (Items.label(_bag.equipped) if _bag.equipped != "" else "Bare hands")
-	_mode.text = "Switch to creative" if player.survival_mode else "Switch to survival"
 	_refresh_detail()
 	_update_recipe()
 
@@ -298,34 +290,20 @@ func select_recipe(id: String) -> void:
 		_recipe = id
 		_update_recipe()
 
-func _access() -> Recipes.Access:
-	if station is Vector3i and world.get_block(station) == Blocks.CRAFTING_TABLE:
-		var eye := player.camera.global_position
-		if HarvestAction.can_reach(world, eye, station, HarvestAction.WORKBENCH_REACH):
-			return Recipes.Access.WORKBENCH
-	return Recipes.Access.PERSONAL
-
-func _on_block_changed(_cell: Vector3i, _id: int) -> void:
-	if station != null:
-		_update_recipe()
-
 func _update_recipe() -> void:
 	if _bag == null:
 		return
-	var access := _access()
 	var batches := int(_quantity.value)
-	_title.text = "Crafting table" if access == Recipes.Access.WORKBENCH else "Inventory"
-	var preview := Recipes.preview(_bag, _recipe, batches, access)
+	_title.text = "Inventory"
+	var preview := Recipes.preview(_bag, _recipe, batches)
 	for id: String in _recipe_buttons:
 		var row: Dictionary = _recipe_buttons[id]
-		var recipe_preview := preview if id == _recipe else Recipes.preview(_bag, id, batches, access)
-		var blocked := Recipes.requires_workbench(id) and access != Recipes.Access.WORKBENCH
+		var recipe_preview := preview if id == _recipe else Recipes.preview(_bag, id, batches)
 		var status: Label = row.status
-		status.text = "Table  " if blocked else ("Ready  " if recipe_preview.ok else "Unavailable  ")
+		status.text = "Ready  " if recipe_preview.ok else "Unavailable  "
 		status.add_theme_color_override("font_color", HudTheme.GOOD if recipe_preview.ok else HudTheme.MUTED)
 		row.button.set_pressed_no_signal(id == _recipe)
-	var required := "Crafting table" if Recipes.requires_workbench(_recipe) else "Personal crafting"
-	var lines := PackedStringArray(["[color=#f2d679]%s  ·  Makes %d × %s[/color]" % [required, preview.output, Items.label(_recipe)]])
+	var lines := PackedStringArray(["[color=#f2d679]Makes %d × %s[/color]" % [preview.output, Items.label(_recipe)]])
 	for id: String in preview.cost:
 		var have := _bag.count(id)
 		var wanted := int(preview.cost[id])
@@ -343,7 +321,7 @@ func _craft() -> void:
 	if _bag == null or not _bag.cursor_stack().is_empty():
 		return
 	var batches := int(_quantity.value)
-	var error := Recipes.craft(_bag, _recipe, batches, _access())
+	var error := Recipes.craft(_bag, _recipe, batches)
 	var amount := int(Recipes.DEFINITIONS[_recipe]["yield"]) * batches
 	_set_feedback(error if error != "" else "Crafted %d × %s." % [amount, Items.label(_recipe)], "warning" if error != "" else "success")
 
@@ -373,12 +351,6 @@ func _refill() -> void:
 		return
 	var error := HarvestAction.refill(world, _bag, player.camera.global_position)
 	_set_feedback(error if error != "" else "Flask filled.", "warning" if error != "" else "success")
-
-func _switch_mode() -> void:
-	_bag.settle_cursor()
-	player.set_survival_mode(not player.survival_mode)
-	_set_feedback("Survival mode." if player.survival_mode else "Creative mode.", "success")
-	refresh()
 
 func show_message(text: String, kind := "info") -> void:
 	_set_feedback(text, kind)

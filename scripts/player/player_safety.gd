@@ -21,7 +21,9 @@ static func is_body_blocked(world: VoxelWorld, feet: Vector3, size := DEFAULT_BO
 	if world == null or not _is_finite_vector(feet):
 		return true
 	var box := body_aabb(feet, size)
-	var min_cell := Vector3i(floori(box.position.x), floori(box.position.y), floori(box.position.z))
+	# Physics can leave the feet a few ten-thousandths below an integer floor.
+	# Treat that as contact, not an overlap with the block the body stands on.
+	var min_cell := Vector3i(floori(box.position.x), floori(box.position.y + 0.0001), floori(box.position.z))
 	var max_cell := Vector3i(
 		floori(box.end.x - 0.0001),
 		floori(box.end.y - 0.0001),

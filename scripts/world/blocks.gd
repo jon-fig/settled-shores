@@ -25,9 +25,11 @@ const FLOWER_BLUE := 11
 const BUSH := 12
 const SPRING := 13
 const CRAFTING_TABLE := 14
+const SAND := 15
+const GRAVEL := 16
 
 ## Block ids the player can select in the hotbar, in hotbar order.
-const PLACEABLE := [GRASS, DIRT, STONE, WOOD, LEAVES, PLANKS, COBBLESTONE, CRAFTING_TABLE]
+const PLACEABLE := [GRASS, DIRT, STONE, WOOD, LEAVES, PLANKS, COBBLESTONE, SAND, GRAVEL]
 
 const TABLE_TOP_COLOR := Color(0.83, 0.57, 0.30)
 const GRASS_TOP_COLOR := Color(0.35, 0.63, 0.28)
@@ -58,6 +60,8 @@ static func face_uv_rect(id: int, normal: Vector3i, alternate := false) -> Rect2
 			tile = Tile.TABLE_SIDE
 			if normal.y != 0:
 				tile = Tile.TABLE_TOP if normal.y > 0 else Tile.BOARDS
+		SAND: tile = Tile.DIRT
+		GRAVEL: tile = Tile.STONE
 	var origin := Vector2(tile % 4, floori(tile / 4.0)) * 32.0 + Vector2(8, 8)
 	return Rect2(origin / 128.0, Vector2.ONE * (16.0 / 128.0))
 
@@ -66,6 +70,8 @@ const DEFINITIONS := {
 		"id": CRAFTING_TABLE, "name": "Crafting Table", "solid": true, "opaque": true,
 		"placeable": true, "color": Color(0.48, 0.26, 0.13),
 	},
+	SAND: {"id": SAND, "name": "Sand", "solid": true, "opaque": true, "placeable": true, "color": Color(0.78, 0.70, 0.47)},
+	GRAVEL: {"id": GRAVEL, "name": "Gravel", "solid": true, "opaque": true, "placeable": true, "color": Color(0.48, 0.49, 0.48)},
 	SPRING: {
 		"id": SPRING, "name": "Village spring", "solid": true, "opaque": true,
 		"placeable": false, "color": Color(0.12, 0.57, 0.78),
@@ -181,6 +187,26 @@ const DEFINITIONS := {
 	},
 }
 
+## id-indexed property tables. Generation and navigation ask for solid/opaque/
+## decoration thousands of times per frame, so avoid nested dictionary lookups.
+static var _solid_lookup := PackedByteArray()
+static var _opaque_lookup := PackedByteArray()
+static var _decoration_lookup := PackedByteArray()
+
+static func _ensure_lookups() -> void:
+	if _solid_lookup.size() == 256:
+		return
+	_solid_lookup.resize(256)
+	_opaque_lookup.resize(256)
+	_decoration_lookup.resize(256)
+	for key: int in DEFINITIONS.keys():
+		if bool(DEFINITIONS[key]["solid"]):
+			_solid_lookup[key] = 1
+		if bool(DEFINITIONS[key]["opaque"]):
+			_opaque_lookup[key] = 1
+		if bool(DEFINITIONS[key].get("decoration", false)):
+			_decoration_lookup[key] = 1
+
 static func is_valid(block_id: int) -> bool:
 	return DEFINITIONS.has(block_id)
 
@@ -190,20 +216,17 @@ static func get_display_name(block_id: int) -> String:
 	return String(DEFINITIONS[block_id]["name"])
 
 static func is_solid(block_id: int) -> bool:
-	if not DEFINITIONS.has(block_id):
-		return false
-	return bool(DEFINITIONS[block_id]["solid"])
+	_ensure_lookups()
+	return block_id >= 0 and block_id < 256 and _solid_lookup[block_id] == 1
 
 static func is_opaque(block_id: int) -> bool:
-	if not DEFINITIONS.has(block_id):
-		return false
-	return bool(DEFINITIONS[block_id]["opaque"])
+	_ensure_lookups()
+	return block_id >= 0 and block_id < 256 and _opaque_lookup[block_id] == 1
 
 ## Decorations are non-solid vegetation rendered as instanced quads.
 static func is_decoration(block_id: int) -> bool:
-	if not DEFINITIONS.has(block_id):
-		return false
-	return bool(DEFINITIONS[block_id].get("decoration", false))
+	_ensure_lookups()
+	return block_id >= 0 and block_id < 256 and _decoration_lookup[block_id] == 1
 
 ## Air and decorations can be walked through.
 static func is_passable(block_id: int) -> bool:

@@ -13,7 +13,7 @@ signal display_requested(mode: String)
 
 const CONTROLS_HINT := """Move: WASD    Jump: Space    Sprint: Shift    Crouch: Ctrl
 Hold left click to gather    Inventory & crafting: I    Talk: E
-Switch to creative in the inventory for building
+Use the developer console's terrain_mode command for free terrain building
 Viewmodel: V    Save: F5    Reload: F9    Help: H    Console: `"""
 
 var _seed_input: LineEdit

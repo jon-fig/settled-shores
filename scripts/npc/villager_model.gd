@@ -10,7 +10,11 @@ const BODY_HEIGHT := 1.6
 const HIP_HEIGHT := 0.575
 const SHOULDER_HEIGHT := 1.109
 const NECK_HEIGHT := 1.135
-const STEP_LENGTH := 0.64
+const STEP_LENGTH := 0.55
+## A work stroke takes 0.36 seconds; the existing stroke envelope drives the
+## arm and shoulder through wind-up, impact, and recovery.
+const WORK_PERIOD := 0.36
+const GESTURE_TIME := 0.70
 ## Editable source swatches run shadow to highlight. Trim and eye colors are fixed.
 const SWATCHES := {
 	"skin": [0xa26f55, 0xc38d67, 0xe3b287, 0xf5cb9b],
@@ -238,7 +242,7 @@ func show_tool(id: String) -> void:
 func on_task_finished(result: Dictionary) -> void:
 	if result.status == "completed" and result.action in ["craft", "eat", "drink"]:
 		_gesture = result.action
-		_gesture_left = 0.48
+		_gesture_left = GESTURE_TIME
 	else:
 		_gesture_left = 0.0
 
@@ -250,28 +254,30 @@ func animate(delta: float, moving: bool, speed: float, activity := "", look_pitc
 		_gesture_left = 0.0
 	elif _gesture_left > 0.0:
 		activity = _gesture
-	_stride = move_toward(_stride, 1.0 if moving else 0.0, delta * 9.0)
+	_stride = move_toward(_stride, 1.0 if moving else 0.0, delta * 12.0)
 	if moving:
 		_phase = fmod(_phase + speed * delta * PI / STEP_LENGTH, TAU)
+	# Opposed leg and arm rotations follow distance-based phase. Positive cosine
+	# lifts one foot at a time, while its absolute value bobs the upper body.
 	var swing := sin(_phase) * _stride
 	var lift := cos(_phase) * _stride
-	_leg_left.rotation.x = swing * 0.59
-	_leg_right.rotation.x = -swing * 0.59
-	_leg_left.position.y = HIP_HEIGHT + maxf(lift, 0.0) * 0.065
-	_leg_right.position.y = HIP_HEIGHT + maxf(-lift, 0.0) * 0.065
-	var bob := absf(lift) * 0.024 + sin(_idle_time * 1.8) * 0.003 * (1.0 - _stride)
+	_leg_left.rotation.x = swing * 0.70
+	_leg_right.rotation.x = -swing * 0.70
+	_leg_left.position.y = HIP_HEIGHT + maxf(lift, 0.0) * 0.070
+	_leg_right.position.y = HIP_HEIGHT + maxf(-lift, 0.0) * 0.070
+	var bob := absf(lift) * 0.028 + sin(_idle_time * 1.8) * 0.003 * (1.0 - _stride)
 	_torso.position.y = 0.855 + bob
 	_head.position.y = NECK_HEIGHT + bob
 	_arm_left.position.y = SHOULDER_HEIGHT + bob
 	_arm_right.position.y = SHOULDER_HEIGHT + bob
-	_torso.rotation = Vector3(-0.045 * _stride, -swing * 0.10, 0)
+	_torso.rotation = Vector3(-0.055 * _stride, -swing * 0.12, 0)
 	_head.rotation = Vector3(0, sin(_idle_time * 0.8) * 0.045 * (1.0 - _stride), 0)
 	var idle := sin(_idle_time * 1.8) * 0.025 * (1.0 - _stride)
-	_arm_left.rotation = Vector3(-swing * 0.52 + idle, 0, -0.035)
-	_arm_right.rotation = Vector3(swing * 0.52 - idle, 0, 0.035)
+	_arm_left.rotation = Vector3(-swing * 0.62 + idle, 0, -0.04)
+	_arm_right.rotation = Vector3(swing * 0.62 - idle, 0, 0.04)
 	if activity in ["wood", "stone", "food"]:
 		_work_time += delta
-		var beat := Viewmodel.stroke(_work_time * Viewmodel.HARVEST_PERIOD / 0.52)
+		var beat := Viewmodel.stroke(_work_time * Viewmodel.HARVEST_PERIOD / WORK_PERIOD)
 		# The whole body faces the target (Villager._process), while the head
 		# and shoulders add the wind-up and follow-through on top.
 		_head.rotation.x = look_pitch
@@ -293,11 +299,32 @@ func animate(delta: float, moving: bool, speed: float, activity := "", look_pitc
 		_work_time = 0.0
 		match activity:
 			"craft":
-				_arm_left.rotation.x = 0.87 + sin(_idle_time * 13.0) * 0.28
-				_arm_right.rotation.x = 0.87 - sin(_idle_time * 13.0) * 0.28
+				_arm_left.rotation.x = 0.87 + sin(_idle_time * 18.0) * 0.28
+				_arm_right.rotation.x = 0.87 - sin(_idle_time * 18.0) * 0.28
 			"eat", "drink":
-				_arm_right.rotation.x = 2.45 * sin(PI * _gesture_left / 0.48)
+				# Raise and lower the hand over 0.70 seconds. A 0.24-second pulse
+				# adds a small head motion while the hand is near the mouth.
+				var phase := clampf(1.0 - _gesture_left / GESTURE_TIME, 0.0, 1.0)
+				var raise := smoothstep(0.0, 0.22, phase) * (1.0 - smoothstep(0.82, 1.0, phase))
+				var chew := sin(_idle_time * TAU / 0.24) * raise
+				_arm_right.rotation.x = lerpf(_arm_right.rotation.x, 2.15, raise)
+				_arm_right.rotation.y = -0.32 * raise
+				_arm_right.rotation.z = 0.05
+				_head.rotation.x = -0.22 * raise + chew * 0.03
+				_head.rotation.y = 0.0
+				_torso.rotation.x += 0.03 * raise
 			"rest":
-				_leg_left.rotation.x = 0.75
-				_leg_right.rotation.x = 0.75
+				# Lower the torso and shoulder pivots, and rotate both legs forward.
+				_leg_left.rotation.x = 1.55
+				_leg_right.rotation.x = 1.55
+				_leg_left.position.y = HIP_HEIGHT - 0.36
+				_leg_right.position.y = HIP_HEIGHT - 0.36
+				_torso.position.y = 0.49
+				_head.position.y = 0.77
+				_arm_left.position.y = 0.67
+				_arm_right.position.y = 0.67
+				_torso.rotation.x = -0.10
+				_arm_left.rotation.x = 0.24
+				_arm_right.rotation.x = 0.24
 				_head.rotation.x = -0.16
+	_name_label.position.y = 1.35 if activity == "rest" else 1.80

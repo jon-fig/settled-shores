@@ -76,7 +76,7 @@ func rotate_structure() -> void:
 	feedback.emit("Structure rotation: %d degrees" % (structure_rotation * 90))
 
 func get_mode_description() -> String:
-	if player != null and player.survival_mode:
+	if player != null and player.survival_mode and not player.terrain_placement_mode:
 		var tool: String = player.survival.inventory.equipped
 		return "Survival   ·   %s   ·   I  Inventory" % (Items.label(tool) if tool != "" else "Bare hands")
 	if structure_mode:
@@ -98,7 +98,7 @@ func _process(_delta: float) -> void:
 		_set_visuals_visible(false)
 		return
 
-	if structure_mode and not player.survival_mode:
+	if structure_mode and player.terrain_placement_mode:
 		_update_preview(hit)
 	else:
 		_update_highlight(hit)
@@ -180,7 +180,7 @@ func _set_visuals_visible(visible_state: bool) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not _is_active():
 		return
-	if player.survival_mode:
+	if player.survival_mode and not player.terrain_placement_mode:
 		var bag: Inventory = player.survival.inventory
 		if event is InputEventKey and event.pressed and not event.echo:
 			var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
@@ -291,7 +291,7 @@ func _place_block() -> void:
 	if _villager_in_bounds(AABB(Vector3(target), Vector3.ONE)):
 		feedback.emit("A villager is in the way.")
 		return
-	if player.survival_mode:
+	if player.survival_mode and not player.terrain_placement_mode:
 		var bag: Inventory = player.survival.inventory
 		var item := bag.active_item()
 		var block := Items.placeable_block(item)
@@ -325,7 +325,7 @@ func cancel_harvest() -> void:
 var pickup_delay := 0.0
 
 func _physics_process(delta: float) -> void:
-	if _is_active() and player.survival_mode:
+	if _is_active() and player.survival_mode and not player.terrain_placement_mode:
 		pickup_delay -= delta
 		if pickup_delay <= 0:
 			pickup_delay = 0.15

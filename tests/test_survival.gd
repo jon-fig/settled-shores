@@ -5,6 +5,7 @@ func run(tf: TestFramework) -> void:
 	_recipes(tf)
 	_time_and_needs(tf)
 	_harvesting(tf)
+	_water_refill(tf)
 	_ground_items(tf)
 	_tasks(tf)
 	_saves(tf)
@@ -167,6 +168,22 @@ func _harvesting(tf: TestFramework) -> void:
 	world.set_block(plant, Blocks.BUSH, true)
 	world.remove_block(plant + Vector3i.DOWN)
 	tf.check(not world.placed_resources.has(plant), "removing support clears ownership of the uprooted bush")
+	world.free()
+
+func _water_refill(tf: TestFramework) -> void:
+	tf.begin_suite("Refilling at natural water")
+	var world := _small_world()
+	for x in range(7, 10):
+		for z in range(7, 10):
+			world.set_block(Vector3i(x, 11, z), Blocks.SPRING)
+	var bag := Inventory.new()
+	bag.add("empty_flask")
+	var error := HarvestAction.refill(world, bag, Vector3(8.5, 12.5, 10.5))
+	tf.equal(error, "", "a reachable natural water body accepts the existing refill action")
+	tf.equal([bag.count("water"), bag.count("empty_flask")], [1, 0], "water refill exchanges the flask atomically")
+	var before := bag.save_data()
+	error = HarvestAction.refill(world, bag, Vector3(8.5, 12.5, 14.5))
+	tf.check(error != "" and bag.save_data() == before, "out-of-reach water cannot refill or change inventory")
 	world.free()
 
 func _ground_items(tf: TestFramework) -> void:

@@ -1,4 +1,4 @@
-# Good Blocks — Milestone 3.1.3
+# Good Blocks — Milestone 4.3
 
 Good Blocks is an original, lightweight 3D voxel sandbox built with **Godot 4.7**
 (GDScript, **Compatibility / OpenGL renderer**). The player and three villagers
@@ -17,10 +17,9 @@ validated (see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)).
 1. Hold **left click** on a visible trunk block until the log enters your bag.
    Bare hands work. An equipped axe is faster. Each swing cuts one block.
 2. Gather three logs. Press **I**, select **Plank**, set **Batches** to 3 and
-   craft. Make one batch of sticks and a crafting table. Move the table into
-   the hotbar, select its slot, and right-click a block face to place it.
-3. Aim at the table and press **E**. Craft a wooden pickaxe from three planks
-   and two sticks. Move it into the hotbar and select it to equip.
+   craft. Make sticks from planks in the same recipe book.
+3. Craft a wooden pickaxe from three planks and two sticks directly in the
+   inventory. Move it into the hotbar and select it to equip.
 4. Mine the exposed stone bordering the blue spring, four blocks east and four
    north of spawn. Stone also lies beneath the soil. Dirt and leaves clear by
    hand. Stone tools use three stone and two sticks each.
@@ -37,8 +36,9 @@ resource in the world. The HUD shows food, water and energy reserves from 0 to
 100, plus the day and time. Sprinting requires all three reserves above 12.
 A day takes 20 real minutes by default. Escape opens a pause menu and freezes
 simulation. Inventory, dialogue and the developer console also suspend simulation.
-**Switch to creative** in the inventory restores the full block hotbar and
-structure tool. Legacy worlds open in creative mode.
+Developer terrain editing is available from the console with `terrain_mode on`
+and `terrain_mode off`; it is not exposed in the survival inventory. The legacy
+`mode survival|creative` command remains as an alias.
 
 ### HUD and usability
 
@@ -64,10 +64,10 @@ structure tool. Legacy worlds open in creative mode.
   between the hotbar and backpack, merging first. With keyboard focus on a slot,
   Enter or Space performs the left-click action. Add Alt to split or Shift to
   quick-transfer. Closing returns a held stack to its reserved slot.
-- The recipe book shows ingredients, availability and batch output. Planks,
-  sticks, and the crafting table use personal crafting. Axes and pickaxes
-  require a reachable table. Villagers keep field crafting for their existing
-  jobs.
+- The recipe book shows ingredients, availability and batch output. Every
+  recipe is crafted directly in the inventory with an atomic ingredient/output
+  transaction. Villagers keep their deterministic field crafting routines.
+  Crafting tables from older saves remain placeable decorative blocks.
 - World rendering is prepared incrementally after deterministic data
   generation: chunk meshes and collision commit in bounded frame slices with a
   progress overlay, and cancellation is safe on teardown/save/load.
@@ -97,9 +97,11 @@ structure tool. Legacy worlds open in creative mode.
 
 - Configurable world size: Small 4×4 chunks (64×64 blocks), Medium 6×6 (96×96),
   Large 8×8 (128×128); height stays 64.
-- Deterministic seeded terrain: grassy hills, dirt, stone, three refined tree
-  shapes with branches and subtle leaf tinting, grass tufts, multi-petal
-  flowers and bushes, plus a flat spawn plateau kept clear for the village.
+- Deterministic, versioned terrain: broad rolling plains, low ridges, shallow
+  valleys, occasional exposed stone, seeded ponds, sand/gravel banks, three
+  refined tree shapes, and terrain-aware pixel vegetation. The flat spawn
+  plateau stays clear for the village; seed-specific large-scale noise changes
+  the landscape silhouette.
 - Chunk storage (one byte per block), visible-face meshing, one mesh and one
   collision body per chunk, fast edits (12 ms interior / 22 ms border in a
   headless debug benchmark).
@@ -208,7 +210,7 @@ godot --headless --path . --script res://tests/run_tests.gd
 | Left click / right click | Break / place in creative. Left places the preview in structure mode |
 | B | Toggle creative structure mode |
 | R | Rotate structure 90° (structure mode) |
-| E | Use an aimed crafting table, talk to a nearby villager, or close dialogue |
+| E | Talk to a nearby villager or close dialogue |
 | V | Show / hide the first-person viewmodel |
 | F1 | Show / hide the HUD |
 | F3 | Toggle the FPS/performance overlay |
@@ -229,7 +231,8 @@ is evaluated, and villagers/LLM controllers never receive access to it.
 | `help`, `/help`, `help COMMAND`, `/help COMMAND` | List commands or show a command's description and argument usage |
 | `time`, `time set HH:MM` | Inspect the clock or set the hour and minute of the current day |
 | `day_length [SECONDS]` | Inspect or set the real duration of a simulated day |
-| `mode survival\|creative` | Switch between gathering and free block editing |
+| `mode survival\|creative` | Legacy alias for survival or Terrain Placement Mode |
+| `terrain_mode [on\|off]` | Inspect or toggle free developer terrain placement |
 | `display [windowed\|fullscreen\|borderless]` | Inspect or save the display mode. Also available on the start menu |
 | `pos` | Show the player's coordinates |
 | `tp x y z` | Teleport to coordinates |
@@ -261,14 +264,17 @@ failure rather than moving the player into geometry.
 godot --headless --path . --import                                # first run only
 godot --headless --path . --script res://tests/run_tests.gd       # full suite and scene smoke tests
 godot --headless --path . --script res://tests/bench_edits.gd     # edit costs
-godot --headless --path . --script res://tests/bench_worlds.gd    # preset costs
+godot --headless --path . --script res://tests/bench_worlds.gd    # preset costs and generation phases
+godot --headless --path . --script res://tests/bench_terrain_variety.gd  # five-seed comparison
+godot --headless --path . --script res://tests/world_diagnostics.gd     # JSON world diagnostics
+# one seed/preset/version: --script res://tests/world_diagnostics.gd -- 1111 small 3
 godot --headless --path . --script res://tests/bench_npcs.gd      # 3 villagers
 godot --headless --path . --script res://tests/bench_mesh.gd      # meshing evidence
 godot --headless --path . --script res://tests/run_social.gd      # focused social suite
 godot --path . --resolution 1280x720 --script res://tests/bench_survival.gd
 ```
 
-The current suite reports **1,006 checks, 0 failures**; the focused social suite
+The current suite reports **1,190 checks, 0 failures**; the focused social suite
 reports **97 checks, 0 failures**. It covers coordinate math,
 chunk storage, deterministic terrain,
 meshing/culling, collision, edits, selective rebuilds, edit profiling, world
@@ -284,7 +290,8 @@ validation, hearing boundaries, inbox bounds/deduplication, explicit task
 suspend/resume and activity-feed deduplication. Survival suites
 exercise actual crouch movement and held-click harvesting, transactions,
 crafting, pausing, needs, interruption and resumption, physical NPC work, and
-v1–v4 save loading, cursor reservations, hotbar cycling and workstation access.
+v1–v4 save loading, cursor reservations, hotbar cycling and direct inventory
+crafting.
 
 Milestone 3.2 adds continuous first-person harvesting, material-colored voxel
 fragments and villager work gestures. Player and villager tools share procedural
@@ -292,6 +299,56 @@ geometry. The Windows graphical suite passed 1,023 checks, including the
 near-wall arm render test. The same stationary benchmark described below
 measured 475.2 FPS, 1.92 ms median, 3.17 ms p95 and a 29.04 ms longest frame
 in one Milestone 3.2 run.
+
+Milestone 4.2 passes all 1,064 headless checks. The five-seed comparison
+(`tests/bench_terrain_variety.gd`) measured surface elevation ranges of 23–24
+blocks, with Small-world pond coverage varying from 78 to 159 water blocks and
+surface stone columns from 11 to 19. Two Medium seeds differed from 318 to 565
+water blocks and from 994 to 1,042 vegetation blocks. Rendered seed captures
+are written to `.godot/terrain-*.png` by `tests/terrain_capture.gd`.
+
+Milestone 4.3 keeps every existing generation-version block hash unchanged in
+an 18-case seed/preset/version comparison (three representative cases are
+pinned as SHA-256 fixtures in the test suite). It removes redundant scans from
+terrain generation: direct column writes, a pond-proximity index and cached
+chunk columns during canopy sealing. On the local debug headless benchmark,
+data-only generation fell from 1.5 s to about 0.3 s (Small), 4.8 s to 1.2 s
+(Medium) and 9.2 s to 2.2 s (Large); full generation plus initial
+mesh/collision fell from 2.3/5.3/9.8 s to about 1.1/1.6/3.0 s. The tree canopy
+seal remains the largest generation phase.
+
+Editing diagnostics now separate validation/writes, mesh build, mesh
+assignment, collision replacement, vegetation rebuild and pickup transactions.
+Headless interior edits measured 12.7–16.1 ms (mesh build 9.2–11.0 ms,
+collision 3.3–5.0 ms); border edits 22.9–24.3 ms across two chunks (build
+16.9–18.1 ms, collision 5.8–6.2 ms); a pickup cost 0.1–0.3 ms. Picking or
+placing a flower/bush previously rebuilt a whole chunk mesh and collision; it
+now rebuilds only vegetation, measured at 0.9–1.1 ms. These figures are CPU
+timings on a headless debug build, not rendered frame times.
+
+World diagnostics (`tests/world_diagnostics.gd`) report elevation, surface
+materials, water bodies, exposed stone, trees/flowers/bushes, walkable coverage
+and reachable spawn-area resources as JSON. Across Small seeds 1111 and 7777,
+Medium seeds 31337 and 9001 and Large seed 2026, wood, exposed stone, berry
+bushes and usable water were all reachable by bounded A* from spawn (20–381
+nodes). Nearest water lay 19–21.5 blocks away, outside the villager target
+search's 900-cell budget from spawn; that bounded-search gap is documented as a
+known limitation rather than silently widening the search.
+
+On Windows with the GTX 750 Ti, OpenGL Compatibility, Medium world (seed 2026),
+three villagers and a 1280×720 window, the final stationary sample measured
+549.8 FPS, 1.68 ms median, 2.73 ms p95 and a 26.68 ms worst frame. Scripted
+harvesting and pickup measured 522.8 FPS, 1.60 ms median, 2.72 ms p95 and an
+85.83 ms worst frame. The worst frame followed a synchronous edit/pickup call
+that took 59.47 ms; the earlier 108–179 ms spikes were not reproduced.
+This identifies a costly edit path in the scripted sample but does not explain
+the earlier runs' full spikes.
+
+The final 4×4 seed 2026 meshing benchmark measured 19,132 visible quads,
+137.52 ms mesh construction, 20.50 ms collision construction, and 185.1 ms
+incremental preparation with a 16.93 ms longest step. Data-only generation was
+1.58 s. Full generation plus mesh/collision took 2.40 s Small, 5.25 s Medium,
+and 9.48 s Large in the local headless debug benchmark.
 
 The graphical survival benchmark samples 20 seconds at spawn and another
 20 seconds with scripted harvests and pickup attempts. On Windows
@@ -343,6 +400,7 @@ scripts/dev/             developer console + command registry
 tests/                   headless suites, smoke test, manual benchmarks
 docs/ARCHITECTURE.md     storage, meshing, NPC/navigation design, AI-facing API
 docs/MESHING.md          meshing benchmark evidence and decision
+docs/STREAMING.md        chunk-streaming readiness and prerequisites
 ```
 
 ## Save files
@@ -359,6 +417,13 @@ installed on eligible grass at the village plateau. Machine preferences live
 separately in `user://settings.cfg` (`user://display.cfg` is still read for
 backwards compatibility).
 
+New saves record a terrain generation version separately from the save format.
+Version 1 saves without metadata and 4.1 version 2 saves keep their original
+terrain algorithm; new worlds use version 3. Natural ponds use static water
+blocks, and their banks use sand or gravel. Flasks can be refilled near any
+reachable water source using the same reach and line-of-sight checks. Rivers
+and fluid simulation are not part of this version.
+
 ## Known limitations
 
 - Finite worlds up to 8×8 chunks; no streaming, no infinite terrain, no vertical
@@ -366,14 +431,24 @@ backwards compatibility).
 - One save slot. World size is fixed at creation.
 - A split-stack swap needs a free slot when the original slot still contains
   items. The bag keeps both stacks if there is no room.
-- Sand is deferred. World generation is unchanged.
+- Rivers and fluid simulation are deferred. Ponds are static and shallow; the
+  existing village spring remains as a reliable source near spawn.
 - Older saves only record provenance for the resources they marked as
   player-built. Unmarked blocks from those saves use the ordinary harvest rules.
 - Procedural block-data generation is synchronous; render/collision preparation
-  is incremental with a progress overlay. A large world still spends several
-  seconds in deterministic generation on slower machines.
+  is incremental with a progress overlay. After the 4.3 optimization, version 3
+  data generation took about 0.3 s Small, 1.1 s Medium and 2.0 s Large in the
+  local debug headless benchmark. The canopy-sealing pass dominates that time.
 - Greedy meshing is not implemented; the investigation and evidence are in
-  `docs/MESHING.md`. Edits still rebuild one chunk (and a neighbour at a border).
+  `docs/MESHING.md`. Edits still rebuild one chunk (and a neighbour at a border);
+  decoration-only edits now rebuild vegetation but not cube geometry or collision.
+- Villager target searches are capped at 900 standing cells. Nearest natural
+  ponds are outside that budget from spawn on representative seeds, so a water
+  job requested at spawn can fail even though bounded A* can walk to the pond.
+  The search is intentionally unchanged in 4.3; see the recommended next steps.
+- Edit spikes are dominated by synchronous chunk mesh generation, then
+  collision-shape replacement. Pickup and small inventory transactions measured
+  well below 1 ms. Collision remains deliberately synchronous with the visible mesh.
 - One structure template (wooden shelter).
 - Terrain uses baked face and contact shading. The renderer targets OpenGL
   Compatibility and does not use dynamic shadow maps or post-processing.
@@ -399,10 +474,13 @@ backwards compatibility).
 
 ## Recommended next steps
 
-1. Incremental/greedy meshing and background chunk preparation.
-2. Renewable village supplies and longer scripted schedules using the existing
+1. Close the villager water/stone target-search gap: widen the bounded search
+   or let a villager continue from a nearby loaded region, without making the
+   failure path unbounded.
+2. Incremental/greedy meshing and background chunk preparation.
+3. Chunk streaming using the "world data first, rendering second" separation and
+   the prerequisites in [`docs/STREAMING.md`](docs/STREAMING.md).
+4. Renewable village supplies and longer scripted schedules using the existing
    task requests and completion results.
-3. An external agent service issuing validated high-level intentions (move,
+5. An external agent service issuing validated high-level intentions (move,
    inspect, gather, build); the engine keeps executing movement deterministically.
-4. Chunk streaming using the existing "world data first, rendering second"
-   separation.

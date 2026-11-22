@@ -78,7 +78,19 @@ func advance(world: VoxelWorld, bag: Inventory, eye: Vector3, seconds: float, dr
 	return {"status": "completed", "item": item, "collected": 0 if item == "" else 1}
 
 static func refill(world: VoxelWorld, bag: Inventory, eye: Vector3, debit_slot := -1) -> String:
-	var spring := world.spring_cell()
-	if world.get_block(spring) != Blocks.SPRING or not can_reach(world, eye, spring):
-		return "Stand beside the blue village spring to refill."
+	var source := Vector3i(roundi(eye.x), roundi(eye.y), roundi(eye.z))
+	var found := false
+	for y in range(maxi(0, source.y - 2), mini(WorldConfig.WORLD_HEIGHT, source.y + 3)):
+		for z in range(source.z - 3, source.z + 4):
+			for x in range(source.x - 3, source.x + 4):
+				var cell := Vector3i(x, y, z)
+				if world.get_block(cell) == Blocks.SPRING and can_reach(world, eye, cell):
+					found = true
+					break
+			if found:
+				break
+		if found:
+			break
+	if not found:
+		return "Stand beside a reachable water source to refill."
 	return bag.exchange({"empty_flask": 1}, {"water": 1}, debit_slot)

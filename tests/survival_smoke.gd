@@ -178,7 +178,18 @@ func _generated_canopy() -> void:
 	Input.action_release(direction)
 	await _frames(65)
 	tf.check(player.is_on_floor() and absf(player.position.y - (start.y - 1)) < 0.02, "jump lands on the adjacent lower generated crown")
-	tf.check(not PlayerSafety.is_body_blocked(world, player.position, player.get_body_size()), "stepped foliage landing leaves the body clear")
+	var blocked := PlayerSafety.is_body_blocked(world, player.position, player.get_body_size())
+	if blocked:
+		var box := PlayerSafety.body_aabb(player.position, player.get_body_size())
+		var min_cell := Vector3i(floori(box.position.x), floori(box.position.y), floori(box.position.z))
+		var max_cell := Vector3i(floori(box.end.x - 0.0001), floori(box.end.y - 0.0001), floori(box.end.z - 0.0001))
+		for y in range(min_cell.y, max_cell.y + 1):
+			for z in range(min_cell.z, max_cell.z + 1):
+				for x in range(min_cell.x, max_cell.x + 1):
+					var cell := Vector3i(x, y, z)
+					if Blocks.is_solid(world.get_block(cell)):
+						print("Generated canopy overlap: feet=%s cell=%s block=%s" % [player.position, cell, Blocks.get_display_name(world.get_block(cell))])
+	tf.check(not blocked, "stepped foliage landing leaves the body clear")
 
 func _leaf_top(x: int, z: int) -> int:
 	for y in range(WorldConfig.WORLD_HEIGHT - 1, WorldGenerator.BASE_HEIGHT - 9, -1):

@@ -185,6 +185,7 @@ func _register_commands() -> void:
 	registry.register("time", "time [set HH:MM]", "Show the world clock or set its time of day", 0, 2, _cmd_time)
 	registry.register("day_length", "day_length [SECONDS]", "Show or set real seconds per simulated day", 0, 1, _cmd_day_length)
 	registry.register("mode", "mode survival|creative", "Choose player gathering or free building", 1, 1, _cmd_mode)
+	registry.register("terrain_mode", "terrain_mode [on|off]", "Toggle free developer terrain placement", 0, 1, _cmd_terrain_mode)
 	registry.register("display", "display [windowed|fullscreen|borderless]", "Show or save the display mode", 0, 1, _cmd_display)
 	registry.register("pos", "pos", "Show the player position", 0, 0, _cmd_pos)
 	registry.register("tp", "tp x y z", "Teleport the player", 3, 3, _cmd_tp)
@@ -242,8 +243,20 @@ func _cmd_mode(args: PackedStringArray) -> String:
 	var mode := args[0].to_lower()
 	if mode not in ["survival", "creative"]:
 		return "Error: usage: mode survival|creative"
-	_player().set_survival_mode(mode == "survival")
+	_player().set_terrain_placement_mode(mode == "creative")
 	return "Player mode: %s." % mode
+
+func _cmd_terrain_mode(args: PackedStringArray) -> String:
+	var player := _player()
+	if player == null:
+		return NO_SESSION
+	if args.is_empty():
+		return "Terrain Placement Mode: %s." % ("on" if player.terrain_placement_mode else "off")
+	var value := String(args[0]).to_lower()
+	if value not in ["on", "off"]:
+		return "Error: usage: terrain_mode [on|off]"
+	player.set_terrain_placement_mode(value == "on")
+	return "Terrain Placement Mode %s." % value
 
 func _cmd_display(args: PackedStringArray) -> String:
 	if main == null:

@@ -12,6 +12,7 @@ func run(tf: TestFramework) -> void:
 	world.set_block(Vector3i(20, 40, 4), Blocks.PLANKS) # chunk (1,0)
 
 	var payload := world.to_save_data(Vector3(4.5, 41.0, 4.5), Vector2(0.5, -0.2))
+	tf.equal(payload.generation_version, 3, "new saves record the terrain generation version")
 	tf.equal(SaveManager.write_payload(payload, path), "", "save file written")
 	tf.check(FileAccess.file_exists(path), "save file exists on disk")
 	tf.equal((payload["chunks"] as Dictionary).size(), 2, "only modified chunks are stored")
@@ -32,6 +33,24 @@ func run(tf: TestFramework) -> void:
 		)
 		tf.check(world_loaded.chunks[Vector2i(1, 0)].modified, "loaded chunks stay marked modified")
 		world_loaded.free()
+
+	var old_world := VoxelWorld.new()
+	old_world.generation_version = 2
+	old_world.generate(2026, 2, 2)
+	old_world.set_block(Vector3i(4, 40, 4), Blocks.COBBLESTONE)
+	var old_payload := old_world.to_save_data(Vector3(4.5, 41.0, 4.5), Vector2.ZERO)
+	var old_loaded := VoxelWorld.new()
+	tf.equal(old_loaded.apply_save_data(old_payload), "", "4.1 generation version loads")
+	tf.equal(old_loaded.generation_version, 2, "4.1 generation metadata selects its original algorithm")
+	tf.check(_same_chunks(old_world.chunks, old_loaded.chunks), "4.1 terrain and player edits survive versioned regeneration")
+	var missing_generation := old_payload.duplicate(true)
+	missing_generation.erase("generation_version")
+	var legacy_loaded := VoxelWorld.new()
+	tf.equal(legacy_loaded.apply_save_data(missing_generation), "", "save without generation metadata loads")
+	tf.equal(legacy_loaded.generation_version, 1, "legacy save selects the pre-outcrop generator")
+	old_world.free()
+	old_loaded.free()
+	legacy_loaded.free()
 
 	tf.begin_suite("Corrupt and incompatible saves")
 	var corrupt_path := "user://test_world_corrupt.json"
@@ -71,3 +90,11 @@ func _cleanup(paths: Array) -> void:
 	for path: String in paths:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
+
+func _same_chunks(a: Dictionary, b: Dictionary) -> bool:
+	if a.size() != b.size():
+		return false
+	for pos: Vector2i in a:
+		if not b.has(pos) or a[pos].blocks != b[pos].blocks:
+			return false
+	return true

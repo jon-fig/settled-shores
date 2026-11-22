@@ -1,0 +1,2 @@
+# Keep Godot's generated import sidecars LF on every platform.
+*.png.import text eol=lf
