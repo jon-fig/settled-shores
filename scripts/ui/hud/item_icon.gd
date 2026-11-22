@@ -41,6 +41,10 @@ func _draw() -> void:
 		_draw_face([middle + rise, middle + across, middle - rise, middle - across], Vector3i.UP, 1.0)
 		_draw_face([middle - across, middle - rise, middle - rise + drop, middle - across + drop], Vector3i.LEFT, 0.72)
 		_draw_face([middle - rise, middle + across, middle + across + drop, middle - rise + drop], Vector3i.BACK, 0.88)
+	elif item_id == "bed":
+		draw_rect(Rect2(center + Vector2(-0.42, -0.04) * side, Vector2(0.84, 0.27) * side), Color("#845735"))
+		draw_rect(Rect2(center + Vector2(-0.42, -0.19) * side, Vector2(0.25, 0.19) * side), Color("#f4e6c9"))
+		draw_rect(Rect2(center + Vector2(-0.17, -0.19) * side, Vector2(0.59, 0.19) * side), Color("#397d73"))
 	elif Items.is_equippable(item_id):
 		# The tool sprites are already drawn on the diagonal.
 		draw_texture_rect(ToolModel.icon(item_id), Rect2(center - extent * 0.5, extent), false)

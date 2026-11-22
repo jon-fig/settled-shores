@@ -3,6 +3,7 @@ extends RefCounted
 ## String item IDs live in bags, recipes and save files.
 
 const DEFINITIONS := {
+	"bed": {"name": "Bed", "category": "furniture", "stack": 4},
 	"log": {"name": "Wood log", "block": Blocks.WOOD, "category": "material", "stack": 16},
 	"plank": {"name": "Plank", "block": Blocks.PLANKS, "category": "material", "stack": 32},
 	"stick": {"name": "Stick", "category": "material", "stack": 32},
@@ -47,6 +48,8 @@ static func placeable_block(id: String) -> int:
 static func description(id: String) -> String:
 	var item: Dictionary = DEFINITIONS.get(id, {})
 	match item.get("category", ""):
+		"furniture":
+			return "Right-click a clear floor with the bed selected. Aim at a placed bed and press E to sleep."
 		"tool":
 			return "Select its hotbar slot to equip. Speeds up %s harvests." % String(item.kind)
 		"food":

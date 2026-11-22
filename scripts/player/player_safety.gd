@@ -32,8 +32,13 @@ static func is_body_blocked(world: VoxelWorld, feet: Vector3, size := DEFAULT_BO
 	for y in range(min_cell.y, max_cell.y + 1):
 		for z in range(min_cell.z, max_cell.z + 1):
 			for x in range(min_cell.x, max_cell.x + 1):
-				if Blocks.is_solid(world.get_block(Vector3i(x, y, z))):
+				var cell := Vector3i(x, y, z)
+				if Blocks.is_solid(world.get_block(cell)):
 					return true
+				if world.beds.footprint.has(cell):
+					var bed: Vector3i = world.beds.footprint[cell]
+					if box.intersects(BedSites.bounds(bed, world.beds.entries[bed].facing)):
+						return true
 	return false
 
 ## True when the body's feet are inside the supported world boundaries.
