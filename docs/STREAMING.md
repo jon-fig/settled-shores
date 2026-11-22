@@ -1,4 +1,6 @@
-# Chunk streaming readiness (Milestone 4.3)
+# Chunk streaming readiness
+
+This is a design investigation from Milestone 4.3. Current worlds have finite, fully generated chunk grids; runtime chunk streaming and infinite terrain are unimplemented. See [architecture](ARCHITECTURE.md) for the current world model and [performance notes](PERFORMANCE.md) for measured generation costs.
 
 Streaming is **not implemented**. This note records which parts of the current
 architecture already separate world data from rendered chunks, which parts still

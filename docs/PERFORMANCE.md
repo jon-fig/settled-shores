@@ -1,0 +1,38 @@
+# Performance notes
+
+These measurements are historical local samples, with their original version and workload. They are useful for comparing code paths and investigating regressions. Run the scripts in the [development guide](DEVELOPMENT.md) to measure a current build on your machine.
+
+## Environment and measurement types
+
+The principal graphical samples used Windows, an Intel i5-4590, 12 GB DDR3, an NVIDIA GTX 750 Ti, Godot Compatibility / OpenGL 3.3, and a 1280×720 window. The survival benchmark used a Medium 6×6 chunk world with seed 2026 and three villagers. Headless debug timings measure CPU work without a rendered frame; windowed samples include rendering and scheduling. V-Sync and FPS caps affect frame intervals, so comparisons need the same settings.
+
+## Graphical frame samples
+
+| Version and workload | FPS | Median | p95 | Longest |
+| --- | ---: | ---: | ---: | ---: |
+| Milestone 3.1 stationary spawn, run A | 456.5 | 2.04–2.11 ms across two runs | 3.32–4.24 ms across two runs | 17.47–33.44 ms across two runs |
+| Milestone 3.1 stationary spawn, run B | 412.8 | See range above | See range above | See range above |
+| Milestone 3.2 stationary sample | 475.2 | 1.92 ms | 3.17 ms | 29.04 ms |
+| Game-feel branch stationary sample | 299.4 | 2.49 ms | 7.22 ms | 108.57 ms |
+| Game-feel branch 40 scripted harvests | 301.9 | 2.26 ms | 5.85 ms | 179.49 ms |
+| Milestone 4.2 stationary, Medium seed 2026 | 549.8 | 1.68 ms | 2.73 ms | 26.68 ms |
+| Milestone 4.2 scripted edits and pickups | 522.8 | 1.60 ms | 2.72 ms | 85.83 ms |
+| Milestone 5.2 two bed seekers and one gatherer, 120 frames | about 59.8 by median interval | 16.73 ms | 16.83 ms | 18.20 ms |
+
+The 5.2 windowed suite sampled frame intervals under its test runner and may include the runner's scheduling or frame cap. It is not directly comparable to the earlier uncapped `bench_survival.gd` runs. The 4.2 worst scripted frame followed a synchronous edit/pickup call of 59.47 ms. Earlier 108–179 ms spikes did not recur in that run, and their exact cause remains unconfirmed. The 5.2 short sample cannot establish long-session worst-case frame time.
+
+## Generation and preparation
+
+The 4.2 headless benchmark measured full generation plus initial mesh and collision at 2.40 s Small, 5.25 s Medium and 9.48 s Large. Data-only Small generation was 1.58 s. Milestone 4.3 changed initial column writes, pond proximity lookup and canopy-sealing column caches while retaining versioned block hashes. Its local debug headless data-only samples fell from roughly 1.5/4.8/9.2 s to 0.3/1.1/2.0 s for Small/Medium/Large. Full generation plus mesh and collision fell from about 2.3/5.3/9.8 s to 1.1/1.6/3.0 s. Canopy sealing remained the largest generation phase.
+
+For a 4×4 seed-2026 world, the later meshing sample found 19,132 visible quads, 137.52 ms mesh construction, 20.50 ms collision construction and 185.1 ms incremental preparation, with a 16.93 ms longest preparation step. An earlier 4×4 sample measured 17,468 quads, 117–365 ms mesh creation and 25–33 ms collision. After resource warm-up, incremental preparation of 16 chunks took 169 ms wall time with a 10.7 ms median and 15.9 ms longest step; an unwarmed first step reached 92.7 ms. These are separate samples and fixtures. The [meshing investigation](MESHING.md) records the greedy-meshing experiment and decision.
+
+## Editing and navigation
+
+The Milestone 4.3 headless edit profiler measured 12.7–16.1 ms for interior edits, including 9.2–11.0 ms mesh build and 3.3–5.0 ms collision. Border edits across two chunks took 22.9–24.3 ms, with 16.9–18.1 ms mesh build and 5.8–6.2 ms collision. Decoration-only edits rebuilt vegetation in 0.9–1.1 ms. Pickups measured 0.1–0.3 ms. Earlier runs reported wider edit ranges of 12–26 ms interior and 22–83 ms border, illustrating local variance. Mesh and collision changes remain synchronous on terrain edits.
+
+For a 6×6 world and 120 goals at radius 11, bounded NPC path planning measured 2.3 ms median and 3.3 ms average after heap and walkability-cache changes; the earlier average was 7.4 ms. A three-villager headless run over 600 physics ticks measured about 2.3–2.9 ms average physics/process CPU. Resource scans and bed route probes also run on the main thread. Bed discovery bounds each actor to a 24-block radius, 16 approaches and 256 A* nodes per approach, with one route probe per physics tick. The short 5.2 concurrent sample showed no large spike; heavy simultaneous surface searches remain a possible source of latency.
+
+## Terrain diagnostics and constraints
+
+`tests/world_diagnostics.gd` reads chunk arrays to report elevation, surface materials, ponds, exposed stone, vegetation and reachable resources. On representative Small, Medium and Large seeds, wood, stone, berries and usable water were reachable from spawn within bounded A*. Some ponds 19–21.5 blocks from spawn remained beyond a villager's 900-cell local flood. The world generator's version-1 through version-3 block hashes remain regression fixtures. Runtime chunk streaming is not implemented; [streaming readiness](STREAMING.md) describes prerequisites.
