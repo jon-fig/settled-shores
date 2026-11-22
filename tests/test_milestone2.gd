@@ -331,6 +331,8 @@ func _navigation_tests(tf: TestFramework) -> void:
 	tf.check(not bool(down["ok"]), "navigation refuses drops deeper than three blocks")
 	var allowed := VoxelNavigation.find_path(cliff, Vector3i(4, 25, 4), Vector3i(12, 21, 4), 1500, 5)
 	tf.check(bool(allowed["ok"]), "raising the drop limit allows the same route")
+	var one_way_controller := WanderController.new()
+	tf.check(not one_way_controller.has_safe_return(cliff, Vector3i(12, 21, 4), Vector3i(4, 25, 4)), "wander destinations are rejected when a villager cannot return uphill")
 	cliff.free()
 
 	tf.check(not bool(VoxelNavigation.find_path(world, start, Vector3i(500, 21, 500))["ok"]), "out-of-world goals fail")

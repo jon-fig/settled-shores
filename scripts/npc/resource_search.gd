@@ -22,6 +22,8 @@ var _columns := 0
 var _probes := 0
 var candidates := 0
 var valid_stands := 0
+var resource_probes := 0
+var last_rejection := ""
 var _truncated := false
 var _probe_truncated := false
 
@@ -48,6 +50,7 @@ func _surface_step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionar
 			var material := int(chunk.blocks[y * layer_size + column_index])
 			if material == block and not skip.has(cell) and not world.placed_resources.has(cell):
 				candidates += 1
+				resource_probes += 1
 				for dir in VoxelNavigation.DIRS_4:
 					var side := cell + Vector3i(dir.x, 0, dir.y)
 					for dy in [1, 0, -1, 2]:
@@ -59,6 +62,7 @@ func _surface_step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionar
 							_probe_truncated = _probe_truncated or (not route.ok and route.nodes >= PROBE_NODES)
 							if route.ok:
 								return {"status": "found", "cell": cell, "stand": stand}
+							last_rejection = "Resource interaction position is unreachable."
 							return {}
 			if material != Blocks.AIR and material != Blocks.LEAVES and not Blocks.is_decoration(material):
 				break
@@ -86,8 +90,12 @@ func step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionary:
 			return {
 				"status": "failed", "code": code,
 				"reason": "No reachable resource in the search area (%s)." % code,
-				"cells": _next, "columns": _columns, "candidates": candidates,
-				"valid_stands": valid_stands, "path_probes": _probes,
+				"search_origin": [ _origin.x, _origin.y, _origin.z ],
+				"resource": block, "cells": _next, "columns": _columns,
+				"candidates": candidates, "valid_stands": valid_stands,
+				"resource_probes": resource_probes, "path_probes": _probes,
+				"budget_exhausted": code == "SEARCH_BUDGET_EXHAUSTED",
+				"last_rejection": last_rejection,
 			}
 		var stand := _queue[_next]
 		_next += 1
@@ -98,6 +106,7 @@ func step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionary:
 				var target := side + Vector3i.UP * dy
 				if world.get_block(target) == block and not skip.has(target) and not world.placed_resources.has(target):
 					candidates += 1
+					resource_probes += 1
 					if HarvestAction.can_reach(world, eye, target):
 						return {"status": "found", "cell": target, "stand": stand}
 		for neighbour: Dictionary in VoxelNavigation.neighbours(world, stand, VoxelNavigation.MAX_DROP, _walkable):
@@ -108,3 +117,15 @@ func step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionary:
 				_queue.append(cell)
 				_visited[cell] = true
 	return {"status": "searching"}
+
+func matches_origin(cell: Vector3i) -> bool:
+	return cell == _origin
+
+func diagnostics() -> Dictionary:
+	return {
+		"search_origin": [_origin.x, _origin.y, _origin.z],
+		"candidates": candidates, "valid_stands": valid_stands,
+		"resource_probes": resource_probes, "path_probes": _probes,
+		"cells": _next, "columns": _columns, "budget_exhausted": _truncated or _probe_truncated or _probes >= MAX_PATH_PROBES,
+		"last_rejection": last_rejection,
+	}

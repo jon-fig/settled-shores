@@ -320,6 +320,8 @@ func _villager_work() -> void:
 		if npc.tasks.current.is_empty():
 			break
 	tf.check(npc.tasks.last_result.get("status") == "completed" and bag.count("stone") > 0, "Milo discovers and mines exposed spring stone with a pickaxe")
+	var mining_diagnostics: Dictionary = npc.tasks.last_result.get("diagnostics", {})
+	tf.check(mining_diagnostics.has("search_origin") and mining_diagnostics.has("path_probes") and mining_diagnostics.has("resource_probes"), "successful mining reports search origin and bounded probe counts")
 	tf.check(saw_pick, "working villager switches to the wooden pickaxe")
 	npc.survival.needs.hydration = 5.0
 	for _i in range(600):
