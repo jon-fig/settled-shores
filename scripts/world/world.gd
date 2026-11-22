@@ -251,6 +251,9 @@ func spawn_drop(cell: Vector3i, id: String, count := 1) -> void:
 func collect_near(feet: Vector3, bag: Inventory) -> void:
 	if drops.is_empty():
 		return
+	var started_us := Time.get_ticks_usec()
+	var stacks := 0
+	var units := 0
 	var origin := Vector3i(feet.floor())
 	for x in range(-1, 2):
 		for z in range(-1, 2):
@@ -263,7 +266,11 @@ func collect_near(feet: Vector3, bag: Inventory) -> void:
 				var count := int(node.get_meta("count"))
 				var amount := mini(count, bag.space_for(id))
 				if amount > 0:
-					bag.exchange_with_edit({}, {id: amount}, _take_drop.bind(cell, count - amount))
+					if bag.exchange_with_edit({}, {id: amount}, _take_drop.bind(cell, count - amount)) == "":
+						stacks += 1
+						units += amount
+	if stacks > 0:
+		edit_profiler.record_pickup(Time.get_ticks_usec() - started_us, stacks, units)
 
 func _take_drop(cell: Vector3i, remaining: int) -> bool:
 	var node: Node3D = drops[cell]
@@ -375,6 +382,7 @@ func remove_block(world_pos: Vector3i) -> bool:
 func set_blocks(edits: Array, built := false, paid := false) -> bool:
 	if edits.is_empty():
 		return false
+	var edit_started_us := Time.get_ticks_usec()
 
 	# An edit during incremental preparation must never race a queued chunk.
 	# Complete the queued work synchronously first; player controls are disabled
@@ -431,14 +439,21 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 
 	# A neighbouring chunk only needs a rebuild when the opacity of the edited
 	# border block changed (that is the only way its visible faces can change).
+	# Decoration <-> air transitions never affect the cube mesh or collision
+	# (both skip decorations), so picking a flower only rebuilds vegetation.
 	var vegetation_dirty: Dictionary = {}
 	for change: Dictionary in changed:
 		var local: Vector3i = change["local"]
+		var previous: int = change["previous"]
+		var block: int = change["block"]
 		var chunk_pos := WorldConfig.world_to_chunk(change["position"])
-		dirty[chunk_pos] = true
-		if Blocks.is_decoration(change["previous"]) or Blocks.is_decoration(change["block"]):
+		var decoration_change := Blocks.is_decoration(previous) or Blocks.is_decoration(block)
+		if decoration_change:
 			vegetation_dirty[chunk_pos] = true
-		if Blocks.is_opaque(change["previous"]) == Blocks.is_opaque(change["block"]):
+		if (previous == Blocks.AIR or Blocks.is_decoration(previous)) and (block == Blocks.AIR or Blocks.is_decoration(block)):
+			continue
+		dirty[chunk_pos] = true
+		if Blocks.is_opaque(previous) == Blocks.is_opaque(block):
 			continue
 		if local.x == 0:
 			_add_if_loaded(dirty, chunk_pos + Vector2i.LEFT)
@@ -449,14 +464,28 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 		elif local.z == CHUNK_SIZE - 1:
 			_add_if_loaded(dirty, chunk_pos + Vector2i.DOWN)
 
-	var started_us := Time.get_ticks_usec()
 	var mesh_us := 0
 	var collision_us := 0
+	var vegetation_us := 0
+	var mesh_build_us := 0
+	var mesh_assign_us := 0
+	var mesh_chunks := 0
 	for chunk_pos: Vector2i in dirty.keys():
 		var timings := _rebuild_chunk(chunk_pos, vegetation_dirty.has(chunk_pos))
+		mesh_chunks += 1
 		mesh_us += int(timings["mesh_us"])
 		collision_us += int(timings["collision_us"])
-	edit_profiler.record(Time.get_ticks_usec() - started_us, mesh_us, collision_us, dirty.size())
+		vegetation_us += int(timings["vegetation_us"])
+		mesh_build_us += int(timings["mesh_build_us"])
+		mesh_assign_us += int(timings["mesh_assign_us"])
+	for chunk_pos: Vector2i in vegetation_dirty.keys():
+		if dirty.has(chunk_pos):
+			continue
+		vegetation_us += _rebuild_vegetation(chunk_pos)
+	edit_profiler.record(
+		Time.get_ticks_usec() - edit_started_us, mesh_us, collision_us, mesh_chunks,
+		vegetation_us, mesh_build_us, mesh_assign_us
+	)
 
 	for position: Vector3i in changed_positions:
 		block_changed.emit(position, get_block(position))
@@ -496,20 +525,39 @@ func _add_if_loaded(dirty: Dictionary, chunk_pos: Vector2i) -> void:
 
 ## Rebuilds one chunk's render mesh + collision (and optionally its vegetation).
 ## Returns timing data.
+## Rebuilds only the instanced decorations of one chunk.
+func _rebuild_vegetation(chunk_pos: Vector2i) -> int:
+	var chunk: Chunk = chunks.get(chunk_pos)
+	var node: ChunkNode = chunk_nodes.get(chunk_pos)
+	if chunk == null or node == null:
+		return 0
+	var started_us := Time.get_ticks_usec()
+	node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos))
+	var elapsed_us := Time.get_ticks_usec() - started_us
+	chunk_rebuilt.emit(chunk_pos)
+	return elapsed_us
+
 func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false) -> Dictionary:
 	var chunk: Chunk = chunks.get(chunk_pos)
 	var node: ChunkNode = chunk_nodes.get(chunk_pos)
 	if chunk == null or node == null:
-		return {"mesh_us": 0, "collision_us": 0}
+		return {
+			"mesh_us": 0, "collision_us": 0, "vegetation_us": 0,
+			"mesh_build_us": 0, "mesh_assign_us": 0,
+		}
 	var started_us := Time.get_ticks_usec()
 	var geometry := ChunkMesher.build_chunk_geometry(chunks, chunk_pos)
-	var mesh_us := Time.get_ticks_usec() - started_us
+	var mesh_build_us := Time.get_ticks_usec() - started_us
 	var timings := node.set_geometry(geometry["mesh"], _material, geometry["faces"])
-	timings["mesh_us"] = mesh_us + int(timings["mesh_us"])
+	var mesh_assign_us := int(timings["mesh_us"])
+	timings["mesh_us"] = mesh_build_us + mesh_assign_us
+	timings["mesh_build_us"] = mesh_build_us
+	timings["mesh_assign_us"] = mesh_assign_us
+	timings["vegetation_us"] = 0
 	if rebuild_vegetation:
 		var veg_started := Time.get_ticks_usec()
 		node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos))
-		timings["mesh_us"] = int(timings["mesh_us"]) + (Time.get_ticks_usec() - veg_started)
+		timings["vegetation_us"] = Time.get_ticks_usec() - veg_started
 	chunk_rebuilt.emit(chunk_pos)
 	return timings
 
