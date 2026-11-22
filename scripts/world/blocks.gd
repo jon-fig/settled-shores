@@ -187,6 +187,26 @@ const DEFINITIONS := {
 	},
 }
 
+## id-indexed property tables. Generation and navigation ask for solid/opaque/
+## decoration thousands of times per frame, so avoid nested dictionary lookups.
+static var _solid_lookup := PackedByteArray()
+static var _opaque_lookup := PackedByteArray()
+static var _decoration_lookup := PackedByteArray()
+
+static func _ensure_lookups() -> void:
+	if _solid_lookup.size() == 256:
+		return
+	_solid_lookup.resize(256)
+	_opaque_lookup.resize(256)
+	_decoration_lookup.resize(256)
+	for key: int in DEFINITIONS.keys():
+		if bool(DEFINITIONS[key]["solid"]):
+			_solid_lookup[key] = 1
+		if bool(DEFINITIONS[key]["opaque"]):
+			_opaque_lookup[key] = 1
+		if bool(DEFINITIONS[key].get("decoration", false)):
+			_decoration_lookup[key] = 1
+
 static func is_valid(block_id: int) -> bool:
 	return DEFINITIONS.has(block_id)
 
@@ -196,20 +216,17 @@ static func get_display_name(block_id: int) -> String:
 	return String(DEFINITIONS[block_id]["name"])
 
 static func is_solid(block_id: int) -> bool:
-	if not DEFINITIONS.has(block_id):
-		return false
-	return bool(DEFINITIONS[block_id]["solid"])
+	_ensure_lookups()
+	return block_id >= 0 and block_id < 256 and _solid_lookup[block_id] == 1
 
 static func is_opaque(block_id: int) -> bool:
-	if not DEFINITIONS.has(block_id):
-		return false
-	return bool(DEFINITIONS[block_id]["opaque"])
+	_ensure_lookups()
+	return block_id >= 0 and block_id < 256 and _opaque_lookup[block_id] == 1
 
 ## Decorations are non-solid vegetation rendered as instanced quads.
 static func is_decoration(block_id: int) -> bool:
-	if not DEFINITIONS.has(block_id):
-		return false
-	return bool(DEFINITIONS[block_id].get("decoration", false))
+	_ensure_lookups()
+	return block_id >= 0 and block_id < 256 and _decoration_lookup[block_id] == 1
 
 ## Air and decorations can be walked through.
 static func is_passable(block_id: int) -> bool:
