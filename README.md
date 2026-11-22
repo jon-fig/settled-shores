@@ -1,4 +1,4 @@
-# Good Blocks — Milestone 3.1.3
+# Good Blocks — Milestone 4.2
 
 Good Blocks is an original, lightweight 3D voxel sandbox built with **Godot 4.7**
 (GDScript, **Compatibility / OpenGL renderer**). The player and three villagers
@@ -17,10 +17,9 @@ validated (see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)).
 1. Hold **left click** on a visible trunk block until the log enters your bag.
    Bare hands work. An equipped axe is faster. Each swing cuts one block.
 2. Gather three logs. Press **I**, select **Plank**, set **Batches** to 3 and
-   craft. Make one batch of sticks and a crafting table. Move the table into
-   the hotbar, select its slot, and right-click a block face to place it.
-3. Aim at the table and press **E**. Craft a wooden pickaxe from three planks
-   and two sticks. Move it into the hotbar and select it to equip.
+   craft. Make sticks from planks in the same recipe book.
+3. Craft a wooden pickaxe from three planks and two sticks directly in the
+   inventory. Move it into the hotbar and select it to equip.
 4. Mine the exposed stone bordering the blue spring, four blocks east and four
    north of spawn. Stone also lies beneath the soil. Dirt and leaves clear by
    hand. Stone tools use three stone and two sticks each.
@@ -65,10 +64,10 @@ and `terrain_mode off`; it is not exposed in the survival inventory. The legacy
   between the hotbar and backpack, merging first. With keyboard focus on a slot,
   Enter or Space performs the left-click action. Add Alt to split or Shift to
   quick-transfer. Closing returns a held stack to its reserved slot.
-- The recipe book shows ingredients, availability and batch output. Planks,
-  sticks, and the crafting table use personal crafting. Axes and pickaxes
-  require a reachable table. Villagers keep field crafting for their existing
-  jobs.
+- The recipe book shows ingredients, availability and batch output. Every
+  recipe is crafted directly in the inventory with an atomic ingredient/output
+  transaction. Villagers keep their deterministic field crafting routines.
+  Crafting tables from older saves remain placeable decorative blocks.
 - World rendering is prepared incrementally after deterministic data
   generation: chunk meshes and collision commit in bounded frame slices with a
   progress overlay, and cancellation is safe on teardown/save/load.
@@ -98,9 +97,11 @@ and `terrain_mode off`; it is not exposed in the survival inventory. The legacy
 
 - Configurable world size: Small 4×4 chunks (64×64 blocks), Medium 6×6 (96×96),
   Large 8×8 (128×128); height stays 64.
-- Deterministic seeded terrain: grassy hills, dirt, stone, three refined tree
-  shapes with branches and subtle leaf tinting, grass tufts, multi-petal
-  flowers and bushes, plus a flat spawn plateau kept clear for the village.
+- Deterministic, versioned terrain: broad rolling plains, low ridges, shallow
+  valleys, occasional exposed stone, seeded ponds, sand/gravel banks, three
+  refined tree shapes, and terrain-aware pixel vegetation. The flat spawn
+  plateau stays clear for the village; seed-specific large-scale noise changes
+  the landscape silhouette.
 - Chunk storage (one byte per block), visible-face meshing, one mesh and one
   collision body per chunk, fast edits (12 ms interior / 22 ms border in a
   headless debug benchmark).
@@ -209,7 +210,7 @@ godot --headless --path . --script res://tests/run_tests.gd
 | Left click / right click | Break / place in creative. Left places the preview in structure mode |
 | B | Toggle creative structure mode |
 | R | Rotate structure 90° (structure mode) |
-| E | Use an aimed crafting table, talk to a nearby villager, or close dialogue |
+| E | Talk to a nearby villager or close dialogue |
 | V | Show / hide the first-person viewmodel |
 | F1 | Show / hide the HUD |
 | F3 | Toggle the FPS/performance overlay |
@@ -286,7 +287,8 @@ validation, hearing boundaries, inbox bounds/deduplication, explicit task
 suspend/resume and activity-feed deduplication. Survival suites
 exercise actual crouch movement and held-click harvesting, transactions,
 crafting, pausing, needs, interruption and resumption, physical NPC work, and
-v1–v4 save loading, cursor reservations, hotbar cycling and workstation access.
+v1–v4 save loading, cursor reservations, hotbar cycling and direct inventory
+crafting.
 
 Milestone 3.2 adds continuous first-person harvesting, material-colored voxel
 fragments and villager work gestures. Player and villager tools share procedural
@@ -294,6 +296,28 @@ geometry. The Windows graphical suite passed 1,023 checks, including the
 near-wall arm render test. The same stationary benchmark described below
 measured 475.2 FPS, 1.92 ms median, 3.17 ms p95 and a 29.04 ms longest frame
 in one Milestone 3.2 run.
+
+Milestone 4.2 passes all 1,064 headless checks. The five-seed comparison
+(`tests/bench_terrain_variety.gd`) measured surface elevation ranges of 23–24
+blocks, with Small-world pond coverage varying from 78 to 159 water blocks and
+surface stone columns from 11 to 19. Two Medium seeds differed from 318 to 565
+water blocks and from 994 to 1,042 vegetation blocks. Rendered seed captures
+are written to `.godot/terrain-*.png` by `tests/terrain_capture.gd`.
+
+On Windows with the GTX 750 Ti, OpenGL Compatibility, Medium world (seed 2026),
+three villagers and a 1280×720 window, the final stationary sample measured
+549.8 FPS, 1.68 ms median, 2.73 ms p95 and a 26.68 ms worst frame. Scripted
+harvesting and pickup measured 522.8 FPS, 1.60 ms median, 2.72 ms p95 and an
+85.83 ms worst frame. The worst frame followed a synchronous edit/pickup call
+that took 59.47 ms; the earlier 108–179 ms spikes were not reproduced.
+This identifies a costly edit path in the scripted sample but does not explain
+the earlier runs' full spikes.
+
+The final 4×4 seed 2026 meshing benchmark measured 19,132 visible quads,
+137.52 ms mesh construction, 20.50 ms collision construction, and 185.1 ms
+incremental preparation with a 16.93 ms longest step. Data-only generation was
+1.58 s. Full generation plus mesh/collision took 2.40 s Small, 5.25 s Medium,
+and 9.48 s Large in the local headless debug benchmark.
 
 The graphical survival benchmark samples 20 seconds at spawn and another
 20 seconds with scripted harvests and pickup attempts. On Windows
@@ -361,6 +385,13 @@ installed on eligible grass at the village plateau. Machine preferences live
 separately in `user://settings.cfg` (`user://display.cfg` is still read for
 backwards compatibility).
 
+New saves record a terrain generation version separately from the save format.
+Version 1 saves without metadata and 4.1 version 2 saves keep their original
+terrain algorithm; new worlds use version 3. Natural ponds use static water
+blocks, and their banks use sand or gravel. Flasks can be refilled near any
+reachable water source using the same reach and line-of-sight checks. Rivers
+and fluid simulation are not part of this version.
+
 ## Known limitations
 
 - Finite worlds up to 8×8 chunks; no streaming, no infinite terrain, no vertical
@@ -368,12 +399,14 @@ backwards compatibility).
 - One save slot. World size is fixed at creation.
 - A split-stack swap needs a free slot when the original slot still contains
   items. The bag keeps both stacks if there is no room.
-- Sand is deferred. World generation is unchanged.
+- Rivers and fluid simulation are deferred. Ponds are static and shallow; the
+  existing village spring remains as a reliable source near spawn.
 - Older saves only record provenance for the resources they marked as
   player-built. Unmarked blocks from those saves use the ordinary harvest rules.
 - Procedural block-data generation is synchronous; render/collision preparation
-  is incremental with a progress overlay. A large world still spends several
-  seconds in deterministic generation on slower machines.
+  is incremental with a progress overlay. Version 3 generation took 1.9–2.0 s
+  for Small, 4.5–4.6 s for Medium and 10.0 s for Large in the local debug
+  headless seed comparison. Those figures include vegetation and pond placement.
 - Greedy meshing is not implemented; the investigation and evidence are in
   `docs/MESHING.md`. Edits still rebuild one chunk (and a neighbour at a border).
 - One structure template (wooden shelter).

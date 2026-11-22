@@ -413,11 +413,11 @@ These include `HudTheme` (palette, spacing, panel and bar styles),
   The cursor reserves units in an existing slot. Committed moves update the
   ordered stacks, and saving or closing retains any remaining units in their
   reserved slot. Split swaps require room for the displaced stack.
-- The recipe book previews atomic batch transactions. Personal recipes include
-  planks, sticks and the crafting table. Tool recipes require a table opened with
-  E within 3.4 blocks. Crafting rechecks the selected station for block identity,
-  reach, and line of sight. NPC tasks explicitly use field crafting for their
-  existing tool recipes and keep their shared transaction rules.
+- The recipe book previews atomic batch transactions. All player recipes,
+  including tools, are available directly in the inventory. Legacy crafting
+  table IDs remain loadable for old saves, but tables no longer unlock crafting
+  and are not listed as a recipe or harvest drop. NPC tasks retain field
+  crafting for their existing tool recipes and use the same transaction rules.
 - Survival edits use an inventory transaction around the voxel write. Protected
   resource coordinates identify player-built blocks to NPCs. The optional
   `paid_resources` list identifies placements that can return survival drops.
@@ -503,7 +503,7 @@ world existence remain separate concepts.
   NPC gathering/mining/refilling, dialogue transfers and orders, display
   transitions, and legacy/current session reloads;
 - `test_inventory_slots` and `inventory_scene_smoke`: moves, splits, merge limits,
-  cursor persistence, wheel wraparound, station access and v3 slot migration;
+  cursor persistence, wheel wraparound, direct crafting and v3 slot migration;
 - `test_settings`: defaults, persistence round-trip, legacy `display.cfg`
   fallback and malformed values;
 - `test_preparation`: bounded steps, progress, cancellation, revision/stale
@@ -651,4 +651,43 @@ placements retain their recovery behavior. The inventory no longer changes
 player mode. Developer terrain editing is exposed through `terrain_mode on`,
 `terrain_mode off`, and `terrain_mode`; `mode survival|creative` remains a
 backwards-compatible alias.
+
+### Milestone 4.2 generation
+
+New worlds use generator version 3. It layers broad low-frequency elevation
+with smaller hills and ridges, then carves deterministic shallow basins away
+from the spawn plateau. Basin floors use dirt or gravel, and their banks use
+the appended sand and gravel IDs (15 and 16); water uses the existing spring
+block and does not simulate flow. Shoreline vegetation is sparse, open gentle
+plains receive more grass and flowers, and tree sites avoid steep slopes.
+Rivers are deferred because the finite-world water model uses static voxels.
+
+Version 1 regenerates the pre-outcrop heightmap, version 2 retains the 4.1
+heightmap and stone outcrops, and version 3 uses the new terrain. Saves without
+generation metadata map to version 1. Saved edited chunks are overlaid after
+their versioned base terrain is generated, preserving player edits and drops.
+Generation version is independent of the save format version.
+
+The final seed comparison covered Small seeds 1111 and 7777, Medium seeds
+31337 and 9001, and Large seed 2026. Surface elevation range varied from 23 to
+24 blocks; same-size seeds differed in pond water, shoreline material, surface
+stone columns and decorative vegetation. The regression suite confirms
+version-3 determinism, height bounds, chunk seam continuity, pond/material
+presence, refill reachability and versioned save regeneration.
+
+### Milestone 4.2 performance
+
+On Windows/GTX 750 Ti, Compatibility renderer, 1280×720, Medium seed 2026 with
+three villagers: stationary 549.8 FPS, 1.68 ms median, 2.73 ms p95 and 26.68 ms
+worst; scripted editing 522.8 FPS, 1.60 ms median, 2.72 ms p95 and 85.83 ms
+worst. Instrumentation found the worst editing frame immediately after a
+synchronous edit/pickup callback of 59.47 ms. The earlier 108–179 ms spikes did
+not recur in this run, and their cause remains unknown.
+
+The 4×4 seed-2026 meshing benchmark measured 19,132 visible quads, 137.52 ms
+mesh construction, 20.50 ms collision construction and 185.1 ms incremental
+preparation (16.93 ms longest step). Full generation plus mesh/collision was
+2.40 s Small, 5.25 s Medium and 9.48 s Large; data-only generation was 1.58 s.
+The face-culled mesher and one-collision-body-per-chunk architecture remain in
+place.
 
