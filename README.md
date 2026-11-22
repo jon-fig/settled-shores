@@ -1,4 +1,4 @@
-# Good Blocks — Milestone 4.2
+# Good Blocks — Milestone 4.3
 
 Good Blocks is an original, lightweight 3D voxel sandbox built with **Godot 4.7**
 (GDScript, **Compatibility / OpenGL renderer**). The player and three villagers
@@ -264,14 +264,17 @@ failure rather than moving the player into geometry.
 godot --headless --path . --import                                # first run only
 godot --headless --path . --script res://tests/run_tests.gd       # full suite and scene smoke tests
 godot --headless --path . --script res://tests/bench_edits.gd     # edit costs
-godot --headless --path . --script res://tests/bench_worlds.gd    # preset costs
+godot --headless --path . --script res://tests/bench_worlds.gd    # preset costs and generation phases
+godot --headless --path . --script res://tests/bench_terrain_variety.gd  # five-seed comparison
+godot --headless --path . --script res://tests/world_diagnostics.gd     # JSON world diagnostics
+# one seed/preset/version: --script res://tests/world_diagnostics.gd -- 1111 small 3
 godot --headless --path . --script res://tests/bench_npcs.gd      # 3 villagers
 godot --headless --path . --script res://tests/bench_mesh.gd      # meshing evidence
 godot --headless --path . --script res://tests/run_social.gd      # focused social suite
 godot --path . --resolution 1280x720 --script res://tests/bench_survival.gd
 ```
 
-The current suite reports **1,006 checks, 0 failures**; the focused social suite
+The current suite reports **1,190 checks, 0 failures**; the focused social suite
 reports **97 checks, 0 failures**. It covers coordinate math,
 chunk storage, deterministic terrain,
 meshing/culling, collision, edits, selective rebuilds, edit profiling, world
@@ -303,6 +306,34 @@ blocks, with Small-world pond coverage varying from 78 to 159 water blocks and
 surface stone columns from 11 to 19. Two Medium seeds differed from 318 to 565
 water blocks and from 994 to 1,042 vegetation blocks. Rendered seed captures
 are written to `.godot/terrain-*.png` by `tests/terrain_capture.gd`.
+
+Milestone 4.3 keeps every existing generation-version block hash unchanged in
+an 18-case seed/preset/version comparison (three representative cases are
+pinned as SHA-256 fixtures in the test suite). It removes redundant scans from
+terrain generation: direct column writes, a pond-proximity index and cached
+chunk columns during canopy sealing. On the local debug headless benchmark,
+data-only generation fell from 1.5 s to about 0.3 s (Small), 4.8 s to 1.2 s
+(Medium) and 9.2 s to 2.2 s (Large); full generation plus initial
+mesh/collision fell from 2.3/5.3/9.8 s to about 1.1/1.6/3.0 s. The tree canopy
+seal remains the largest generation phase.
+
+Editing diagnostics now separate validation/writes, mesh build, mesh
+assignment, collision replacement, vegetation rebuild and pickup transactions.
+Headless interior edits measured 12.7–16.1 ms (mesh build 9.2–11.0 ms,
+collision 3.3–5.0 ms); border edits 22.9–24.3 ms across two chunks (build
+16.9–18.1 ms, collision 5.8–6.2 ms); a pickup cost 0.1–0.3 ms. Picking or
+placing a flower/bush previously rebuilt a whole chunk mesh and collision; it
+now rebuilds only vegetation, measured at 0.9–1.1 ms. These figures are CPU
+timings on a headless debug build, not rendered frame times.
+
+World diagnostics (`tests/world_diagnostics.gd`) report elevation, surface
+materials, water bodies, exposed stone, trees/flowers/bushes, walkable coverage
+and reachable spawn-area resources as JSON. Across Small seeds 1111 and 7777,
+Medium seeds 31337 and 9001 and Large seed 2026, wood, exposed stone, berry
+bushes and usable water were all reachable by bounded A* from spawn (20–381
+nodes). Nearest water lay 19–21.5 blocks away, outside the villager target
+search's 900-cell budget from spawn; that bounded-search gap is documented as a
+known limitation rather than silently widening the search.
 
 On Windows with the GTX 750 Ti, OpenGL Compatibility, Medium world (seed 2026),
 three villagers and a 1280×720 window, the final stationary sample measured
@@ -369,6 +400,7 @@ scripts/dev/             developer console + command registry
 tests/                   headless suites, smoke test, manual benchmarks
 docs/ARCHITECTURE.md     storage, meshing, NPC/navigation design, AI-facing API
 docs/MESHING.md          meshing benchmark evidence and decision
+docs/STREAMING.md        chunk-streaming readiness and prerequisites
 ```
 
 ## Save files
@@ -404,11 +436,19 @@ and fluid simulation are not part of this version.
 - Older saves only record provenance for the resources they marked as
   player-built. Unmarked blocks from those saves use the ordinary harvest rules.
 - Procedural block-data generation is synchronous; render/collision preparation
-  is incremental with a progress overlay. Version 3 generation took 1.9–2.0 s
-  for Small, 4.5–4.6 s for Medium and 10.0 s for Large in the local debug
-  headless seed comparison. Those figures include vegetation and pond placement.
+  is incremental with a progress overlay. After the 4.3 optimization, version 3
+  data generation took about 0.3 s Small, 1.1 s Medium and 2.0 s Large in the
+  local debug headless benchmark. The canopy-sealing pass dominates that time.
 - Greedy meshing is not implemented; the investigation and evidence are in
-  `docs/MESHING.md`. Edits still rebuild one chunk (and a neighbour at a border).
+  `docs/MESHING.md`. Edits still rebuild one chunk (and a neighbour at a border);
+  decoration-only edits now rebuild vegetation but not cube geometry or collision.
+- Villager target searches are capped at 900 standing cells. Nearest natural
+  ponds are outside that budget from spawn on representative seeds, so a water
+  job requested at spawn can fail even though bounded A* can walk to the pond.
+  The search is intentionally unchanged in 4.3; see the recommended next steps.
+- Edit spikes are dominated by synchronous chunk mesh generation, then
+  collision-shape replacement. Pickup and small inventory transactions measured
+  well below 1 ms. Collision remains deliberately synchronous with the visible mesh.
 - One structure template (wooden shelter).
 - Terrain uses baked face and contact shading. The renderer targets OpenGL
   Compatibility and does not use dynamic shadow maps or post-processing.
@@ -434,10 +474,13 @@ and fluid simulation are not part of this version.
 
 ## Recommended next steps
 
-1. Incremental/greedy meshing and background chunk preparation.
-2. Renewable village supplies and longer scripted schedules using the existing
+1. Close the villager water/stone target-search gap: widen the bounded search
+   or let a villager continue from a nearby loaded region, without making the
+   failure path unbounded.
+2. Incremental/greedy meshing and background chunk preparation.
+3. Chunk streaming using the "world data first, rendering second" separation and
+   the prerequisites in [`docs/STREAMING.md`](docs/STREAMING.md).
+4. Renewable village supplies and longer scripted schedules using the existing
    task requests and completion results.
-3. An external agent service issuing validated high-level intentions (move,
+5. An external agent service issuing validated high-level intentions (move,
    inspect, gather, build); the engine keeps executing movement deterministically.
-4. Chunk streaming using the existing "world data first, rendering second"
-   separation.

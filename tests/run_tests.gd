@@ -19,6 +19,7 @@ const SUITES := [
 	preload("res://tests/test_milestone2.gd"),
 	preload("res://tests/test_survival.gd"),
 	preload("res://tests/test_inventory_slots.gd"),
+	preload("res://tests/test_milestone43.gd"),
 ]
 const SMOKE_TEST := preload("res://tests/smoke_test.gd")
 
