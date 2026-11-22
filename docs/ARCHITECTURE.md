@@ -637,3 +637,18 @@ VillageController can bootstrap a pickaxe from two reachable logs using the
 NPC field recipes for planks, sticks and the wooden pickaxe. Its ordinary
 routine has no axe-crafting step. A missing pickaxe fails the stone job, while
 an unreachable work site fails during target selection or navigation.
+### Milestone 4.1 resource and terrain rules
+
+World generation remains deterministic from the seed and now records an explicit
+`generation_version` in new saves. Existing saves without that field are treated
+as legacy version 1 metadata and continue to validate without changing the save
+format. New terrain includes sparse, slope-bound stone outcrops outside the
+spawn clearing; the existing underground stone remains authoritative.
+
+Harvest provenance is kept in `VoxelWorld.placed_resources`: free developer
+terrain placements are protected from survival recovery and paid survival
+placements retain their recovery behavior. The inventory no longer changes
+player mode. Developer terrain editing is exposed through `terrain_mode on`,
+`terrain_mode off`, and `terrain_mode`; `mode survival|creative` remains a
+backwards-compatible alias.
+

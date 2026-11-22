@@ -37,8 +37,9 @@ resource in the world. The HUD shows food, water and energy reserves from 0 to
 100, plus the day and time. Sprinting requires all three reserves above 12.
 A day takes 20 real minutes by default. Escape opens a pause menu and freezes
 simulation. Inventory, dialogue and the developer console also suspend simulation.
-**Switch to creative** in the inventory restores the full block hotbar and
-structure tool. Legacy worlds open in creative mode.
+Developer terrain editing is available from the console with `terrain_mode on`
+and `terrain_mode off`; it is not exposed in the survival inventory. The legacy
+`mode survival|creative` command remains as an alias.
 
 ### HUD and usability
 
@@ -229,7 +230,8 @@ is evaluated, and villagers/LLM controllers never receive access to it.
 | `help`, `/help`, `help COMMAND`, `/help COMMAND` | List commands or show a command's description and argument usage |
 | `time`, `time set HH:MM` | Inspect the clock or set the hour and minute of the current day |
 | `day_length [SECONDS]` | Inspect or set the real duration of a simulated day |
-| `mode survival\|creative` | Switch between gathering and free block editing |
+| `mode survival\|creative` | Legacy alias for survival or Terrain Placement Mode |
+| `terrain_mode [on\|off]` | Inspect or toggle free developer terrain placement |
 | `display [windowed\|fullscreen\|borderless]` | Inspect or save the display mode. Also available on the start menu |
 | `pos` | Show the player's coordinates |
 | `tp x y z` | Teleport to coordinates |

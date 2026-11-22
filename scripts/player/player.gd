@@ -35,6 +35,9 @@ var crouched := false
 var mouse_captured := false
 var survival := SurvivalState.new(Inventory.PLAYER_CAPACITY)
 var survival_mode := true
+## Developer-only free terrain editing. This is deliberately separate from
+## survival_mode so normal survival state and inventory remain intact.
+var terrain_placement_mode := false
 var rest_remaining := 0.0
 
 func _ready() -> void:
@@ -243,7 +246,16 @@ func can_stand() -> bool:
 
 func set_survival_mode(enabled: bool) -> void:
 	survival_mode = enabled
+	if enabled:
+		terrain_placement_mode = false
 	building_tool.cancel_harvest()
 	building_tool.structure_mode = false
 	building_tool.mode_changed.emit(false, building_tool.get_mode_description())
 	survival_mode_changed.emit(enabled)
+
+func set_terrain_placement_mode(enabled: bool) -> void:
+	terrain_placement_mode = enabled
+	building_tool.cancel_harvest()
+	building_tool.structure_mode = false
+	building_tool.mode_changed.emit(false, building_tool.get_mode_description())
+	survival_mode_changed.emit(not enabled)

@@ -30,6 +30,7 @@ const SPAWN_CLEAR_RADIUS := 9.0
 ## Trunks are kept at least this far apart (Chebyshev) so neighbouring canopies
 ## cannot merge into sealed one-block gaps.
 const MIN_TREE_SPACING := 5
+const GENERATION_VERSION := 2
 
 ## Tree shapes, chosen deterministically per tree.
 const TREE_OAK := 0
@@ -62,6 +63,7 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 			heights[z * width + x] = height
 			_fill_column(chunks, x, z, height)
 
+	_place_rock_outcrops(chunks, heights, width, depth, center_x, center_z, world_seed)
 	_plant_trees(chunks, heights, width, depth, center_x, center_z, world_seed)
 	_scatter_vegetation(chunks, heights, width, depth, center_x, center_z, world_seed)
 
@@ -69,6 +71,30 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	var spawn_z := depth / 2
 	var spawn_height := heights[spawn_z * width + spawn_x]
 	return Vector3(float(spawn_x) + 0.5, float(spawn_height) + 1.0, float(spawn_z) + 0.5)
+
+## Small coherent deposits on exposed terrain. Candidate cells must sit on a
+## slope, keeping flat grass readable while making stone discoverable away from
+## the spawn spring. Every choice is coordinate-hash based.
+static func _place_rock_outcrops(chunks: Dictionary, heights: PackedInt32Array, width: int, depth: int, center_x: float, center_z: float, seed: int) -> void:
+	for z in range(2, depth - 2):
+		for x in range(2, width - 2):
+			if Vector2(float(x) - center_x, float(z) - center_z).length() < SPAWN_CLEAR_RADIUS + 4.0:
+				continue
+			var top: int = heights[z * width + x]
+			var high := 0
+			for dir: Vector2i in DIRS_4:
+				high = maxi(high, heights[(z + dir.y) * width + x + dir.x] - top)
+			if high < 2 or _hash01(x + 71, z + 113, seed + 19) > 0.045:
+				continue
+			var size := 1 + int(_hash01(x + 17, z + 29, seed + 23) * 3.0)
+			for i in range(size):
+				var dx := int(_hash01(x + i * 13, z + i * 7, seed + 31) * 3.0) - 1
+				var dz := int(_hash01(x + i * 19, z + i * 11, seed + 37) * 3.0) - 1
+				var px := x + dx
+				var pz := z + dz
+				var py: int = heights[pz * width + px] + 1
+				if _get_block(chunks, px, py, pz) == Blocks.AIR:
+					_set_block(chunks, px, py, pz, Blocks.STONE)
 
 static func _height_at(noise: FastNoiseLite, x: int, z: int, center_x: float, center_z: float) -> int:
 	var value := noise.get_noise_2d(float(x), float(z))

@@ -18,7 +18,8 @@ static func build_payload(
 	spawn: Vector3,
 	player_position: Vector3,
 	player_look: Vector2,
-	chunks: Dictionary
+	chunks: Dictionary,
+	generation_version := WorldGenerator.GENERATION_VERSION
 ) -> Dictionary:
 	var entries := {}
 	for chunk_pos: Vector2i in chunks.keys():
@@ -30,6 +31,7 @@ static func build_payload(
 	return {
 		"game": "Good Blocks",
 		"format_version": FORMAT_VERSION,
+		"generation_version": generation_version,
 		"saved_at": Time.get_datetime_string_from_system(true),
 		"seed": world_seed,
 		"chunks_x": chunks_x,
@@ -116,6 +118,8 @@ static func validate_payload(payload: Dictionary) -> String:
 	var version := int(payload["format_version"])
 	if version > FORMAT_VERSION:
 		return "save file uses format version %d, this build supports up to %d" % [version, FORMAT_VERSION]
+	if payload.has("generation_version") and not Items.whole(payload.generation_version, 1, WorldGenerator.GENERATION_VERSION):
+		return "unsupported world-generation version"
 
 	for key: String in ["seed", "chunks_x", "chunks_z", "chunks"]:
 		if not payload.has(key):

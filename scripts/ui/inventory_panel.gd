@@ -23,7 +23,6 @@ var _detail_meta: Label
 var _cursor: HotbarSlot
 var _held_label: Label
 var _use_button: Button
-var _mode: Button
 var _craft_button: Button
 var _quantity: SpinBox
 var _cost: RichTextLabel
@@ -64,7 +63,6 @@ func _build() -> void:
 			rest_requested.emit()
 		else:
 			_set_feedback("Put down the held stack first.", "warning"))
-	_mode = _button(actions, "Switch mode", _switch_mode)
 	_feedback = _label(actions, "", 13, HudTheme.MUTED)
 	_feedback.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_feedback.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -270,7 +268,6 @@ func refresh() -> void:
 		_bag.stacks().size(), _bag.capacity, roundi(needs.satiety), roundi(needs.hydration), roundi(needs.energy),
 	]
 	_equipped_label.text = "Tool  ·  " + (Items.label(_bag.equipped) if _bag.equipped != "" else "Bare hands")
-	_mode.text = "Switch to creative" if player.survival_mode else "Switch to survival"
 	_refresh_detail()
 	_update_recipe()
 
@@ -373,12 +370,6 @@ func _refill() -> void:
 		return
 	var error := HarvestAction.refill(world, _bag, player.camera.global_position)
 	_set_feedback(error if error != "" else "Flask filled.", "warning" if error != "" else "success")
-
-func _switch_mode() -> void:
-	_bag.settle_cursor()
-	player.set_survival_mode(not player.survival_mode)
-	_set_feedback("Survival mode." if player.survival_mode else "Creative mode.", "success")
-	refresh()
 
 func show_message(text: String, kind := "info") -> void:
 	_set_feedback(text, kind)

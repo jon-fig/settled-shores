@@ -578,6 +578,9 @@ func _refresh_mode() -> void:
 	if player == null or not is_instance_valid(player):
 		_mode_label.text = ""
 		return
+	if player.terrain_placement_mode:
+		_mode_label.text = "Terrain Placement Mode   ·   %s" % Blocks.get_display_name(_selected_block_id)
+		return
 	if _is_survival():
 		if tool != null and is_instance_valid(tool) and tool.work.active:
 			var progress := 0

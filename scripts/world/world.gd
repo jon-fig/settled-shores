@@ -18,6 +18,7 @@ const CHUNK_SIZE := WorldConfig.CHUNK_SIZE
 const WORLD_HEIGHT := WorldConfig.WORLD_HEIGHT
 
 var world_seed: int = 0
+var generation_version: int = WorldGenerator.GENERATION_VERSION
 var chunks_x: int = WorldConfig.DEFAULT_CHUNKS_X
 var chunks_z: int = WorldConfig.DEFAULT_CHUNKS_Z
 var spawn_position: Vector3 = Vector3(8.5, 30.0, 8.5)
@@ -717,6 +718,7 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 	var payload := SaveManager.build_payload(
 		world_seed, chunks_x, chunks_z, spawn_position, player_position, player_look, chunks
 	)
+	payload.generation_version = generation_version
 	payload.ground_items = []
 	for cell: Vector3i in drops:
 		payload.ground_items.append([cell.x, cell.y, cell.z, drops[cell].get_meta("item"), drops[cell].get_meta("count")])
@@ -790,6 +792,7 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 		protected_cells[Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))] = false
 
 	# Skip the first build: loaded chunks are swapped in below and rebuilt once.
+	generation_version = int(payload.get("generation_version", 1))
 	generate(int(payload["seed"]), int(payload["chunks_x"]), int(payload["chunks_z"]), false)
 
 	for chunk_pos: Vector2i in loaded.keys():
