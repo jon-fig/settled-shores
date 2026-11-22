@@ -23,6 +23,8 @@ var _output: RichTextLabel = null
 var _input_line: LineEdit = null
 var _history: Array[String] = []
 var _history_index := 0
+var _draft := ""
+var _follow_output := true
 var _headless_vsync := true
 
 func _ready() -> void:
@@ -79,6 +81,7 @@ func submit(line: String) -> String:
 		if _history.size() > MAX_HISTORY:
 			_history.pop_front()
 	_history_index = _history.size()
+	_follow_output = true
 	_append_line("> " + trimmed)
 	var output := execute(trimmed)
 	if output != "":
@@ -137,12 +140,14 @@ func _on_input_gui_input(event: InputEvent) -> void:
 func _recall_history(direction: int) -> void:
 	if _history.is_empty():
 		return
+	if _history_index == _history.size():
+		_draft = _input_line.text
 	_history_index = clampi(_history_index + direction, 0, _history.size())
 	if _history_index >= _history.size():
-		_input_line.text = ""
+		_input_line.text = _draft
 	else:
 		_input_line.text = _history[_history_index]
-		_input_line.caret_column = _input_line.text.length()
+	_input_line.caret_column = _input_line.text.length()
 
 # ---------------------------------------------------------------------------
 # Output
@@ -152,7 +157,7 @@ func _append_line(text: String) -> void:
 	if _output == null:
 		return
 	_output.append_text(_escape(text) + "\n")
-	_scroll_to_bottom()
+
 
 func _append_output(text: String) -> void:
 	if _output == null:
@@ -162,19 +167,18 @@ func _append_output(text: String) -> void:
 			_output.append_text("[color=#ff9d9d]%s[/color]\n" % _escape(line))
 		else:
 			_output.append_text(_escape(line) + "\n")
-	_scroll_to_bottom()
+
 
 func _escape(text: String) -> String:
 	return text.replace("[", "[lb]")
 
-func _scroll_to_bottom() -> void:
-	# Layout is updated at the end of the frame, so defer the scroll.
-	call_deferred("_apply_scroll_bottom")
+func _on_scroll_layout() -> void:
+	if _follow_output:
+		_scroll.scroll_vertical = ceili(_scroll.get_v_scroll_bar().max_value)
 
-func _apply_scroll_bottom() -> void:
-	if _scroll == null:
-		return
-	_scroll.scroll_vertical = int(_scroll.get_v_scroll_bar().max_value)
+func _on_scroll_value(value: float) -> void:
+	var bar := _scroll.get_v_scroll_bar()
+	_follow_output = value >= bar.max_value - bar.page - 1.0
 
 # ---------------------------------------------------------------------------
 # Commands (UI-level handlers; validation lives in the registry / PlayerSafety)
@@ -188,7 +192,7 @@ func _register_commands() -> void:
 	registry.register("terrain_mode", "terrain_mode [on|off]", "Toggle free developer terrain placement", 0, 1, _cmd_terrain_mode)
 	registry.register("display", "display [windowed|fullscreen|borderless]", "Show or save the display mode", 0, 1, _cmd_display)
 	registry.register("pos", "pos", "Show the player position", 0, 0, _cmd_pos)
-	registry.register("tp", "tp x y z", "Teleport the player", 3, 3, _cmd_tp)
+	registry.register("tp", "tp x y z", "Use three space-separated numbers, for example tp 10 24 30 (no commas)", 3, 3, _cmd_tp)
 	registry.register("unstuck", "unstuck", "Move to a nearby safe position", 0, 0, _cmd_unstuck)
 	registry.register("spawn", "spawn", "Return to the world spawn", 0, 0, _cmd_spawn)
 	registry.register("fps", "fps", "Show FPS, FPS cap and V-Sync", 0, 0, _cmd_fps)
@@ -201,7 +205,8 @@ func _register_commands() -> void:
 	registry.register("npcs", "npcs", "List active villagers and their states", 0, 0, _cmd_npcs)
 	registry.register("npc_info", "npc_info ID", "Inspect one villager", 1, 1, _cmd_npc_info)
 	registry.register("npc_debug", "npc_debug on|off", "Toggle villager navigation diagnostics", 1, 1, _cmd_npc_debug)
-	registry.register("npc_spawn", "npc_spawn", "Spawn a villager near the player", 0, 0, _cmd_npc_spawn)
+	registry.register("npc_visit", "npc_visit ID", "Move the player near an existing villager", 1, 1, _cmd_npc_visit)
+	registry.register("npc_spawn", "npc_spawn", "Create a new villager near the player. Takes no arguments. Use npc_visit ID to visit an existing villager", 0, 0, _cmd_npc_spawn)
 	registry.register("visuals", "visuals on|off", "Toggle optional sky and sun polish", 1, 1, _cmd_visuals)
 	registry.register("save", "save", "Save the world", 0, 0, _cmd_save)
 	registry.register("load", "load", "Reload the saved world", 0, 0, _cmd_load)
@@ -284,7 +289,7 @@ func _cmd_tp(args: PackedStringArray) -> String:
 	for arg: String in args:
 		var parsed := ConsoleCommandRegistry.parse_number(arg)
 		if not parsed["ok"]:
-			return "Error: " + String(parsed["error"])
+			return "Error: invalid %s coordinate. %s. Use three space-separated numbers (no commas)." % [["x", "y", "z"][values.size()], parsed.error]
 		values.append(float(parsed["value"]))
 
 	var result := PlayerSafety.resolve_teleport(world, Vector3(values[0], values[1], values[2]), _body_size())
@@ -423,6 +428,18 @@ func _cmd_npc_debug(args: PackedStringArray) -> String:
 	manager.set_debug(mode == "on")
 	return "Villager navigation debug %s." % mode
 
+func _cmd_npc_visit(args: PackedStringArray) -> String:
+	if _manager() == null or _player() == null:
+		return NO_SESSION
+	var npc := _manager().get_by_id(args[0])
+	if npc == null:
+		return "Error: unknown villager ID. Use npcs to list IDs."
+	var spot := PlayerSafety.find_safe_position(_world(), npc.get_world_position() + Vector3.RIGHT * 2.0, _body_size(), 4, 4, true)
+	if not spot.ok:
+		return "Error: " + String(spot.error)
+	_player().teleport_to(spot.position)
+	return "Visited " + npc.display_name
+
 func _cmd_npc_spawn(_args: PackedStringArray) -> String:
 	var manager := _manager()
 	var player := _player()
@@ -545,6 +562,9 @@ func _build() -> void:
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_child(_scroll)
+	var bar := _scroll.get_v_scroll_bar()
+	bar.changed.connect(_on_scroll_layout)
+	bar.value_changed.connect(_on_scroll_value)
 
 	_output = RichTextLabel.new()
 	_output.bbcode_enabled = true
@@ -555,6 +575,7 @@ func _build() -> void:
 	_scroll.add_child(_output)
 
 	_input_line = LineEdit.new()
+	_input_line.keep_editing_on_text_submit = true
 	_input_line.placeholder_text = "Command (help lists commands)"
 	_input_line.custom_minimum_size = Vector2(0, 32)
 	_input_line.text_submitted.connect(_on_submitted)
