@@ -25,6 +25,8 @@ Choose Small (4×4 chunks), Medium (6×6) or Large (8×8), optionally set a seed
 | H | Toggle help overlay |
 | Backtick | Open or close developer console |
 
+Developer console commands include `fly [on|off]`, `fps [on|off]` and `coords [on|off]`. Flight preserves collisions; Space ascends, Ctrl descends, and WASD moves horizontally. Disabling flight restores gravity. The compact FPS and XYZ displays can be enabled independently and update four times per second. Bed sleep restores energy over time and lasts 25 seconds before automatically waking; E or Esc can wake the player sooner.
+
 Controls use physical key codes registered in `scripts/core/input_actions.gd`. The game also handles mouse buttons and wheel in the player and building scripts.
 
 ## Survival and gathering
@@ -37,7 +39,7 @@ Hold left click on a visible block to work until it breaks. Logs come from trunk
 
 The player bag has 24 real slots. Slots 0–7 form the hotbar. The inventory supports picking up, merging, swapping, splitting and transferring stacks with mouse or keyboard. Shift-click moves between the hotbar and backpack. Direct recipe crafting shows ingredients, missing quantities and batch output, and commits an atomic inventory exchange. The plank recipe yields four from one log, and sticks yield four from two planks. Wooden and stone tools use planks or stone plus sticks. Legacy crafting tables remain loadable but do not unlock recipes.
 
-Craft a **Bed** from four planks and two sticks. Select it in the hotbar and right-click a solid floor. Both cells of the bed need support, clear headroom and room around actors. Aim at a nearby bed and press **E** to sleep. The screen darkens and energy recovers at 28 points per simulated minute while time continues. Press **E** or **Esc** to wake. Hold left click to remove the bed, then collect its single pickup. A villager may already have reserved a shared bed.
+Craft a **Bed** from four planks and two sticks. Select it in the hotbar and right-click a solid floor. Both cells of the bed need support, clear headroom and room around actors. Aim at a nearby bed and press **E** to sleep. The screen darkens and energy recovers at 3.6 points per real second for a 25-second sleep; press **E** or **Esc** to wake early. Hold left click to remove the bed, then collect its single pickup. A villager may already have reserved a shared bed.
 
 ## Building and interaction
 

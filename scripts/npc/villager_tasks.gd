@@ -50,12 +50,22 @@ func energy_surcharge(npc: Villager) -> float:
 
 func rest_context(npc: Villager) -> Dictionary:
 	var places := []
-	for cell: Vector3i in rest.known:
-		if npc.world.beds.entries.has(cell):
+	var origin := npc.get_cell()
+	for cell: Vector3i in npc.world.beds.entries:
+		if (cell - origin).length_squared() <= VillagerRest.SEARCH_RADIUS * VillagerRest.SEARCH_RADIUS:
 			places.append({"position": VillagerRest.coordinates(cell), "available": npc.world.beds.owner(cell) == null})
+	var energy: float = npc.survival.needs.energy
+	var routine := DailyRoutine.phase(npc.world.clock, npc.npc_id)
+	var request: Dictionary = current.get("request", {})
+	var eligible: bool = request.get("action", "") == "rest" or energy <= low_threshold or (current.is_empty() and DailyRoutine.prefers_sleep(routine, energy))
 	return {
-		"energy": npc.survival.needs.energy,
-		"routine_phase": DailyRoutine.phase(npc.world.clock, npc.npc_id),
+		"energy": energy,
+		"energy_threshold": low_threshold,
+		"rest_eligible": eligible,
+		"discovery_state": "not_needed" if not eligible and rest.phase == "" else ("not_searched" if rest.phase == "" else rest.phase),
+		"search_radius": VillagerRest.SEARCH_RADIUS,
+		"search_origin": VillagerRest.coordinates(rest.search_origin if rest.search_origin != BedSites.NONE else origin),
+		"routine_phase": routine,
 		"need_priority": current.request.action if current.get("maintenance", false) else "",
 		"rest_phase": rest.phase,
 		"preferred_bed": VillagerRest.coordinates(rest.preferred),
@@ -308,6 +318,8 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 			bag.equip(tool)
 		if _search == null:
 			_search = ResourceSearch.new(npc.get_cell())
+		elif not _search.matches_origin(npc.get_cell()):
+			_search = ResourceSearch.new(npc.get_cell())
 		var found := _search.step(npc.world, block, _skip)
 		if found.status == "searching":
 			return
@@ -317,7 +329,11 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 			_diagnostics.path_found = false
 			_finish(npc, "failed", found.reason)
 			return
-		_diagnostics = {"target": found.cell, "stand": found.stand, "equipped": bag.equipped, "path_found": true}
+		_diagnostics = _search.diagnostics()
+		_diagnostics.merge({
+			"target": found.cell, "stand": found.stand, "equipped": bag.equipped,
+			"path_found": true, "resource": block,
+		}, true)
 		_target = found.cell
 		_search = null
 		if not HarvestAction.can_reach(npc.world, eye, _target):
