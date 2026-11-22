@@ -7,6 +7,7 @@ extends SceneTree
 
 const CLEAN_PATH := "res://tests/hud_check.png"
 const DEBUG_PATH := "res://tests/hud_debug_check.png"
+const DEV_OVERLAY_PATH := "res://tests/hud_dev_overlay_check.png"
 const INVENTORY_PATH := "res://tests/inventory_check.png"
 const SETTINGS_PATH := "user://hud_capture_settings.cfg"
 
@@ -52,6 +53,12 @@ func _run() -> void:
 	for _frame in range(2):
 		await process_frame
 	await _save(DEBUG_PATH)
+	main.hud.set_debug_visible(false)
+	main.hud.set_fps_overlay(true)
+	main.hud.set_coords_overlay(true)
+	for _frame in range(3):
+		await process_frame
+	await _save(DEV_OVERLAY_PATH)
 
 	# Inventory/crafting view.
 	main.player.survival.inventory.add("log", 3)

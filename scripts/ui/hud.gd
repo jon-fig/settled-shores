@@ -62,6 +62,11 @@ var _fps_label: Label
 var _perf_label: Label
 var _world_label: Label
 var _pos_label: Label
+var _dev_overlay: VBoxContainer
+var _dev_fps_label: Label
+var _dev_coords_label: Label
+var _dev_fps_enabled := false
+var _dev_coords_enabled := false
 
 var _paused := false
 var _debug_visible := false
@@ -159,11 +164,22 @@ func set_debug_visible(enabled: bool) -> void:
 	_debug_visible = enabled
 	if _debug_panel != null:
 		_debug_panel.visible = enabled and not _loading
+	_update_dev_overlay_visibility()
 	if enabled:
 		_refresh_debug()
 
 func is_debug_visible() -> bool:
 	return _debug_visible
+
+func set_fps_overlay(enabled: bool) -> void:
+	_dev_fps_enabled = enabled
+	_update_dev_overlay_visibility()
+	_refresh_dev_overlay()
+
+func set_coords_overlay(enabled: bool) -> void:
+	_dev_coords_enabled = enabled
+	_update_dev_overlay_visibility()
+	_refresh_dev_overlay()
 
 func is_loading_visible() -> bool:
 	return _loading and _loading_panel != null and _loading_panel.visible
@@ -312,6 +328,7 @@ func _build() -> void:
 	_build_prompt()
 	_build_clock()
 	_build_debug_overlay()
+	_build_dev_overlay()
 	_build_survival_panel()
 	_build_hotbar()
 	_build_toasts()
@@ -400,6 +417,43 @@ func _build_debug_overlay() -> void:
 	_pos_label = _make_label("", 11, HudTheme.MUTED)
 	for label: Label in [_fps_label, _perf_label, _world_label, _pos_label]:
 		column.add_child(label)
+
+func _build_dev_overlay() -> void:
+	_dev_overlay = VBoxContainer.new()
+	_dev_overlay.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_dev_overlay.offset_left = 14.0
+	_dev_overlay.offset_top = 12.0
+	_dev_overlay.offset_right = 190.0
+	_dev_overlay.offset_bottom = 56.0
+	_dev_overlay.add_theme_constant_override("separation", 1)
+	_dev_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dev_fps_label = _make_label("FPS: --", 14, HudTheme.TEXT)
+	_dev_coords_label = _make_label("XYZ: --", 14, HudTheme.TEXT)
+	for label: Label in [_dev_fps_label, _dev_coords_label]:
+		label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
+		label.add_theme_constant_override("shadow_offset_x", 1)
+		label.add_theme_constant_override("shadow_offset_y", 1)
+		_dev_overlay.add_child(label)
+	add_child(_dev_overlay)
+	_update_dev_overlay_visibility()
+
+func _update_dev_overlay_visibility() -> void:
+	if _dev_overlay == null:
+		return
+	_dev_overlay.offset_top = 124.0 if _debug_visible else 12.0
+	_dev_overlay.offset_bottom = _dev_overlay.offset_top + 44.0
+	_dev_fps_label.visible = _dev_fps_enabled
+	_dev_coords_label.visible = _dev_coords_enabled
+	_dev_overlay.visible = _dev_fps_enabled or _dev_coords_enabled
+
+func _refresh_dev_overlay() -> void:
+	if _dev_fps_label == null:
+		return
+	if _dev_fps_enabled:
+		_dev_fps_label.text = "FPS: %d" % Engine.get_frames_per_second()
+	if _dev_coords_enabled and player != null and is_instance_valid(player):
+		var position: Vector3 = player.global_position
+		_dev_coords_label.text = "XYZ: %.1f, %.1f, %.1f" % [position.x, position.y, position.z]
 
 func _build_survival_panel() -> void:
 	_survival_panel = PanelContainer.new()
@@ -548,6 +602,8 @@ func _process(delta: float) -> void:
 		_debug_timer = 0.0
 		if _debug_visible:
 			_refresh_debug()
+		if _dev_fps_enabled or _dev_coords_enabled:
+			_refresh_dev_overlay()
 
 func _refresh_all() -> void:
 	_refresh_hotbar()

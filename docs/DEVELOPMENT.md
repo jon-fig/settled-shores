@@ -28,6 +28,8 @@ godot --path . --resolution 1280x720 --windowed --script res://tests/run_tests.g
 
 The in-game console opens with backtick. `help` lists registered commands, `npc_info ID` shows task and routine context, `npc_visit ID` moves to a villager, and `edit_stats` reports recent edit costs. The complete command reference is in [gameplay](GAMEPLAY.md#developer-console).
 
+The `fly [on|off]` developer command enables collision-preserving free flight. WASD moves horizontally, Space ascends and Ctrl descends; gravity returns when flight is disabled. `fps [on|off]` and `coords [on|off]` independently show a small upper-left FPS/XYZ display. These display toggles and flight state are temporary and are not written to world saves. Bed sleep restores 3.6 energy per real second and lasts 25 seconds before an automatic wake (the player may wake sooner).
+
 | Command | Purpose |
 | --- | --- |
 | `godot --headless --path . --script res://tests/bench_worlds.gd` | World generation and preparation phases |
