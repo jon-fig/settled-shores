@@ -23,6 +23,7 @@ var _search: ResourceSearch
 var _work := HarvestAction.new()
 var _target := Vector3i.ZERO
 var _skip := {}
+var _diagnostics := {}
 var _wait := 0.0
 var _need_latched := {}
 var _cooldowns := {}
@@ -35,7 +36,7 @@ func visual_activity() -> String:
 	if current.is_empty() or current.status != "running" or _social_suspended:
 		return ""
 	if _work.active and _phase == "working":
-		return current.request.resource
+		return current.request.get("resource", "food")
 	if _wait > 0.0 and current.request.action == "rest":
 		return "rest"
 	return ""
@@ -102,11 +103,14 @@ func _reset_execution() -> void:
 	_work.active = false
 	_search = null
 	_skip.clear()
+	_diagnostics.clear()
 	_wait = 0.0
 
 func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
 	var result: Dictionary = current.request.duplicate(true)
 	result.status = status
+	if not _diagnostics.is_empty():
+		result.diagnostics = _diagnostics.duplicate(true)
 	if result.action == "gather":
 		result.collected = current.collected
 	if reason != "":
@@ -159,6 +163,7 @@ func is_socially_suspended() -> bool:
 	return _social_suspended
 
 func _retry(npc: Villager, reason: String) -> void:
+	_diagnostics.code = "PATH_BLOCKED" if reason == "Route blocked." else "TARGET_INVALIDATED"
 	current.retries += 1
 	if current.retries > MAX_RETRIES:
 		_finish(npc, "failed", reason)
@@ -233,6 +238,9 @@ func tick(npc: Villager, delta: float) -> void:
 				return
 			error = npc.survival.recover("rest")
 		"eat":
+			if bag.count("food") == 0 and current.maintenance:
+				_work_at_resource(npc, Blocks.BUSH, delta)
+				return
 			error = npc.survival.recover("eat")
 		"drink":
 			if bag.count("water") == 0 and bag.count("empty_flask") > 0:
@@ -252,6 +260,7 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 			var rule: Dictionary = Items.HARVEST[block]
 			var tool := bag.best_tool(rule.get("tool", ""))
 			if rule.get("required", false) and tool == "":
+				_diagnostics = {"code": "MISSING_REQUIRED_TOOL", "required_tool": rule.tool}
 				_finish(npc, "failed", "A pickaxe is required.")
 				return
 			bag.equip(tool)
@@ -261,8 +270,12 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 		if found.status == "searching":
 			return
 		if found.status == "failed":
+			_diagnostics = found.duplicate()
+			_diagnostics.equipped = bag.equipped
+			_diagnostics.path_found = false
 			_finish(npc, "failed", found.reason)
 			return
+		_diagnostics = {"target": found.cell, "stand": found.stand, "equipped": bag.equipped, "path_found": true}
 		_target = found.cell
 		_search = null
 		if not HarvestAction.can_reach(npc.world, eye, _target):
@@ -298,7 +311,10 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 			_retry(npc, result.reason)
 	elif result.status == "completed":
 		current.collected += result.collected
-		if current.collected >= int(current.request.get("quantity", 1)):
+		if current.request.action == "eat":
+			var error := npc.survival.recover("eat")
+			_finish(npc, "completed" if error == "" else "failed", error)
+		elif current.collected >= int(current.request.get("quantity", 1)):
 			_finish(npc, "completed")
 		else:
 			_phase = ""
