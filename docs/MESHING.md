@@ -1,4 +1,6 @@
-# Meshing investigation (Milestone 3.1)
+# Meshing investigation
+
+This records the Milestone 3.1 measurements and decision. See [architecture](ARCHITECTURE.md) for the current mesh pipeline and [performance notes](PERFORMANCE.md) for later measurements.
 
 ## Question
 
