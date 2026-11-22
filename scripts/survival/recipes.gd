@@ -5,6 +5,7 @@ enum Access { PERSONAL, WORKBENCH, NPC_FIELD }
 
 ## Each recipe is named for its output.
 const DEFINITIONS := {
+	"bed": {"cost": {"plank": 4, "stick": 2}, "yield": 1},
 	"plank": {"cost": {"log": 1}, "yield": 4},
 	"stick": {"cost": {"plank": 2}, "yield": 4},
 	"wooden_axe": {"cost": {"plank": 3, "stick": 2}, "yield": 1},

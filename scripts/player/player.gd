@@ -39,6 +39,7 @@ var survival_mode := true
 ## survival_mode so normal survival state and inventory remain intact.
 var terrain_placement_mode := false
 var rest_remaining := 0.0
+var sleeping_bed := BedSites.NONE
 
 func _ready() -> void:
 	InputActions.setup()
@@ -62,6 +63,7 @@ func activate() -> void:
 	set_mouse_captured(true)
 
 func deactivate() -> void:
+	wake()
 	_session_active = false
 	set_viewmodel_visible(viewmodel_enabled)
 	set_controls_enabled(false)
@@ -81,7 +83,7 @@ func set_controls_enabled(enabled: bool) -> void:
 func set_viewmodel_visible(enabled: bool) -> void:
 	viewmodel_enabled = enabled
 	if viewmodel != null:
-		viewmodel.visible = enabled and _session_active
+		viewmodel.visible = enabled and _session_active and not is_sleeping()
 
 func is_viewmodel_visible() -> bool:
 	return viewmodel != null and viewmodel.visible
@@ -131,6 +133,7 @@ func get_block_aabb() -> AABB:
 ## Moves the player without changing the look direction. Callers are
 ## responsible for validating the destination (see PlayerSafety).
 func teleport_to(position_value: Vector3) -> void:
+	wake()
 	global_position = position_value
 	velocity = Vector3.ZERO
 
@@ -138,6 +141,7 @@ func get_look_angles() -> Vector2:
 	return Vector2(rotation.y, _pitch)
 
 func apply_saved_transform(position_value: Vector3, look_values: Array) -> void:
+	wake()
 	global_position = position_value
 	velocity = Vector3.ZERO
 	var yaw := 0.0
@@ -152,6 +156,8 @@ func apply_saved_transform(position_value: Vector3, look_values: Array) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not controls_active:
+		return
+	if is_sleeping():
 		return
 
 	if event.is_action_pressed("toggle_viewmodel"):
@@ -179,6 +185,14 @@ func _physics_process(delta: float) -> void:
 	if not is_controlling():
 		velocity = Vector3.ZERO
 		return
+	if is_sleeping():
+		if world.beds.owner(sleeping_bed) != self or not is_on_floor():
+			wake()
+		else:
+			velocity = Vector3.DOWN
+			move_and_slide()
+			survival.sleep_for(world.clock.minutes_for(delta))
+			return
 
 	update_posture(Input.is_action_pressed("crouch"), delta)
 	if is_on_floor():
@@ -208,6 +222,39 @@ func _physics_process(delta: float) -> void:
 
 	if global_position.y < FALL_LIMIT and world != null:
 		return_to_spawn()
+
+func is_sleeping() -> bool:
+	return sleeping_bed != BedSites.NONE
+
+func aimed_sleeping_place(reach: float) -> Vector3i:
+	return world.aimed_bed(camera.global_position, -camera.global_basis.z, reach)
+
+func begin_sleep(bed: Vector3i) -> String:
+	if not is_controlling() or not is_on_floor():
+		return "Stand on firm ground beside the bed."
+	if aimed_sleeping_place(HarvestAction.WORKBENCH_REACH) != bed:
+		return "Look at a reachable bed."
+	if not world.beds.reserve(bed, self):
+		return "That bed is in use."
+	sleeping_bed = bed
+	rest_remaining = 0.0
+	velocity = Vector3.ZERO
+	building_tool.cancel_harvest()
+	set_viewmodel_visible(viewmodel_enabled)
+	camera.rotation.z = 0.12
+	hud.set_sleeping(true)
+	return ""
+
+func wake() -> void:
+	if not is_sleeping():
+		return
+	if is_instance_valid(world):
+		world.beds.release(sleeping_bed, self)
+	sleeping_bed = BedSites.NONE
+	camera.rotation.z = 0.0
+	set_viewmodel_visible(viewmodel_enabled)
+	if is_instance_valid(hud):
+		hud.set_sleeping(false)
 
 func return_to_spawn() -> bool:
 	var result := PlayerSafety.resolve_teleport(world, world.spawn_position, get_body_size())

@@ -17,6 +17,8 @@ var current: Dictionary = {}
 var suspended: Dictionary = {}
 var last_result: Dictionary = {}
 var last_need_result: Dictionary = {}
+var last_rest_result: Dictionary = {}
+var rest := VillagerRest.new()
 
 var _phase := ""
 var _search: ResourceSearch
@@ -24,7 +26,6 @@ var _work := HarvestAction.new()
 var _target := Vector3i.ZERO
 var _skip := {}
 var _diagnostics := {}
-var _wait := 0.0
 var _need_latched := {}
 var _cooldowns := {}
 var _social_suspended := false
@@ -37,9 +38,33 @@ func visual_activity() -> String:
 		return ""
 	if _work.active and _phase == "working":
 		return current.request.get("resource", "food")
-	if _wait > 0.0 and current.request.action == "rest":
+	if current.request.action == "rest" and rest.phase == "grounded":
 		return "rest"
 	return ""
+
+func energy_surcharge(npc: Villager) -> float:
+	if _work.active:
+		return SurvivalState.WORKING_ENERGY_PER_HOUR
+	var motion := npc.get_real_velocity()
+	return SurvivalState.MOVING_ENERGY_PER_HOUR if Vector2(motion.x, motion.z).length_squared() > 0.01 else 0.0
+
+func rest_context(npc: Villager) -> Dictionary:
+	var places := []
+	for cell: Vector3i in rest.known:
+		if npc.world.beds.entries.has(cell):
+			places.append({"position": VillagerRest.coordinates(cell), "available": npc.world.beds.owner(cell) == null})
+	return {
+		"energy": npc.survival.needs.energy,
+		"routine_phase": DailyRoutine.phase(npc.world.clock, npc.npc_id),
+		"need_priority": current.request.action if current.get("maintenance", false) else "",
+		"rest_phase": rest.phase,
+		"preferred_bed": VillagerRest.coordinates(rest.preferred),
+		"reserved_bed": VillagerRest.coordinates(rest.reserved),
+		"known_beds": places,
+		"bed_rejection": rest.rejection,
+		"last_rest_result": last_rest_result.duplicate(true),
+		"interrupted_job": suspended.duplicate(true),
+	}
 
 static func validate_request(raw: Variant) -> String:
 	if not raw is Dictionary or not raw.get("action") is String:
@@ -81,6 +106,7 @@ func submit(npc: Villager, request: Variant) -> Dictionary:
 
 func _start(npc: Villager, request: Dictionary, maintenance: bool) -> void:
 	npc.stop_moving()
+	rest.reset(npc)
 	_reset_execution()
 	_social_suspended = false
 	current = {
@@ -104,7 +130,6 @@ func _reset_execution() -> void:
 	_search = null
 	_skip.clear()
 	_diagnostics.clear()
-	_wait = 0.0
 
 func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
 	var result: Dictionary = current.request.duplicate(true)
@@ -115,6 +140,10 @@ func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
 		result.collected = current.collected
 	if reason != "":
 		result.reason = reason
+	if result.action == "rest":
+		last_rest_result = result.duplicate(true)
+		if status == "completed":
+			_need_latched.erase("energy")
 	if current.maintenance:
 		last_need_result = result
 		if status != "completed":
@@ -122,6 +151,7 @@ func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
 	else:
 		last_result = result
 	npc.stop_moving()
+	rest.reset(npc)
 	_reset_execution()
 	_social_suspended = false
 	current = suspended
@@ -131,8 +161,9 @@ func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
 	finished.emit(result.duplicate(true))
 	return result
 
-func pause_for_dialogue() -> void:
+func pause_for_dialogue(npc: Villager) -> void:
 	if not current.is_empty():
+		rest.reset(npc)
 		_reset_execution()
 		current.status = "pending"
 
@@ -145,6 +176,7 @@ func suspend_for_social(npc: Villager) -> Dictionary:
 	if _social_suspended:
 		return {"ok": true, "error": "", "action": "suspend", "task_changed": false}
 	_social_suspended = true
+	rest.reset(npc)
 	_reset_execution()
 	current.status = "pending"
 	npc.stop_moving()
@@ -187,16 +219,27 @@ func _check_needs(npc: Villager, delta: float) -> void:
 			_need_latched.erase(key)
 		if not _need_latched.has(key) or _cooldowns[action] > 0.0:
 			continue
-		if not current.is_empty() and (current.maintenance or current.request.action == action or reserve > critical_threshold):
-			continue
+		if not current.is_empty():
+			if current.request.action == action or reserve > critical_threshold:
+				continue
+			if current.request.action in ["eat", "drink"]:
+				continue
 		if reserve < lowest:
 			lowest = reserve
 			candidate = action
+	if candidate == "" and current.is_empty() and _cooldowns.rest == 0.0:
+		var phase_name := DailyRoutine.phase(npc.world.clock, npc.npc_id)
+		if DailyRoutine.prefers_sleep(phase_name, npc.survival.needs.energy):
+			candidate = "rest"
 	if candidate == "":
 		return
 	if not current.is_empty():
-		current.status = "suspended"
-		suspended = current
+		if current.request.action == "rest":
+			last_rest_result = {"action": "rest", "status": "interrupted", "reason": "Critical need: " + candidate}
+			_cooldowns.rest = NEED_COOLDOWN
+		if not current.maintenance:
+			current.status = "suspended"
+			suspended = current
 	_start(npc, {"action": candidate}, true)
 
 func tick(npc: Villager, delta: float) -> void:
@@ -230,13 +273,12 @@ func tick(npc: Villager, delta: float) -> void:
 		"craft":
 			error = Recipes.craft(bag, request.recipe, int(request.get("quantity", 1)), Recipes.Access.NPC_FIELD)
 		"rest":
-			if not npc.is_on_floor():
-				_wait = 0.0
+			var outcome := rest.tick(npc, delta)
+			if outcome.is_empty():
 				return
-			_wait += delta
-			if _wait < SurvivalState.REST_SECONDS:
-				return
-			error = npc.survival.recover("rest")
+			error = outcome.error
+			outcome.erase("error")
+			_diagnostics = outcome
 		"eat":
 			if bag.count("food") == 0 and current.maintenance:
 				_work_at_resource(npc, Blocks.BUSH, delta)
@@ -322,11 +364,17 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 ## Only committed units, budgets and intentions cross a save boundary. A load
 ## must find the target and perform any unfinished swing again.
 func save_data() -> Dictionary:
-	return {"current": current.duplicate(true), "suspended": suspended.duplicate(true)}
+	return {"current": current.duplicate(true), "suspended": suspended.duplicate(true), "preferred_bed": VillagerRest.coordinates(rest.preferred)}
 
 static func validate_checkpoint(raw: Variant) -> String:
 	if not raw is Dictionary:
 		return "Invalid task checkpoint."
+	var preferred: Variant = raw.get("preferred_bed", [])
+	if not preferred is Array or preferred.size() not in [0, 3]:
+		return "Invalid preferred bed."
+	for axis: Variant in preferred:
+		if not Items.whole(axis, 0, 65535):
+			return "Invalid preferred bed coordinate."
 	for key: String in ["current", "suspended"]:
 		var job: Variant = raw.get(key)
 		if not job is Dictionary:
@@ -359,6 +407,8 @@ func restore(raw: Variant) -> String:
 	_social_suspended = false
 	current = raw.current.duplicate(true)
 	suspended = raw.suspended.duplicate(true)
+	var saved_bed: Array = raw.get("preferred_bed", [])
+	rest.preferred = BedSites.NONE if saved_bed.is_empty() else Vector3i(saved_bed[0], saved_bed[1], saved_bed[2])
 	if not current.is_empty():
 		current.status = "pending"
 	return ""

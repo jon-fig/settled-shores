@@ -288,6 +288,10 @@ func _input(event: InputEvent) -> void:
 		return
 	if inventory_ui.visible or dialogue.is_open or dev_console.is_open:
 		return
+	if player.is_sleeping():
+		player.wake()
+		get_viewport().set_input_as_handled()
+		return
 	player.building_tool.cancel_harvest()
 	player.building_tool.hide_target()
 	hud.set_interaction_prompt("")
@@ -374,7 +378,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 
-	if event.is_action_pressed("inventory") and player.is_controlling():
+	if event.is_action_pressed("inventory") and player.is_controlling() and not player.is_sleeping():
 		_open_inventory()
 		get_viewport().set_input_as_handled()
 		return
@@ -517,9 +521,14 @@ func _physics_process(delta: float) -> void:
 		return
 	var minutes := world.clock.advance(delta)
 	if player.survival_mode:
-		player.survival.advance(minutes)
+		var activity := 0.0
+		if player.building_tool.work.active:
+			activity = SurvivalState.WORKING_ENERGY_PER_HOUR
+		elif Vector2(player.velocity.x, player.velocity.z).length_squared() > 0.01:
+			activity = SurvivalState.MOVING_ENERGY_PER_HOUR
+		player.survival.advance(minutes, activity)
 	for npc: Villager in npc_manager.npcs:
-		npc.survival.advance(minutes)
+		npc.survival.advance(minutes, npc.tasks.energy_surcharge(npc))
 		npc_manager.social.observe_needs(npc)
 	world.update_daylight()
 
@@ -654,6 +663,12 @@ func _process(delta: float) -> void:
 	if player == null or not player.is_controlling() or npc_manager == null:
 		hud.set_interaction_prompt("")
 		return
+	if player.is_sleeping():
+		hud.set_interaction_prompt("")
+		return
+	if player.aimed_sleeping_place(INTERACT_RANGE) != BedSites.NONE:
+		hud.set_interaction_prompt("E — Sleep in bed")
+		return
 	var nearest := npc_manager.find_nearest(player.global_position, INTERACT_RANGE)
 	hud.set_interaction_prompt("" if nearest == null else "E — Talk to %s" % nearest.display_name)
 
@@ -665,9 +680,18 @@ func _open_inventory() -> void:
 	hud.hide()
 	inventory_ui.open(player, world)
 
-## An aimed workbench takes precedence over nearby villager dialogue.
+## An aimed bed takes precedence over nearby villager dialogue.
 func _try_interact() -> void:
 	if npc_manager == null or player == null or not player.is_controlling():
+		return
+	if player.is_sleeping():
+		player.wake()
+		return
+	var bed := player.aimed_sleeping_place(INTERACT_RANGE)
+	if bed != BedSites.NONE:
+		var error := player.begin_sleep(bed)
+		if error != "":
+			hud.show_message(error)
 		return
 	var nearest := npc_manager.find_nearest(player.global_position, INTERACT_RANGE)
 	if nearest == null:

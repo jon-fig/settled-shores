@@ -15,7 +15,7 @@ Survival: hold left to harvest, right to place
 1–8 / wheel — select hotbar slot
 Creative: left breaks, right places
 B — structure mode        R — rotate structure
-E — talk to a nearby villager
+E — sleep in an aimed bed, wake, or talk to a nearby villager
 V — show / hide first-person viewmodel
 F1 — show / hide HUD      F3 — performance overlay
 F5 — save world           F9 — reload saved world
@@ -51,6 +51,7 @@ var _prompt_text := ""
 var _toast_stack: VBoxContainer
 var _toasts: Array[Dictionary] = []
 var _pause_label: Label
+var _sleep_overlay: ColorRect
 var _help_panel: PanelContainer
 var _loading_panel: PanelContainer
 var _loading_title: Label
@@ -77,7 +78,23 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	theme = HudTheme.make_theme()
 	_build()
+	_sleep_overlay = ColorRect.new()
+	_sleep_overlay.color = Color(0.04, 0.08, 0.13, 0.76)
+	_sleep_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_sleep_overlay)
+	_sleep_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var sleep_label := _make_label("Sleeping · E or Esc to wake", 22)
+	sleep_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sleep_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	sleep_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sleep_overlay.add_child(sleep_label)
+	sleep_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_sleep_overlay.hide()
 	set_process(true)
+
+func set_sleeping(value: bool) -> void:
+	if _sleep_overlay != null:
+		_sleep_overlay.visible = value
 
 ## Connects the HUD to a live world/player/tool and subscribes to their signals.
 func bind(p_world: Node, p_player: Node, p_tool: Node) -> void:
@@ -582,7 +599,10 @@ func _refresh_mode() -> void:
 		_mode_label.text = "Terrain Placement Mode   ·   %s" % Blocks.get_display_name(_selected_block_id)
 		return
 	if _is_survival():
-		if tool != null and is_instance_valid(tool) and tool.work.active:
+		if tool != null and is_instance_valid(tool) and tool._bed_target != BedSites.NONE:
+			var progress := roundi(100.0 * (1.0 - tool._bed_remaining / BuildingTool.BED_HARVEST_SECONDS))
+			_mode_label.text = "Harvesting Bed   %d%%" % progress
+		elif tool != null and is_instance_valid(tool) and tool.work.active:
 			var progress := 0
 			if float(tool.work.duration) > 0.0:
 				progress = roundi(100.0 * (1.0 - float(tool.work.remaining) / float(tool.work.duration)))

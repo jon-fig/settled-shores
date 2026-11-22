@@ -44,6 +44,7 @@ var controller: NpcController = null
 var model: VillagerModel = null
 var survival := SurvivalState.new()
 var tasks := VillagerTasks.new()
+var _path_budget := VoxelNavigation.DEFAULT_MAX_NODES
 ## Private perception buffer. Events are copied in only when this actor can
 ## actually hear or observe them; despawning discards the buffer.
 var inbox := PerceptionInbox.new()
@@ -125,15 +126,16 @@ func cancel_task() -> Dictionary:
 
 ## Requests a walk to a (possibly snapped) walkable cell.
 ## Returns false when the destination is unreachable within the search bound.
-func move_to_cell(goal: Vector3i) -> bool:
+func move_to_cell(goal: Vector3i, max_nodes := VoxelNavigation.DEFAULT_MAX_NODES) -> bool:
 	if world == null or state == STATE_INTERACTING:
 		return false
-	var result := VoxelNavigation.find_path(world, get_cell(), goal)
+	var result := VoxelNavigation.find_path(world, get_cell(), goal, max_nodes)
 	replan_count = 0
 	if not bool(result["ok"]):
 		last_failure = String(result["error"])
 		return false
 	destination = result["goal"]
+	_path_budget = max_nodes
 	path = result["path"]
 	_path_index = 0
 	_path_valid = true
@@ -205,7 +207,7 @@ func notify_block_changed(world_pos: Vector3i) -> void:
 
 func begin_interaction(player_position: Vector3) -> String:
 	stop_moving()
-	tasks.pause_for_dialogue()
+	tasks.pause_for_dialogue(self)
 	_set_state(STATE_INTERACTING)
 	_face_towards(player_position)
 	if model != null:
@@ -390,7 +392,7 @@ func _replan_current() -> bool:
 	replan_count += 1
 	if replan_count > MAX_REPLANS_PER_GOAL:
 		return false
-	var result := VoxelNavigation.find_path(world, get_cell(), destination)
+	var result := VoxelNavigation.find_path(world, get_cell(), destination, _path_budget)
 	if not bool(result["ok"]):
 		last_failure = String(result["error"])
 		return false
@@ -457,6 +459,16 @@ func _process(delta: float) -> void:
 			pitch = clampf(atan2(offset.y, Vector2(offset.x, offset.z).length()), -0.52, 0.48)
 		model.show_tool(survival.inventory.equipped if activity in ["wood", "stone"] else "")
 		model.animate(delta, state == STATE_WANDERING and horizontal_speed > 0.15, horizontal_speed, activity, pitch, is_on_floor())
+		var bed := tasks.rest.reserved
+		var lying := tasks.rest.pose_active() and world.beds.owner(bed) == self
+		var pose := Transform3D.IDENTITY
+		if lying:
+			var facing: int = world.beds.entries[bed].facing
+			var heading := Basis(Vector3.UP, facing * PI * 0.5)
+			var feet := VoxelNavigation.center_of(bed) + heading.z * 1.20 + Vector3.UP * (BedSites.HEIGHT + 0.23)
+			var basis := heading * Basis(Vector3.UP, PI) * Basis(Vector3.RIGHT, PI * 0.5)
+			pose = global_transform.affine_inverse() * Transform3D(basis, feet)
+		model.blend_sleep_pose(delta, pose, lying)
 
 # ---------------------------------------------------------------------------
 # Diagnostics / persistence
@@ -476,6 +488,7 @@ func get_debug_info() -> Dictionary:
 		"stalled_intervals": _stuck_strikes,
 		"last_failure": last_failure,
 		"controller": controller.controller_id() if controller != null else "none",
+		"rest": tasks.rest_context(self) if world != null else {},
 	}
 
 func to_save_entry() -> Dictionary:

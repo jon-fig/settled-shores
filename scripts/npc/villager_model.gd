@@ -246,6 +246,17 @@ func on_task_finished(result: Dictionary) -> void:
 	else:
 		_gesture_left = 0.0
 
+var _sleep_weight := 0.0
+var _sleep_pose := Transform3D.IDENTITY
+
+func blend_sleep_pose(delta: float, pose: Transform3D, active: bool) -> void:
+	if active:
+		_sleep_pose = pose
+	_sleep_weight = move_toward(_sleep_weight, 1.0 if active else 0.0, delta / VillagerRest.POSE_SECONDS)
+	transform = Transform3D.IDENTITY.interpolate_with(_sleep_pose, smoothstep(0.0, 1.0, _sleep_weight))
+	_name_label.visible = _sleep_weight < 0.5
+	_shadow.visible = _sleep_weight < 0.1
+
 func animate(delta: float, moving: bool, speed: float, activity := "", look_pitch := 0.0, grounded := true) -> void:
 	_idle_time += delta
 	_shadow.visible = grounded

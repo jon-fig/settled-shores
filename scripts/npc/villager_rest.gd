@@ -1,0 +1,132 @@
+class_name VillagerRest
+extends RefCounted
+## Executes one rest intention. Search probes are spread across physics ticks.
+
+const SEARCH_RADIUS := 24.0
+const MAX_PROBES := 16
+const PATH_NODES := 256
+const POSE_SECONDS := 0.32
+
+var preferred := BedSites.NONE
+var reserved := BedSites.NONE
+var phase := ""
+var rejection := ""
+var known: Array[Vector3i] = []
+var _stand := BedSites.NONE
+var _stands: Array[Vector3i] = []
+var _site_index := 0
+var _probes := 0
+var _wait := 0.0
+
+func reset(npc: Villager) -> void:
+	if npc.world != null:
+		npc.world.beds.release(reserved, npc)
+	reserved = BedSites.NONE
+	phase = ""
+	rejection = ""
+	known.clear()
+	_stands.clear()
+	_site_index = 0
+	_probes = 0
+	_wait = 0.0
+
+func _discover(npc: Villager) -> void:
+	var from := npc.get_cell()
+	if preferred != BedSites.NONE and not npc.world.beds.entries.has(preferred):
+		preferred = BedSites.NONE
+	for cell: Vector3i in npc.world.beds.entries:
+		if (cell - from).length_squared() <= SEARCH_RADIUS * SEARCH_RADIUS:
+			known.append(cell)
+	known.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
+		if a == preferred or b == preferred:
+			return a == preferred and b != preferred
+		var da := (a - from).length_squared()
+		var db := (b - from).length_squared()
+		return a < b if da == db else da < db)
+	phase = "searching"
+	rejection = "No known bed in range."
+
+func _search(npc: Villager) -> void:
+	var sites := npc.world.beds
+	while _site_index < known.size() and _probes < MAX_PROBES:
+		var bed := known[_site_index]
+		if not sites.entries.has(bed) or sites.owner(bed) != null:
+			rejection = "Bed unavailable."
+		else:
+			if _stands.is_empty():
+				_stands = sites.stands(npc.world, bed)
+				if _stands.is_empty():
+					rejection = "Bed has no clear approach."
+			if not _stands.is_empty():
+				_stand = _stands.pop_front()
+				_probes += 1
+				if _stands.is_empty():
+					_site_index += 1
+				if npc.world.is_walkable(_stand) and npc.move_to_cell(_stand, PATH_NODES) and sites.reserve(bed, npc):
+					reserved = bed
+					rejection = ""
+					phase = "approaching"
+					return
+				rejection = "Bed approach unreachable."
+				return
+		_site_index += 1
+		_stands.clear()
+	phase = "grounded"
+
+## Empty means still running. A terminal dictionary contains the actual rest
+## mode and any navigation rejection prior to using the ground fallback.
+func tick(npc: Villager, delta: float) -> Dictionary:
+	if phase == "":
+		_discover(npc)
+	if reserved != BedSites.NONE and npc.world.beds.owner(reserved) != npc:
+		return _return_to_search(npc, "Bed was removed.")
+	match phase:
+		"searching":
+			_search(npc)
+		"approaching":
+			if npc.is_walking():
+				return {}
+			if npc.get_cell() != _stand or not npc.world.is_walkable(_stand):
+				return _return_to_search(npc, "Bed route was blocked.")
+			if npc.is_on_floor():
+				phase = "entering"
+				_wait = POSE_SECONDS
+		"entering", "sleeping", "waking":
+			if not npc.is_on_floor() or not npc.world.is_walkable(_stand):
+				return _return_to_search(npc, "Bed approach lost its footing.")
+			if phase == "sleeping":
+				npc.survival.sleep_for(npc.world.clock.minutes_for(delta))
+				if npc.survival.needs.energy < 99.99:
+					return {}
+				preferred = reserved
+				phase = "waking"
+				_wait = POSE_SECONDS
+				return {}
+			_wait -= delta
+			if _wait <= 0.0:
+				if phase == "waking":
+					return {"mode": "bed", "bed": coordinates(reserved), "error": "", "probes": _probes}
+				phase = "sleeping"
+		"grounded":
+			if not npc.is_on_floor():
+				_wait = 0.0
+				return {}
+			_wait += delta
+			if _wait >= SurvivalState.REST_SECONDS:
+				return {"mode": "ground", "bed_rejection": rejection, "error": npc.survival.recover("rest"), "probes": _probes}
+	return {}
+
+func _return_to_search(npc: Villager, reason: String) -> Dictionary:
+	npc.world.beds.release(reserved, npc)
+	npc.stop_moving()
+	reserved = BedSites.NONE
+	rejection = reason
+	_wait = 0.0
+	phase = "searching"
+	return {}
+
+func pose_active() -> bool:
+	return phase in ["entering", "sleeping"]
+
+static func coordinates(cell: Vector3i) -> Array:
+	return [] if cell == BedSites.NONE else [cell.x, cell.y, cell.z]

@@ -228,7 +228,8 @@ static func _walkable_cached(world: VoxelWorld, cell: Vector3i, cache: Dictionar
 ## Every cell the body passes through on the way down must be passable.
 static func _fall_is_clear(world: VoxelWorld, from_cell: Vector3i, landing: Vector3i) -> bool:
 	for y in range(landing.y + 1, from_cell.y + 2):
-		if not Blocks.is_passable(world.get_block(Vector3i(landing.x, y, landing.z))):
+		var cell := Vector3i(landing.x, y, landing.z)
+		if world.beds.footprint.has(cell) or not Blocks.is_passable(world.get_block(cell)):
 			return false
 	return true
 

@@ -14,9 +14,12 @@ var day_seconds := DEFAULT_DURATION:
 func advance(seconds: float, paused := false) -> float:
 	if paused or not is_finite(seconds) or seconds <= 0.0:
 		return 0.0
-	var minutes := seconds * DAY_MINUTES / day_seconds
+	var minutes := minutes_for(seconds)
 	total_minutes += minutes
 	return minutes
+
+func minutes_for(seconds: float) -> float:
+	return seconds * DAY_MINUTES / day_seconds
 
 func minute_of_day() -> int:
 	return floori(total_minutes) % DAY_MINUTES

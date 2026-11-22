@@ -39,6 +39,7 @@ var _enhanced_visuals := true
 ## Rolling timings of the most recent block edits (see `edit_stats`).
 var edit_profiler := EditProfiler.new()
 var clock := SimulationClock.new()
+var beds := BedSites.new()
 var simulation_paused := false
 ## Resource blocks explicitly placed by a builder are excluded from NPC jobs.
 ## Player-built harvestable cells. True means placed for free in creative.
@@ -216,6 +217,8 @@ var _drop_meshes := {}
 func drop_landing(cell: Vector3i, item: String) -> Vector3i:
 	while cell.y > 0 and get_block(cell + Vector3i.DOWN) == Blocks.AIR:
 		var below := cell + Vector3i.DOWN
+		if beds.footprint.has(below):
+			break
 		if drops.has(below):
 			var pile: Node = drops[below]
 			if pile.get_meta("item") == item and pile.get_meta("count") < Items.DEFINITIONS[item].stack:
@@ -234,7 +237,7 @@ func spawn_drop(cell: Vector3i, id: String, count := 1) -> void:
 		var cube := BoxMesh.new()
 		cube.size = Vector3.ONE * 0.28
 		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Blocks.get_color(Items.placeable_block(id)) if id != "food" else Color.DARK_RED
+		mat.albedo_color = Color("#397d73") if id == "bed" else (Blocks.get_color(Items.placeable_block(id)) if id != "food" else Color.DARK_RED)
 		cube.material = mat
 		_drop_meshes[id] = cube
 	node.mesh = _drop_meshes[id]
@@ -287,6 +290,7 @@ func _take_drop(cell: Vector3i, remaining: int) -> bool:
 	return true
 
 func clear() -> void:
+	beds.clear()
 	for node: Node in drops.values():
 		_destroy_node(node)
 	drops.clear()
@@ -342,6 +346,8 @@ func is_walkable(world_pos: Vector3i) -> bool:
 		return false
 	if not is_inside(world_pos + Vector3i.UP):
 		return false
+	if beds.footprint.has(world_pos) or beds.footprint.has(world_pos + Vector3i.UP):
+		return false
 	# Decorations (grass, flowers, bushes) are walk-through.
 	if not Blocks.is_passable(get_block(world_pos)) or not Blocks.is_passable(get_block(world_pos + Vector3i.UP)):
 		return false
@@ -376,6 +382,25 @@ func set_block(world_pos: Vector3i, block_id: int, built := false, paid := false
 func remove_block(world_pos: Vector3i) -> bool:
 	return set_block(world_pos, Blocks.AIR)
 
+func place_bed(cell: Vector3i, facing: int) -> bool:
+	if not beds.place(self, cell, facing):
+		return false
+	block_changed.emit(cell, Blocks.AIR)
+	block_changed.emit(cell + BedSites.DIRECTIONS[facing], Blocks.AIR)
+	return true
+
+func remove_bed(cell: Vector3i) -> bool:
+	if not beds.entries.has(cell) or drops.size() >= DROP_LIMIT:
+		return false
+	beds.remove(cell)
+	spawn_drop(cell, "bed")
+	return true
+
+func aimed_bed(origin: Vector3, direction: Vector3, reach: float) -> Vector3i:
+	if beds.entries.is_empty():
+		return BedSites.NONE
+	return raycast_blocks(origin, direction, reach, true).get("bed", BedSites.NONE)
+
 ## Applies a batch of {"position": Vector3i, "block": int} edits atomically.
 ## All edits are validated first; if any is invalid nothing is written.
 ## Built resources are reserved from NPC harvests. Paid blocks can be recovered by the player.
@@ -395,6 +420,8 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 	for edit: Dictionary in edits:
 		var world_pos: Vector3i = edit.get("position", Vector3i.ZERO)
 		var block_id := int(edit.get("block", Blocks.AIR))
+		if (block_id != Blocks.AIR and (beds.footprint.has(world_pos) or beds.footprint.has(world_pos - Vector3i.UP))) or (not Blocks.is_solid(block_id) and beds.footprint.has(world_pos + Vector3i.UP)):
+			return false
 		if block_id != Blocks.AIR and drops.has(world_pos):
 			return false
 		if not is_inside(world_pos) or not Blocks.is_valid(block_id):
@@ -641,7 +668,7 @@ func _preparation_state() -> Dictionary:
 
 ## Amanatides & Woo voxel traversal from [param origin] along [param direction].
 ## Returns {} or {position: Vector3i, normal: Vector3i, block_id: int, distance: float}.
-func raycast_blocks(origin: Vector3, direction: Vector3, max_distance: float) -> Dictionary:
+func raycast_blocks(origin: Vector3, direction: Vector3, max_distance: float, include_beds := false) -> Dictionary:
 	if direction.length_squared() < 0.000001:
 		return {}
 
@@ -670,6 +697,11 @@ func raycast_blocks(origin: Vector3, direction: Vector3, max_distance: float) ->
 	var guard := 0
 	while distance <= max_distance and guard < 512:
 		guard += 1
+		if include_beds and beds.footprint.has(cell):
+			var bed: Vector3i = beds.footprint[cell]
+			var hit: Variant = BedSites.bounds(bed, beds.entries[bed].facing).intersects_segment(origin, origin + dir * max_distance)
+			if hit is Vector3:
+				return {"bed": bed, "distance": origin.distance_to(hit)}
 		var block_id := get_block(cell)
 		if block_id != Blocks.AIR:
 			return {
@@ -710,6 +742,8 @@ func can_place_structure(template_id: String, origin: Vector3i, rotation := 0, a
 		var world_pos: Vector3i = origin + entry["offset"]
 		if not is_inside(world_pos):
 			return {"ok": false, "error": "structure does not fit inside the world here"}
+		if beds.footprint.has(world_pos) or beds.footprint.has(world_pos - Vector3i.UP):
+			return {"ok": false, "error": "structure would overlap a bed"}
 		if avoid.has_volume() and block_intersects_aabb(world_pos, avoid):
 			return {"ok": false, "error": "structure would overlap the player"}
 
@@ -767,6 +801,17 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 		world_seed, chunks_x, chunks_z, spawn_position, player_position, player_look, chunks
 	)
 	payload.generation_version = generation_version
+	payload.beds = []
+	for cell: Vector3i in beds.entries:
+		var facing: int = beds.entries[cell].facing
+		payload.beds.append([cell.x, cell.y, cell.z, facing])
+		# Include supporting terrain so the loader can validate beds before
+		# replacing the current session, even in otherwise untouched chunks.
+		for part: Vector3i in [cell, cell + BedSites.DIRECTIONS[facing]]:
+			var chunk_pos := WorldConfig.world_to_chunk(part)
+			var key := "%d,%d" % [chunk_pos.x, chunk_pos.y]
+			if not payload.chunks.has(key):
+				payload.chunks[key] = Marshalls.raw_to_base64(chunks[chunk_pos].blocks)
 	payload.ground_items = []
 	for cell: Vector3i in drops:
 		payload.ground_items.append([cell.x, cell.y, cell.z, drops[cell].get_meta("item"), drops[cell].get_meta("count")])
@@ -810,6 +855,9 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 		if chunk_index.y < 0 or chunk_index.y >= int(payload["chunks_z"]):
 			return "save contains a chunk outside the world"
 
+	var bed_error := BedSites.validate_saved(payload, loaded)
+	if bed_error != "":
+		return bed_error
 	var saved_drops := {}
 	var rows: Variant = payload.get("ground_items", [])
 	if not rows is Array or rows.size() > DROP_LIMIT:
@@ -859,6 +907,8 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 
 	for location: Vector3i in saved_drops:
 		spawn_drop(location, saved_drops[location][0], saved_drops[location][1])
+	for row: Array in payload.get("beds", []):
+		beds.place(self, Vector3i(row[0], row[1], row[2]), int(row[3]))
 	placed_resources = protected_cells
 	clock = SimulationClock.new()
 	if int(payload.format_version) >= 3:

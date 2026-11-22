@@ -6,6 +6,10 @@ extends RefCounted
 const RATES := {"satiety": 1.6, "hydration": 2.4, "energy": 1.8}
 const NEED_ACTIONS := {"hydration": "drink", "satiety": "eat", "energy": "rest"}
 const REST_SECONDS := 3.0
+const GROUND_REST_GAIN := 60.0
+const BED_GAIN_PER_MINUTE := 28.0
+const MOVING_ENERGY_PER_HOUR := 0.45
+const WORKING_ENERGY_PER_HOUR := 1.2
 const CRITICAL_RESERVE := 12.0
 var inventory: Inventory
 var needs := {"satiety": 100.0, "hydration": 100.0, "energy": 100.0}
@@ -14,11 +18,16 @@ func _init(slots := Inventory.CAPACITY) -> void:
 	inventory = Inventory.new(slots)
 	inventory.exchange({}, {"food": 2, "water": 1})
 
-func advance(minutes: float) -> void:
+func advance(minutes: float, energy_surcharge := 0.0) -> void:
 	if minutes <= 0.0 or not is_finite(minutes):
 		return
 	for key: String in RATES:
 		needs[key] = maxf(0.0, float(needs[key]) - float(RATES[key]) * minutes / 60.0)
+	needs.energy = maxf(0.0, float(needs.energy) - energy_surcharge * minutes / 60.0)
+
+func sleep_for(minutes: float) -> void:
+	if is_finite(minutes) and minutes > 0.0:
+		needs.energy = minf(100.0, float(needs.energy) + minutes * BED_GAIN_PER_MINUTE)
 
 func can_sprint() -> bool:
 	return minf(needs.satiety, minf(needs.hydration, needs.energy)) > CRITICAL_RESERVE
@@ -47,7 +56,7 @@ func recover(action: String, debit_slot := -1) -> String:
 			gain = Items.DEFINITIONS[supply].recovery
 		"rest":
 			key = "energy"
-			gain = 60.0
+			gain = GROUND_REST_GAIN
 		_:
 			return "Unknown need."
 	if float(needs[key]) >= 99.99:

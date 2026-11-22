@@ -10,6 +10,7 @@ signal mode_changed(structure_mode: bool, description: String)
 signal feedback(message: String)
 
 const REACH := 6.0
+const BED_HARVEST_SECONDS := 0.6
 const HIGHLIGHT_COLOR := Color(0.05, 0.05, 0.05, 0.85)
 const WIREFRAME_VALID_COLOR := Color(0.35, 1.0, 0.45, 0.9)
 const WIREFRAME_INVALID_COLOR := Color(1.0, 0.35, 0.35, 0.9)
@@ -49,6 +50,9 @@ var _wireframe_meshes: Dictionary = {}
 var fragments: CPUParticles3D
 var contact_face := Vector3i.UP
 var work := HarvestAction.new()
+var _bed_target := BedSites.NONE
+var _bed_body: StaticBody3D
+var _bed_remaining := 0.0
 
 func setup(p_world: VoxelWorld, p_player: Node3D, p_hud: Node = null) -> void:
 	world = p_world
@@ -97,6 +101,14 @@ func _process(_delta: float) -> void:
 	if hit.is_empty():
 		_set_visuals_visible(false)
 		return
+	if hit.has("bed"):
+		var bed: Vector3i = hit.bed
+		var area := BedSites.bounds(bed, world.beds.entries[bed].facing)
+		_set_visuals_visible(false)
+		_highlight.global_position = area.position
+		_highlight.scale = area.size
+		_highlight.show()
+		return
 
 	if structure_mode and player.terrain_placement_mode:
 		_update_preview(hit)
@@ -106,7 +118,7 @@ func _process(_delta: float) -> void:
 func _is_active() -> bool:
 	if world == null or player == null or not is_instance_valid(world) or not is_instance_valid(player):
 		return false
-	return player.has_method("is_controlling") and player.is_controlling()
+	return player.has_method("is_controlling") and player.is_controlling() and not player.is_sleeping()
 
 func _current_target() -> Dictionary:
 	if not _is_active():
@@ -116,13 +128,14 @@ func _current_target() -> Dictionary:
 		return {}
 	var origin := camera.global_position
 	var direction := -camera.global_transform.basis.z
-	return world.raycast_blocks(origin, direction, REACH)
+	return world.raycast_blocks(origin, direction, REACH, player.survival_mode and not player.terrain_placement_mode)
 
 func _update_highlight(hit: Dictionary) -> void:
 	if _highlight == null or _preview == null:
 		return
 	_preview.visible = false
 	_highlight.visible = true
+	_highlight.scale = Vector3.ONE
 	_highlight.global_position = Vector3(hit["position"])
 	var normal: Vector3i = hit.normal
 	if not work.active or hit.position != work.cell or not Blocks.is_solid(work.block) or normal == Vector3i.ZERO:
@@ -201,6 +214,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.pressed and player.rest_remaining <= 0.0:
 				_swing()
 				var hit := _current_target()
+				if hit.has("bed"):
+					cancel_harvest()
+					if hit.distance <= HarvestAction.REACH:
+						_bed_target = hit.bed
+						_bed_body = world.beds.entries[_bed_target].body
+						_bed_remaining = BED_HARVEST_SECONDS
+					get_viewport().set_input_as_handled()
+					return
 				if not hit.is_empty():
 					contact_face = hit.normal
 					var error := work.begin(world, player.survival.inventory, player.get_camera().global_position, hit.position)
@@ -261,6 +282,9 @@ func _use_active_item() -> void:
 	var item := bag.active_item()
 	var category: String = Items.DEFINITIONS.get(item, {}).get("category", "")
 	match category:
+		"furniture":
+			_place_bed(bag)
+			return
 		"food":
 			error = player.survival.recover("eat", bag.selected_slot)
 			message = "Ate %s." % Items.label(item).to_lower()
@@ -278,9 +302,29 @@ func _use_active_item() -> void:
 		player.viewmodel.play_consumption(item, bag.selected_slot, {"food": "eat", "drink": "drink"}.get(category, "use"))
 	feedback.emit(error if error != "" else message)
 
+func _place_bed(bag: Inventory) -> void:
+	var hit := _current_target()
+	if hit.get("normal") != Vector3i.UP:
+		feedback.emit("Aim at a clear floor to place the bed.")
+		return
+	var cell: Vector3i = hit.position + Vector3i.UP
+	var forward: Vector3 = -player.global_basis.z
+	var facing := posmod(roundi(atan2(forward.x, forward.z) / (PI * 0.5)), 4)
+	var area := BedSites.bounds(cell, facing)
+	area.size.y = 2.0
+	if not world.beds.can_place(world, cell, facing) or area.intersects(_player_avoid_box()) or _villager_in_bounds(area):
+		feedback.emit("A bed needs two clear, supported cells and room above.")
+		return
+	var error := bag.exchange_with_edit({"bed": 1}, {}, world.place_bed.bind(cell, facing), bag.selected_slot)
+	if error != "":
+		feedback.emit(error)
+		return
+	cancel_harvest()
+	player.viewmodel.play_swing("place")
+
 func _place_block() -> void:
 	var hit := _current_target()
-	if hit.is_empty():
+	if not hit.has("position"):
 		return
 	var target: Vector3i = hit["position"] + hit["normal"]
 	if world.drops.has(target) or not world.is_inside(target) or world.get_block(target) != Blocks.AIR:
@@ -318,6 +362,8 @@ func hide_target() -> void:
 	_set_visuals_visible(false)
 
 func cancel_harvest() -> void:
+	_bed_target = BedSites.NONE
+	_bed_body = null
 	work.active = false
 	if is_instance_valid(_fracture):
 		_fracture.visible = false
@@ -330,6 +376,17 @@ func _physics_process(delta: float) -> void:
 		if pickup_delay <= 0:
 			pickup_delay = 0.15
 			world.collect_near(player.global_position, player.survival.inventory)
+	if _bed_target != BedSites.NONE:
+		var camera: Camera3D = player.get_camera()
+		if not _is_active() or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or world.beds.entries.get(_bed_target, {}).get("body") != _bed_body or world.aimed_bed(camera.global_position, -camera.global_basis.z, HarvestAction.REACH) != _bed_target:
+			cancel_harvest()
+			return
+		_bed_remaining -= delta
+		if _bed_remaining <= 0.0:
+			var removed := world.remove_bed(_bed_target)
+			cancel_harvest()
+			feedback.emit("Dropped Bed." if removed else "Collect ground items before harvesting more.")
+		return
 	if not work.active:
 		return
 	if not _is_active() or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or _current_target().get("position") != work.cell:

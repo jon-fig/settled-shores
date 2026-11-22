@@ -585,7 +585,12 @@ Decorative flowers and tall grass can be cleared without collectible drops.
 The environment reads time in five-minute buckets, reusing the sky, sun and
 shared terrain material. Console time changes update the display directly.
 Each simulated hour spends 1.6 satiety, 2.4 hydration and 1.8 energy points.
-Food restores 45, water restores 55, and a three-second rest restores 60.
+Movement adds 0.45 energy points per simulated hour and active harvesting
+adds 1.2 in place of the movement surcharge. Before 5.2, idle, movement and
+work all shared the same energy drain. Food restores 45, water restores 55,
+and three real seconds of grounded rest restore 60. A bed restores 28 points
+per simulated minute. At the default clock speed this is about 34 points per
+second before baseline drain. Bed sleep leaves the clock advancing normally.
 All reserves use a 0–100 scale. At 12 or below the player can still walk,
 crouch, jump and gather. Sprinting resumes when all three reserves exceed 12.
 
@@ -645,6 +650,46 @@ edit before a safe exit exists. Critical hunger without stored food now starts
 a bush harvest inside the meal task. Drinking uses water or refills an empty
 flask at a reachable spring or pond. Rest requires ground contact.
 
+### Beds and daily routines
+
+`BedSites` indexes up to 128 two-cell beds by anchor and footprint. Furniture
+has a low box collider and an original box-mesh model. Placement validates air
+and headroom across both cells, solid support and actor clearance. A terrain
+edit that would obstruct or undermine a bed requires removing the bed first.
+The interaction ray checks indexed cells as it traverses terrain. The player
+remains on their adjacent footing while camera roll and a HUD overlay
+indicate sleep. In survival, holding left click on the bed for 0.6 seconds
+creates one normal ground pickup.
+
+`VillagerRest` ranks indexed beds within 24 blocks, favoring its last successful
+bed. It tests up to 16 approach routes with a 256-node A* budget per route and
+one probe per villager per physics tick. It consults current voxel navigation
+and reserves a bed only after finding a route. One live actor can reserve a
+bed at a time. Completion, cancellation, interruption, failed travel and
+dialogue release the claim. Removing the bed invalidates it immediately.
+Reservations use weak references, so discarded actors cannot block a bed.
+Unreachable or occupied beds can lead to grounded rest.
+
+`DailyRoutine` derives phases from the clock and a stable per-actor offset of up
+to 30 minutes. Evening below 50 energy and night below 72 favor rest between
+jobs. Ordinary jobs can be suspended by a critical reserve. Critical hunger
+or thirst can replace an automatic rest without losing the original suspended
+job. Time of day leaves active work and survival jobs running. Resumed jobs
+revalidate their route, target, tool and inventory through the existing executor.
+
+The rigid model blends from the standing pose to the bed's orientation and back
+while the physics body stays at its navigation position. Format 4 saves include
+optional bed records with integer anchors and headings, their supporting chunk
+data, and optional preferred bed coordinates in villager task checkpoints.
+Live claims and animation progress are rebuilt from the world and pending
+intentions. Loading puts the player in normal controls and retries any
+unfinished villager rest. Older saves can omit all bed fields. Generation
+versions and procedural terrain are independent of the furniture records.
+
+The search radius and probe budget can miss a reachable but circuitous route.
+Physically enclosed villagers may still need a terrain edit. Beds are shared
+and do not determine homes. Synchronized time skipping is deferred.
+
 ### Developer console
 
 Enter submits and keeps the input editable. Up and Down recall commands and
@@ -653,6 +698,9 @@ while at the bottom. Scrolling upward preserves the reading position until
 another command is submitted or the user returns to the bottom.
 `npc_spawn` creates a new villager. `npc_visit ID` moves the player near an
 existing one. Use `npcs` for IDs and spaces between the coordinates of `tp`.
+`npc_info ID` includes structured energy, need priority, routine phase,
+sleep state, known and reserved beds, any bed rejection and the interrupted
+job. Use `time set HH:MM` to exercise routine preferences.
 
 ## First-person and villager animation
 
