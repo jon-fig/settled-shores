@@ -16,10 +16,10 @@ const BASE_POSITION := Vector3(0.58, -0.435, -0.91)
 const TOOL_POSITION := Vector3(0.72, -0.50, -0.86)
 const TOOL_ROTATION := Vector3(-0.06, 0.06, 0.04)
 const TOOL_SCALE := Vector3.ONE
-const HARVEST_PERIOD := 0.52
+const HARVEST_PERIOD := 0.26
 const IMPACT_TIME := HARVEST_PERIOD * 0.5
-const WINDUP_TIME := 0.18
-const SWING_DURATION := 0.32
+const WINDUP_TIME := HARVEST_PERIOD * 0.28
+const SWING_DURATION := HARVEST_PERIOD
 const EQUIP_TIME := 0.20
 ## Bobbing amplitudes (world units at camera-space depth).
 const BOB_RATE := 7.4
@@ -43,6 +43,7 @@ var _thumb: MeshInstance3D
 var _held: ToolModel
 var motion := 0.0
 var stance := "idle"
+var use_slot := -1
 var gesture := "swing"
 
 func _ready() -> void:
@@ -66,8 +67,18 @@ func setup(p_player: CharacterBody3D) -> void:
 	player = p_player
 
 func play_swing(action := "swing") -> void:
+	if player != null and player.survival_mode and action == "swing":
+		var selected: String = player.survival.inventory.active_item()
+		_show_tool(selected if ToolModel.CONSUMABLE_CELLS.has(selected) else player.survival.inventory.equipped)
+		if gesture == "swing" and _swing_time > 0.0:
+			return
 	gesture = action
 	_swing_time = SWING_DURATION
+
+func play_consumption(item: String, slot: int, action: String) -> void:
+	use_slot = slot
+	_show_tool(item)
+	play_swing(action)
 
 func _overlay_material() -> ShaderMaterial:
 	var material := ShaderMaterial.new()
@@ -122,9 +133,20 @@ func _process(delta: float) -> void:
 	if player == null:
 		return
 	var tool: String = player.survival.inventory.equipped if player.survival_mode else ""
-	if _equipped != tool:
+	var shown := tool
+	if player.survival_mode:
+		var bag: Inventory = player.survival.inventory
+		var selected := bag.active_item()
+		if ToolModel.CONSUMABLE_CELLS.has(selected):
+			shown = selected
+		if gesture in ["eat", "drink", "use"] and _swing_time > 0:
+			if use_slot == bag.selected_slot:
+				shown = _equipped
+			else:
+				_swing_time = 0.0
+	if _equipped != shown:
 		_swing_time = 0.0
-		_show_tool(tool)
+		_show_tool(shown)
 		if tool != "":
 			_equip_time = EQUIP_TIME
 	_equip_time = maxf(0.0, _equip_time - delta)
@@ -154,9 +176,13 @@ func _process(delta: float) -> void:
 	var angles := Vector3(0.0, 0.0, sway * walk * 1.4)
 
 	var work: HarvestAction = player.building_tool.work
-	if work.active and work.tool == tool:
-		_swing_time = 0.0
-		var beat := stroke(work.duration - work.remaining)
+	if (work.active and work.tool == tool) or (_swing_time > 0.0 and gesture == "swing"):
+		var elapsed := SWING_DURATION - _swing_time + delta
+		if work.active:
+			elapsed = fposmod(work.duration - work.remaining, HARVEST_PERIOD)
+			gesture = "swing"
+		_swing_time = maxf(0.0, SWING_DURATION - elapsed)
+		var beat := stroke(minf(elapsed, SWING_DURATION))
 		stance = "punch" if tool == "" else ("mine" if tool.ends_with("pickaxe") else "chop")
 		if tool == "":
 			# The bare fist keeps its short forward jab.
@@ -176,9 +202,13 @@ func _process(delta: float) -> void:
 		stance = gesture
 		_swing_time = maxf(0.0, _swing_time - delta)
 		var arc := sin(PI * (1.0 - _swing_time / SWING_DURATION))
-		if gesture == "use":
+		if gesture in ["eat", "drink", "use"]:
 			offset += Vector3(-0.15, 0.20, 0.06) * arc
 			angles.z += 0.28 * arc
+			if gesture == "drink":
+				angles.x -= 0.9 * arc
+			elif gesture == "eat":
+				offset.y += 0.03 * sin(arc * TAU)
 		else:
 			offset += Vector3(-0.10, -0.012, -0.14) * arc
 			angles += Vector3(-0.42, 0.1, 0.18) * arc

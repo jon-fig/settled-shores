@@ -1,7 +1,7 @@
 class_name HarvestAction
 extends RefCounted
-## Both actors use this timed, single-voxel action. Inventory gains and terrain
-## edits commit on the main thread in one tick. No dropped-body nodes are needed.
+## Both actors validate the same timed action. Players leave a ground pile
+## while villagers receive their gathered unit in their own inventory.
 
 const REACH := 4.5
 const WORKBENCH_REACH := 3.4
@@ -45,7 +45,7 @@ func begin(world: VoxelWorld, bag: Inventory, eye: Vector3, target: Vector3i, na
 	return ""
 
 ## Returns running, completed, or failed with a concise reason.
-func advance(world: VoxelWorld, bag: Inventory, eye: Vector3, seconds: float) -> Dictionary:
+func advance(world: VoxelWorld, bag: Inventory, eye: Vector3, seconds: float, drop := false) -> Dictionary:
 	if not active:
 		return {"status": "failed", "reason": "Action is inactive."}
 	if not is_finite(seconds) or seconds < 0.0:
@@ -61,6 +61,14 @@ func advance(world: VoxelWorld, bag: Inventory, eye: Vector3, seconds: float) ->
 	var item: String = Items.HARVEST[block].get("item", "")
 	if world.placed_resources.get(cell, false):
 		item = ""
+	if drop and item != "":
+		var landing := world.drop_landing(cell, item)
+		if not world.drops.has(landing) and world.drops.size() >= VoxelWorld.DROP_LIMIT:
+			return {"status": "failed", "reason": "Collect ground items before harvesting more."}
+		if not world.remove_block(cell):
+			return {"status": "failed", "reason": "Target disappeared."}
+		world.spawn_drop(landing, item)
+		return {"status": "completed", "item": item, "collected": 0}
 	if item != "":
 		var error := bag.exchange_with_edit({}, {item: 1}, world.remove_block.bind(cell))
 		if error != "":

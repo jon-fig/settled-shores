@@ -3,8 +3,6 @@ extends Control
 ## Inventory and hotbar share the terrain tiles and the silhouettes of held tools.
 
 const ToolModel := preload("res://scripts/player/tool_model.gd")
-const SUPPLIES: Texture2D = preload("res://assets/items/supplies.png")
-const SUPPLY_CELLS := {"stick": 0, "food": 1, "water": 2, "empty_flask": 3}
 
 var block_id := -1
 var item_id := ""
@@ -46,8 +44,8 @@ func _draw() -> void:
 	elif Items.is_equippable(item_id):
 		# The tool sprites are already drawn on the diagonal.
 		draw_texture_rect(ToolModel.icon(item_id), Rect2(center - extent * 0.5, extent), false)
-	elif SUPPLY_CELLS.has(item_id):
-		draw_texture_rect_region(SUPPLIES, rect, Rect2(int(SUPPLY_CELLS[item_id]) * 16, 0, 16, 16))
+	elif ToolModel.CONSUMABLE_CELLS.has(item_id) or item_id == "stick":
+		draw_texture_rect(ToolModel.icon(item_id), rect, false)
 	elif item_id != "":
 		draw_rect(rect.grow(-side * 0.18), Color("#777a70"))
 

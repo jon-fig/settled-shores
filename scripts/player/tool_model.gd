@@ -7,6 +7,8 @@ const SPRITE_CELLS := {
 	"wooden_axe": Vector2i(0, 0), "wooden_pickaxe": Vector2i(1, 0),
 	"stone_axe": Vector2i(0, 1), "stone_pickaxe": Vector2i(1, 1),
 }
+const SUPPLIES: Image = preload("res://assets/items/supplies.png")
+const CONSUMABLE_CELLS := {"food": 1, "water": 2, "empty_flask": 3}
 const PIXEL := 0.036
 static var _icons: Dictionary = {}
 static var _meshes: Dictionary = {}
@@ -21,6 +23,10 @@ func _init() -> void:
 	material_override = _world_material
 
 static func _sprite(id: String) -> Image:
+	if id == "stick":
+		return SUPPLIES.get_region(Rect2i(0, 0, 16, 16))
+	if CONSUMABLE_CELLS.has(id):
+		return SUPPLIES.get_region(Rect2i(int(CONSUMABLE_CELLS[id]) * 16, 0, 16, 16))
 	return SHEET.get_region(Rect2i(Vector2i(SPRITE_CELLS[id]) * 16, Vector2i(16, 16)))
 
 static func icon(id: String) -> Texture2D:
@@ -29,7 +35,7 @@ static func icon(id: String) -> Texture2D:
 	return _icons[id]
 
 func equip(id: String) -> void:
-	visible = SPRITE_CELLS.has(id)
+	visible = SPRITE_CELLS.has(id) or CONSUMABLE_CELLS.has(id)
 	if not visible:
 		mesh = null
 		return

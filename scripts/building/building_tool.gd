@@ -199,6 +199,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed and player.rest_remaining <= 0.0:
+				_swing()
 				var hit := _current_target()
 				if not hit.is_empty():
 					contact_face = hit.normal
@@ -247,24 +248,26 @@ func _unhandled_input(event: InputEvent) -> void:
 					get_viewport().set_input_as_handled()
 
 func _break_block() -> void:
+	_swing()
 	var hit := _current_target()
 	if hit.is_empty():
 		return
 	world.remove_block(hit["position"])
-	_swing()
 
 func _use_active_item() -> void:
 	var bag: Inventory = player.survival.inventory
 	var error := ""
 	var message := ""
-	match bag.active_item():
+	var item := bag.active_item()
+	var category: String = Items.DEFINITIONS.get(item, {}).get("category", "")
+	match category:
 		"food":
 			error = player.survival.recover("eat", bag.selected_slot)
-			message = "Ate wild berries."
-		"water":
+			message = "Ate %s." % Items.label(item).to_lower()
+		"drink":
 			error = player.survival.recover("drink", bag.selected_slot)
-			message = "Drank water."
-		"empty_flask":
+			message = "Drank from the %s." % Items.label(item).to_lower()
+		"container":
 			error = HarvestAction.refill(world, bag, player.get_camera().global_position, bag.selected_slot)
 			message = "Flask filled."
 		_:
@@ -272,7 +275,7 @@ func _use_active_item() -> void:
 			return
 	if error == "":
 		cancel_harvest()
-		player.viewmodel.play_swing("use")
+		player.viewmodel.play_consumption(item, bag.selected_slot, {"food": "eat", "drink": "drink"}.get(category, "use"))
 	feedback.emit(error if error != "" else message)
 
 func _place_block() -> void:
@@ -280,7 +283,7 @@ func _place_block() -> void:
 	if hit.is_empty():
 		return
 	var target: Vector3i = hit["position"] + hit["normal"]
-	if not world.is_inside(target) or world.get_block(target) != Blocks.AIR:
+	if world.drops.has(target) or not world.is_inside(target) or world.get_block(target) != Blocks.AIR:
 		return
 	if world.block_intersects_aabb(target, _player_avoid_box()):
 		feedback.emit("You cannot place a block inside yourself.")
@@ -319,21 +322,28 @@ func cancel_harvest() -> void:
 	if is_instance_valid(_fracture):
 		_fracture.visible = false
 
+var pickup_delay := 0.0
+
 func _physics_process(delta: float) -> void:
+	if _is_active() and player.survival_mode:
+		pickup_delay -= delta
+		if pickup_delay <= 0:
+			pickup_delay = 0.15
+			world.collect_near(player.global_position, player.survival.inventory)
 	if not work.active:
 		return
 	if not _is_active() or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or _current_target().get("position") != work.cell:
 		cancel_harvest()
 		return
 	var before := work.duration - work.remaining
-	var result := work.advance(world, player.survival.inventory, player.get_camera().global_position, delta)
+	var result := work.advance(world, player.survival.inventory, player.get_camera().global_position, delta, true)
 	if result.status == "running":
 		var after := work.duration - work.remaining
 		if floori(before / Viewmodel.HARVEST_PERIOD + 0.5) != floori(after / Viewmodel.HARVEST_PERIOD + 0.5):
 			_burst(3)
 	elif result.status == "completed":
 		_burst(8)
-		feedback.emit("Collected %s." % Items.label(result.item) if result.item != "" else "Cleared block.")
+		feedback.emit("Dropped %s." % Items.label(result.item) if result.item != "" else "Cleared block.")
 	elif result.status == "failed":
 		feedback.emit(result.reason)
 

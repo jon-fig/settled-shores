@@ -271,7 +271,7 @@ func animate(delta: float, moving: bool, speed: float, activity := "", look_pitc
 	_arm_right.rotation = Vector3(swing * 0.52 - idle, 0, 0.035)
 	if activity in ["wood", "stone", "food"]:
 		_work_time += delta
-		var beat := Viewmodel.stroke(_work_time)
+		var beat := Viewmodel.stroke(_work_time * Viewmodel.HARVEST_PERIOD / 0.52)
 		# The whole body faces the target (Villager._process), while the head
 		# and shoulders add the wind-up and follow-through on top.
 		_head.rotation.x = look_pitch
@@ -280,7 +280,7 @@ func animate(delta: float, moving: bool, speed: float, activity := "", look_pitc
 		_torso.rotation.y = -0.24 * beat.x + 0.30 * beat.y
 		_arm_left.rotation.x = -0.22 * beat.x + 0.12 * beat.y
 		_arm_left.rotation.z = -0.035 - 0.06 * beat.y
-		if activity == "wood":
+		if activity == "wood" and Items.DEFINITIONS.get(shown_tool, {}).get("kind") == "axe":
 			_arm_right.rotation.x = 0.95 + 0.95 * beat.x - 0.45 * beat.y
 			_arm_right.rotation.z = -0.22 - 0.45 * beat.x + 0.30 * beat.y
 		elif activity == "stone":
