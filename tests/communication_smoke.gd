@@ -68,9 +68,17 @@ func _chat_input() -> void:
 		_tf.equal(speech.text, "Hello village", "chat event preserves the message")
 	var feed: PackedStringArray = _main.hud.get_notification_texts()
 	_tf.check(feed.has('Player: "Hello village"'), "chat appears in the activity feed")
-	_tf.check(_main.hud.get_chat_confirmation_text() == "You: Hello village", "a local chat confirmation is shown")
+	_tf.check(not feed.has("You: Hello village"), "sending does not create a redundant chat confirmation")
 	_tf.check(_main.speech_bubbles.has_bubble(SocialPipeline.PLAYER_ID), "player speech reaches the bubble layer")
 	_tf.equal(_main.speech_bubbles.get_bubble_text(SocialPipeline.PLAYER_ID), "Hello village", "player bubble carries the message")
+	for npc: Villager in _manager.npcs:
+		var texture: Texture2D = npc.model._skin.albedo_texture
+		_tf.check(not npc.model._sleep_eyes[0].visible and not npc.model._sleep_eyes[1].visible, "%s starts with the atlas face visible" % npc.display_name)
+		npc.model.set_sleeping_indicator(true)
+		_tf.check(npc.model._sleep_eyes[0].visible and npc.model._sleep_eyes[1].visible, "%s gets closed-eye overlays while asleep" % npc.display_name)
+		_tf.check(npc.model._skin.albedo_texture == texture, "sleep eye changes preserve %s's individual atlas texture" % npc.display_name)
+		npc.model.set_sleeping_indicator(false)
+		_tf.check(not npc.model._sleep_eyes[0].visible and not npc.model._sleep_eyes[1].visible, "%s restores the awake face" % npc.display_name)
 
 	# Escape cancels without opening the pause menu.
 	_main._unhandled_input(_action("chat"))

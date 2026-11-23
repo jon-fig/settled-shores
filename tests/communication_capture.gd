@@ -48,13 +48,19 @@ func _run() -> void:
 	_prepare_camera(Vector3(11.5, 47.0, 18.5), Vector3(10.0, 44.4, 9.5))
 	await _sleeping_scene()
 	await _save("communication_sleep_zzz")
+	_focus_face(_ada)
+	await _frames(3)
+	await _save("communication_sleep_face_closeup")
 
 	_ada.tasks.rest.phase = "waking"
 	# Pose and indicator normally change together through the phase setter; keep
 	# the capture deterministic even if a previous fixture hid that signal.
 	_ada.model.set_sleeping_indicator(false)
-	await _seconds(0.16)
+	await _seconds(0.40)
+	_focus_face(_ada)
 	await _save("communication_sleep_waking")
+	await _save("communication_awake_face_closeup")
+	_prepare_camera(Vector3(11.5, 47.0, 18.5), Vector3(10.0, 44.4, 9.5))
 	_ada.tasks.rest.phase = "sleeping"
 	await _frames(10)
 
@@ -194,6 +200,12 @@ func _prepare_camera(at: Vector3, look_at: Vector3) -> void:
 	_camera.current = true
 	_camera.position = at
 	_camera.look_at(look_at)
+
+func _focus_face(npc: Villager) -> void:
+	var head: Node3D = npc.model._head
+	var face := head.to_global(Vector3(0.0, 0.222, -0.2225))
+	var normal := -head.global_basis.z.normalized()
+	_prepare_camera(face + normal * 1.4 + Vector3(0.45, 0.0, 0.0), face)
 
 func _frames(count: int) -> void:
 	for _index in range(count):

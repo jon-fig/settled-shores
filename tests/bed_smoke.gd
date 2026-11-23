@@ -202,6 +202,9 @@ func _villager_beds() -> void:
 	await _frames(24)
 	_tf.check(absf(ada.model.global_basis.y.y) < 0.08 and absf(milo.model.global_basis.y.y) < 0.08, "both live models lie horizontally")
 	_tf.check(ada.model._sleep_indicator.visible and milo.model._sleep_indicator.visible and not tess.model._sleep_indicator.visible, "only villagers asleep in beds show Zzz")
+	_tf.equal(_sleep_status_count(ada.npc_id, "sleeping"), 1, "Ada publishes one actual sleep transition")
+	_tf.equal(_sleep_status_count(milo.npc_id, "sleeping"), 1, "Milo publishes one actual sleep transition")
+	_tf.check(_main.hud.get_notification_texts().has("Ada went to sleep."), "sleep transition reaches the activity feed")
 	ada.tasks.current.remaining = 0.1
 	var before: float = ada.survival.needs.energy
 	await _frames(18)
@@ -212,11 +215,13 @@ func _villager_beds() -> void:
 	if removed != BedSites.NONE:
 		_world.remove_bed(removed)
 	_tf.check(not ada.model._sleep_indicator.visible, "removing an occupied bed immediately hides Zzz")
+	_tf.equal(_sleep_status_count(ada.npc_id, "awake"), 1, "bed removal publishes one wake transition")
 	await _frames(23)
 	_tf.check(not ada.tasks.rest.pose_active() and ada.model.transform.is_equal_approx(Transform3D.IDENTITY), "bed removal restores the model to a standing transform")
 	milo.survival.needs.hydration = 5.0
 	await _frames(3)
 	_tf.check(milo.survival.needs.hydration > 50.0 and milo.tasks.last_rest_result.get("status") == "interrupted", "critical thirst interrupts automatic sleep")
+	_tf.equal(_sleep_status_count(milo.npc_id, "awake"), 1, "urgent need publishes one wake transition")
 	_tf.check(_world.beds.owner(second) == null and _world.beds.owner(bed) == null, "interruption leaves neither bed reserved")
 	await _frames(20)
 	_tf.check(milo.model.transform.is_equal_approx(Transform3D.IDENTITY), "interrupted sleep animates back to standing")
@@ -324,3 +329,11 @@ func _press(action: String) -> void:
 	event.action = action
 	event.pressed = true
 	_main._unhandled_input(event)
+
+func _sleep_status_count(npc_id: String, status: String) -> int:
+	var count := 0
+	for event: Dictionary in _main.npc_manager.events.recent(_main.npc_manager.events.get_history_size()):
+		if String(event.get("type", "")) == WorldEvent.TYPE_STATUS and String(event.get("source", "")) == npc_id and String(event.get("metadata", {}).get("status", "")) == status:
+			count += 1
+			_tf.check(String(event.get("type", "")) != WorldEvent.TYPE_SPEECH, "sleep status is not classified as speech")
+	return count
