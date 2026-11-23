@@ -73,6 +73,7 @@ var _detail: MeshInstance3D
 var _shadow: MeshInstance3D
 var _name_label := Label3D.new()
 var _sleep_indicator := Label3D.new()
+var _sleep_eyes: Array[MeshInstance3D] = []
 var _stride := 0.0
 var _phase := 0.0
 var _idle_time := 0.0
@@ -91,6 +92,7 @@ func _init() -> void:
 	_torso = _part(self, "Torso", Vector3(0, 0.855, 0), Vector3(0.49, 0.56, 0.30), Vector3i(8, 11, 5), Vector2i(0, 16))
 	_head = _pivot("Head", Vector3(0, NECK_HEIGHT, 0))
 	_part(_head, "HeadSkin", Vector3(0, 0.222, -0.007), Vector3(0.444, 0.444, 0.424), Vector3i(8, 8, 8), Vector2i.ZERO)
+	_make_sleep_eyes()
 	_arm_left = _make_arm("LeftArm", -0.343)
 	_arm_right = _make_arm("RightArm", 0.343)
 	_detail = _part(_head, "Accessory", Vector3.ZERO, Vector3(0.21, 0.235, 0.105), Vector3i(4, 5, 2), Vector2i(0, 40))
@@ -145,6 +147,26 @@ func _make_arm(label: String, x: float) -> Node3D:
 	var arm := _pivot(label, Vector3(x, SHOULDER_HEIGHT, 0))
 	_part(arm, "SleeveAndHand", Vector3(0, -0.27, 0), Vector3(0.188, 0.54, 0.20), Vector3i(4, 11, 4), Vector2i(32, 0))
 	return arm
+
+## Small overlays cover the atlas eyes only while asleep. The source skin stays
+## intact, so palette swaps and individual facial pixels remain untouched.
+func _make_sleep_eyes() -> void:
+	var ink := StandardMaterial3D.new()
+	ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ink.albedo_color = Color("#302527")
+	ink.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	for x in [-0.139, 0.139]:
+		var eyelid := MeshInstance3D.new()
+		eyelid.name = "ClosedEye"
+		var line := BoxMesh.new()
+		line.size = Vector3(0.110, 0.044, 0.006)
+		eyelid.mesh = line
+		eyelid.position = Vector3(x, 0.222, -0.224)
+		eyelid.material_override = ink
+		eyelid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		eyelid.hide()
+		_head.add_child(eyelid)
+		_sleep_eyes.append(eyelid)
 
 func _make_shadow() -> MeshInstance3D:
 	var surface := QuadMesh.new()
@@ -241,6 +263,8 @@ func set_name_text(value: String) -> void:
 
 func set_sleeping_indicator(sleeping: bool) -> void:
 	_sleep_indicator.visible = sleeping
+	for eyelid: MeshInstance3D in _sleep_eyes:
+		eyelid.visible = sleeping
 	if sleeping:
 		_sleep_indicator.modulate.a = 1.0
 		_sleep_indicator.scale = Vector3.ONE
@@ -281,7 +305,7 @@ func animate(delta: float, moving: bool, speed: float, activity := "", look_pitc
 		# A restrained pulse keeps the billboard above the reclining head without
 		# a per-NPC animation player or extra process loop.
 		var pulse := 0.5 + 0.5 * sin(_idle_time * 2.2)
-		_sleep_indicator.position = Vector3(0.04, 1.37, -0.59 - 0.045 * pulse)
+		_sleep_indicator.position = Vector3(0.04, 1.37, -0.80 - 0.045 * pulse)
 		_sleep_indicator.scale = Vector3.ONE * (0.98 + 0.06 * pulse)
 		_sleep_indicator.modulate.a = 0.82 + 0.18 * pulse
 	_shadow.visible = grounded
