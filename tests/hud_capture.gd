@@ -38,8 +38,8 @@ func _run() -> void:
 	main.player.survival.needs.satiety = 72.0
 	main.player.survival.needs.hydration = 58.0
 	main.player.survival.needs.energy = 84.0
-	main.player.survival.inventory.add("wooden_axe")
-	main.player.survival.inventory.equip("wooden_axe")
+	main.player.survival.inventory.add("stone_axe")
+	main.player.survival.inventory.equip("stone_axe")
 	main.hud.set_interaction_prompt("E — Talk to Ada")
 	main.hud.show_notification("Collected Wood log.", 8.0, "success")
 	main.hud.show_notification("World saved.", 8.0, "success")

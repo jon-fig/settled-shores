@@ -10,6 +10,8 @@ func run(tf: TestFramework) -> void:
 	_competing_gatherers(tf)
 	_resource_search(tf)
 	_tasks(tf)
+	_village_routine(tf)
+	_player_progression(tf)
 	_saves(tf)
 
 func _inventory(tf: TestFramework) -> void:
@@ -32,10 +34,10 @@ func _inventory(tf: TestFramework) -> void:
 	tf.equal(bag.transfer(other, "log", 10), "", "transfer succeeds")
 	tf.equal([bag.count("log"), other.count("log")], [7,10], "transfer conserves items")
 	tf.check(bag.transfer(bag, "log", 1) != "", "self transfer rejected")
-	tf.check(bag.equip("wooden_axe") != "", "cannot equip unowned tool")
-	bag.add("wooden_axe")
-	tf.equal(bag.equip("wooden_axe"), "", "owned tool can be equipped")
-	bag.remove("wooden_axe")
+	tf.check(bag.equip("stone_axe") != "", "cannot equip unowned tool")
+	bag.add("stone_axe")
+	tf.equal(bag.equip("stone_axe"), "", "owned tool can be equipped")
+	bag.remove("stone_axe")
 	tf.equal(bag.equipped, "", "removing last equipped tool clears selection")
 	before = bag.save_data()
 	for bad: Variant in [
@@ -47,6 +49,8 @@ func _inventory(tf: TestFramework) -> void:
 
 func _recipes(tf: TestFramework) -> void:
 	tf.begin_suite("Shared crafting")
+	for obsolete: String in ["wooden_axe", "wooden_pickaxe"]:
+		tf.check(not Items.DEFINITIONS.has(obsolete) and not Recipes.DEFINITIONS.has(obsolete), "retired tool unavailable: " + obsolete)
 	var bag := Inventory.new()
 	bag.add("log", 4)
 	tf.equal(Recipes.craft(bag, "plank", 4), "", "craft four batches of planks")
@@ -54,7 +58,7 @@ func _recipes(tf: TestFramework) -> void:
 	tf.equal(bag.count("log"), 0, "all four ingredients consumed")
 	Recipes.craft(bag, "stick", 2)
 	bag.add("stone", 6)
-	for tool: String in ["wooden_axe", "wooden_pickaxe", "stone_axe", "stone_pickaxe"]:
+	for tool: String in ["stone_axe", "stone_pickaxe"]:
 		tf.equal(Recipes.craft(bag, tool, 1, Recipes.Access.WORKBENCH), "", "craft " + tool)
 		tf.equal(bag.count(tool), 1, "one finished " + tool)
 	var before := bag.save_data()
@@ -140,8 +144,8 @@ func _harvesting(tf: TestFramework) -> void:
 	tf.equal(work.advance(world, bag, eye, 2).status, "failed", "replacement during work invalidates target")
 	tf.check(work.begin(world, bag, eye, cell) != "", "stone requires a pickaxe")
 	world.set_block(cell, Blocks.WOOD)
-	bag.add("wooden_axe")
-	bag.equip("wooden_axe")
+	bag.add("stone_axe")
+	bag.equip("stone_axe")
 	tf.equal(work.begin(world, bag, eye, cell), "", "axe can chop wood")
 	tf.check(work.duration < hand_time, "equipping axe shortens action time")
 	tf.equal(work.advance(world, bag, eye, 3).status, "completed", "completed swing collects output")
@@ -253,11 +257,19 @@ func _tasks(tf: TestFramework) -> void:
 	jobs.submit(npc, {"action":"craft","recipe":"plank","quantity":2})
 	jobs.tick(npc, 0.1)
 	tf.equal(npc.survival.inventory.count("plank"), 8, "NPC uses the same recipe transaction")
+	jobs.submit(npc, {"action":"craft","recipe":"stick"})
+	jobs.tick(npc, 1.0)
+	var seam := Vector3i(9,11,8)
+	world.set_block(seam, Blocks.LOOSE_STONE)
 	jobs.submit(npc, {"action":"gather","resource":"stone"})
-	jobs.tick(npc, 0.1)
-	tf.equal(jobs.visual_activity(), "", "failed stone task has no mining pose")
-	tf.equal(jobs.last_result.get("status"), "failed", "missing NPC pickaxe yields a bounded failure")
-	tf.equal(jobs.last_result.diagnostics.code, "MISSING_REQUIRED_TOOL", "missing equipment is distinct from a search failure")
+	jobs.tick(npc, 2.0)
+	tf.equal(npc.survival.inventory.count("stone"), 3, "bare hands collect the whole deposit")
+	jobs.submit(npc, {"action":"craft","recipe":"stone_pickaxe"})
+	jobs.tick(npc, 1.0)
+	world.set_block(seam, Blocks.STONE)
+	jobs.submit(npc, {"action":"gather","resource":"stone"})
+	jobs.tick(npc, 2.0)
+	tf.equal(npc.survival.inventory.count("stone"), 1, "crafted pickaxe mines stone")
 	npc.survival.needs.satiety = 0.0
 	jobs.tick(npc, 0.1)
 	for tick in range(80):
@@ -392,18 +404,63 @@ func _competing_gatherers(tf: TestFramework) -> void:
 	var b: Villager = preload("res://scenes/villager.tscn").instantiate()
 	var first := Vector3i(9, 11, 8)
 	var second := Vector3i(8, 11, 9)
-	world.set_block(first, Blocks.STONE)
-	world.set_block(second, Blocks.STONE)
+	world.set_block(first, Blocks.LOOSE_STONE)
+	world.set_block(second, Blocks.LOOSE_STONE)
 	for npc in [a, b]:
 		npc.world = world
 		npc.position = world.spawn_position
-		npc.survival.inventory.add("wooden_pickaxe")
 		npc.request_task({"action": "gather", "resource": "stone"})
 		npc.tasks.tick(npc, 0.05)
 	for turn in range(5):
 		for npc in [a, b]:
 			npc.tasks.tick(npc, 2.0)
-	tf.equal([a.survival.inventory.count("stone"), b.survival.inventory.count("stone")], [1, 1], "competing miners retarget without duplicating stone")
+	tf.equal([a.survival.inventory.count("stone"), b.survival.inventory.count("stone")], [3, 3], "competing gatherers retarget without duplicating loose stone")
 	a.free()
 	b.free()
+	world.free()
+
+func _village_routine(tf: TestFramework) -> void:
+	var world := _small_world()
+	var npc: Villager = preload("res://scenes/villager.tscn").instantiate()
+	npc.world = world
+	npc.position = world.spawn_position
+	var bag := npc.survival.inventory
+	tf.equal(bag.stacks().size(), 2, "villager starts with provisions only")
+	world.set_block(Vector3i(9,11,8), Blocks.WOOD)
+	world.set_block(Vector3i(8,11,9), Blocks.WOOD)
+	world.set_block(Vector3i(7,11,8), Blocks.LOOSE_STONE)
+	var seam := Vector3i(8,11,7)
+	world.set_block(seam, Blocks.STONE)
+	var routine := VillageController.new()
+	routine.setup(2026, npc.get_cell())
+	for turn in range(32):
+		if npc.tasks.current.is_empty():
+			routine.update(npc, 17.0)
+		npc.tasks.tick(npc, 2.0)
+		if world.get_block(seam) == Blocks.AIR:
+			break
+	tf.equal(bag.count("stone_pickaxe"), 1, "village routine independently crafts a pickaxe")
+	tf.equal(bag.count("stone"), 1, "village routine then mines ordinary stone")
+	npc.free()
+	world.free()
+
+func _player_progression(tf: TestFramework) -> void:
+	var world := _small_world()
+	var bag := SurvivalState.new(24).inventory
+	var work := HarvestAction.new()
+	var eye := world.spawn_position + Vector3.UP * 1.35
+	var cell := Vector3i(9, 11, 8)
+	for block: int in [Blocks.WOOD, Blocks.LOOSE_STONE, Blocks.STONE]:
+		world.set_block(cell, block)
+		tf.equal(work.begin(world, bag, eye, cell), "", "player can start harvesting " + Blocks.get_display_name(block))
+		tf.equal(work.advance(world, bag, eye, 3.0, true).status, "completed", "player completes timed harvest")
+		world.collect_near(Vector3(cell), bag)
+		if block == Blocks.WOOD:
+			tf.equal(Recipes.craft(bag, "plank"), "", "player crafts planks from gathered log")
+			tf.equal(Recipes.craft(bag, "stick"), "", "player crafts sticks")
+			tf.equal(bag.count("stick"), 4, "two planks yield four sticks")
+		elif block == Blocks.LOOSE_STONE:
+			tf.equal(Recipes.craft(bag, "stone_pickaxe"), "", "player crafts first pickaxe from collected stone")
+			bag.equip("stone_pickaxe")
+	tf.equal(bag.count("stone"), 1, "player collects mined stone")
 	world.free()

@@ -52,19 +52,19 @@ func run(tf: TestFramework) -> void:
 	tf.begin_suite("Station access and legacy player layout")
 	var legacy := {
 		"stacks": [{"item": "log", "count": 16}, {"item": "log", "count": 4},
-			{"item": "wooden_axe", "count": 1}, {"item": "stone", "count": 5}],
-		"equipped": "wooden_axe",
+			{"item": "stone_axe", "count": 1}, {"item": "stone", "count": 5}],
+		"equipped": "stone_axe",
 	}
-	tf.equal(bag.restore(legacy, ["", "", "wooden_axe", "", "", "", "", "log"]), "", "legacy shortcut assignments migrate into real slots")
-	tf.equal([bag.slot_at(7).count, bag.selected_slot, bag.equipped, bag.count("log")], [16, 2, "wooden_axe", 20], "migration preserves selected tool, shortcut location and all quantities")
-	bag.add("plank", 7)
+	tf.equal(bag.restore(legacy, ["", "", "stone_axe", "", "", "", "", "log"]), "", "legacy shortcut assignments migrate into real slots")
+	tf.equal([bag.slot_at(7).count, bag.selected_slot, bag.equipped, bag.count("log")], [16, 2, "stone_axe", 20], "migration preserves selected tool, shortcut location and all quantities")
+	bag.add("stone", 7)
 	bag.add("stick", 2)
 	var before := bag.save_data()
 	tf.check(not Recipes.DEFINITIONS.has("crafting_table"), "crafting table is no longer a normal recipe")
 	tf.check(not Items.HARVEST[Blocks.CRAFTING_TABLE].has("item"), "breaking a legacy table does not create new table items")
-	tf.equal(Recipes.craft(bag, "wooden_pickaxe"), "", "tool crafting works directly from inventory")
+	tf.equal(Recipes.craft(bag, "stone_pickaxe"), "", "tool crafting works directly from inventory")
 	var npc := Inventory.new()
-	npc.add("plank", 3)
+	npc.add("stone", 3)
 	npc.add("stick", 2)
-	tf.equal(Recipes.craft(npc, "wooden_pickaxe", 1, Recipes.Access.NPC_FIELD), "", "NPC field crafting retains tool bootstrap")
+	tf.equal(Recipes.craft(npc, "stone_pickaxe", 1, Recipes.Access.NPC_FIELD), "", "NPC field crafting retains tool bootstrap")
 	tf.check(npc.save_data().has("stacks") and npc.capacity == 16, "NPC capacity and save schema stay compatible")
