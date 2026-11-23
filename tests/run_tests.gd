@@ -15,6 +15,7 @@ const SUITES := [
 	preload("res://tests/test_console.gd"),
 	preload("res://tests/test_settings.gd"),
 	preload("res://tests/test_social.gd"),
+	preload("res://tests/test_communication.gd"),
 	preload("res://tests/test_milestone12.gd"),
 	preload("res://tests/test_milestone2.gd"),
 	preload("res://tests/test_survival.gd"),
