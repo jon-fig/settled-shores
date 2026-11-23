@@ -311,6 +311,8 @@ func tick(npc: Villager, delta: float) -> void:
 
 func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 	var bag := npc.survival.inventory
+	if block == Blocks.STONE and bag.best_tool("pickaxe") == "":
+		block = Blocks.LOOSE_STONE
 	var eye := npc.get_world_position() + Vector3.UP * 1.35
 	if _phase == "":
 		if block != Blocks.SPRING:
