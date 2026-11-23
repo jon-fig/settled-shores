@@ -274,9 +274,15 @@ func _inventory_and_input() -> void:
 	tf.check(ui._slots.filter(func(slot: HotbarSlot) -> bool: return slot.item_id != "").size() == bag.stacks().size(), "visible inventory reflects the resulting stacks")
 	player.survival.needs.energy = 20.0
 	ui.rest_requested.emit()
-	tf.check(not ui.visible and player.rest_remaining > 0.0, "rest leaves the menu and starts a timed action")
-	await _frames(188)
-	tf.check(player.survival.needs.energy > 75.0, "standing still completes player rest")
+	tf.check(not ui.visible and player.resting_on_ground, "rest leaves the menu and starts grounded recovery")
+	var start_minutes := world.clock.total_minutes
+	await _frames(20)
+	var expected := 20.0 + (world.clock.total_minutes - start_minutes) / 60.0 * SurvivalState.GROUND_GAIN_PER_HOUR
+	tf.check(is_equal_approx(player.survival.needs.energy, expected), "standing still restores energy over world time")
+	Input.action_press("move_right")
+	await _frames(2)
+	Input.action_release("move_right")
+	tf.check(not player.resting_on_ground, "movement interrupts grounded recovery")
 
 func _villager_work() -> void:
 	tf.begin_suite("Villager work on generated terrain")

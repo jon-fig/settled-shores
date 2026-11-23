@@ -458,7 +458,6 @@ func _restore_actors(data: Dictionary) -> void:
 		player.survival.restore(entry.survival, entry.get("hotbar", []))
 	player.set_survival_mode(modern and entry.get("mode") == "survival")
 	player.set_body_height(Player.CROUCH_HEIGHT if modern and entry.crouched else Player.BODY_SIZE.y)
-	player.rest_remaining = 0.0
 	var position_value := _to_vector3(entry.get("position"), world.spawn_position)
 	var resolved := PlayerSafety.resolve_teleport(world, position_value, player.get_body_size())
 	if not resolved.ok:
@@ -513,22 +512,16 @@ func _on_rest_requested() -> void:
 		inventory_ui.show_message("Energy is already full.")
 		return
 	inventory_ui.close()
-	player.rest_remaining = SurvivalState.REST_SECONDS
+	player.resting_on_ground = true
 	hud.show_message("Resting. Move to get up.")
 
 func _physics_process(delta: float) -> void:
 	if world == null or player == null or npc_manager == null or world.simulation_paused or world.is_preparing():
 		return
 	var minutes := world.clock.advance(delta)
-	if player.survival_mode:
-		var activity := 0.0
-		if player.building_tool.work.active:
-			activity = SurvivalState.WORKING_ENERGY_PER_HOUR
-		elif Vector2(player.velocity.x, player.velocity.z).length_squared() > 0.01:
-			activity = SurvivalState.MOVING_ENERGY_PER_HOUR
-		player.survival.advance(minutes, activity)
+	player.advance_needs(minutes)
 	for npc: Villager in npc_manager.npcs:
-		npc.survival.advance(minutes, npc.tasks.energy_surcharge(npc))
+		npc.advance_needs(minutes)
 		npc_manager.social.observe_needs(npc)
 	world.update_daylight()
 

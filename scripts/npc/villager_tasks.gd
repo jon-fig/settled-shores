@@ -68,6 +68,8 @@ func rest_context(npc: Villager) -> Dictionary:
 		"routine_phase": routine,
 		"need_priority": current.request.action if current.get("maintenance", false) else "",
 		"rest_phase": rest.phase,
+		"recovery_per_hour": rest.recovery_rate(npc),
+		"slept_hours": rest.slept_minutes / 60.0,
 		"preferred_bed": VillagerRest.coordinates(rest.preferred),
 		"reserved_bed": VillagerRest.coordinates(rest.reserved),
 		"known_beds": places,
@@ -258,7 +260,10 @@ func tick(npc: Villager, delta: float) -> void:
 	_check_needs(npc, delta)
 	if current.is_empty():
 		return
-	current.remaining -= delta
+	# Travel and search have a deadline. A character making progress at rest
+	# may need hours of world time, including on very slow worlds.
+	if rest.phase != "sleeping" and not (rest.phase == "grounded" and npc.is_on_floor()):
+		current.remaining -= delta
 	if current.remaining <= 0.0:
 		_finish(npc, "failed", "Task timed out.")
 		return

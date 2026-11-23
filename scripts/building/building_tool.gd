@@ -211,7 +211,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_use_active_item()
 			get_viewport().set_input_as_handled()
 		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-			if event.pressed and player.rest_remaining <= 0.0:
+			if event.pressed and not player.resting_on_ground:
 				_swing()
 				var hit := _current_target()
 				if hit.has("bed"):

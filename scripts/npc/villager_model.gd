@@ -72,6 +72,7 @@ var _torso: MeshInstance3D
 var _detail: MeshInstance3D
 var _shadow: MeshInstance3D
 var _name_label := Label3D.new()
+var _sleep_indicator := Label3D.new()
 var _stride := 0.0
 var _phase := 0.0
 var _idle_time := 0.0
@@ -104,6 +105,17 @@ func _init() -> void:
 	_name_label.pixel_size = 0.0038
 	_name_label.text = "Villager"
 	add_child(_name_label)
+	_sleep_indicator.name = "SleepIndicator"
+	_sleep_indicator.text = "Zzz"
+	_sleep_indicator.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_sleep_indicator.font_size = 36
+	_sleep_indicator.pixel_size = 0.0055
+	_sleep_indicator.outline_size = 8
+	_sleep_indicator.outline_modulate = Color("#19292d")
+	_sleep_indicator.modulate = Color("#c6e5e1")
+	_sleep_indicator.visibility_range_end = 18.0
+	_sleep_indicator.hide()
+	add_child(_sleep_indicator)
 	set_appearance({})
 
 func _pivot(node_name: String, at: Vector3) -> Node3D:
@@ -227,6 +239,9 @@ func _paint_accessory(sheet: Image, style: int, hair: Array, leather: Array, shi
 func set_name_text(value: String) -> void:
 	_name_label.text = value
 
+func set_sleeping_indicator(sleeping: bool) -> void:
+	_sleep_indicator.visible = sleeping
+
 func show_tool(id: String) -> void:
 	if id == shown_tool:
 		return
@@ -259,6 +274,9 @@ func blend_sleep_pose(delta: float, pose: Transform3D, active: bool) -> void:
 
 func animate(delta: float, moving: bool, speed: float, activity := "", look_pitch := 0.0, grounded := true) -> void:
 	_idle_time += delta
+	if _sleep_indicator.visible:
+		# The existing pose clock moves the billboard above the reclining head.
+		_sleep_indicator.position = Vector3(0.04, 1.37, -0.59 - 0.045 * sin(_idle_time * 2.2))
 	_shadow.visible = grounded
 	_gesture_left = maxf(_gesture_left - delta, 0.0)
 	if moving or activity != "" or delta == 0.0:

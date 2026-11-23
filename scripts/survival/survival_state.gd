@@ -5,10 +5,8 @@ extends RefCounted
 
 const RATES := {"satiety": 1.6, "hydration": 2.4, "energy": 1.8}
 const NEED_ACTIONS := {"hydration": "drink", "satiety": "eat", "energy": "rest"}
-const REST_SECONDS := 3.0
-const GROUND_REST_GAIN := 60.0
-const BED_GAIN_PER_SECOND := 3.6
-const BED_MIN_SLEEP_SECONDS := 25.0
+const BED_GAIN_PER_HOUR := 12.0
+const GROUND_GAIN_PER_HOUR := 6.0
 const MOVING_ENERGY_PER_HOUR := 0.45
 const WORKING_ENERGY_PER_HOUR := 1.2
 const CRITICAL_RESERVE := 12.0
@@ -19,16 +17,15 @@ func _init(slots := Inventory.CAPACITY) -> void:
 	inventory = Inventory.new(slots)
 	inventory.exchange({}, {"food": 2, "water": 1})
 
-func advance(minutes: float, energy_surcharge := 0.0) -> void:
+func advance(minutes: float, energy_surcharge := 0.0, recovery_per_hour := 0.0, consume_supplies := true) -> void:
 	if minutes <= 0.0 or not is_finite(minutes):
 		return
-	for key: String in RATES:
-		needs[key] = maxf(0.0, float(needs[key]) - float(RATES[key]) * minutes / 60.0)
-	needs.energy = maxf(0.0, float(needs.energy) - energy_surcharge * minutes / 60.0)
-
-func sleep_for(seconds: float) -> void:
-	if is_finite(seconds) and seconds > 0.0:
-		needs.energy = minf(100.0, float(needs.energy) + seconds * BED_GAIN_PER_SECOND)
+	var hours := minutes / 60.0
+	if consume_supplies:
+		needs.satiety = maxf(0.0, needs.satiety - RATES.satiety * hours)
+		needs.hydration = maxf(0.0, needs.hydration - RATES.hydration * hours)
+	var rate := recovery_per_hour if recovery_per_hour > 0.0 else -float(RATES.energy) - energy_surcharge
+	needs.energy = clampf(needs.energy + rate * hours, 0.0, 100.0)
 
 func can_sprint() -> bool:
 	return minf(needs.satiety, minf(needs.hydration, needs.energy)) > CRITICAL_RESERVE
@@ -55,9 +52,6 @@ func recover(action: String, debit_slot := -1) -> String:
 			if Items.DEFINITIONS.get(supply, {}).get("category") != "drink":
 				return "Select a drink first."
 			gain = Items.DEFINITIONS[supply].recovery
-		"rest":
-			key = "energy"
-			gain = GROUND_REST_GAIN
 		_:
 			return "Unknown need."
 	if float(needs[key]) >= 99.99:

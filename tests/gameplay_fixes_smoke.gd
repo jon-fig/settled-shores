@@ -110,14 +110,14 @@ func run(tf: TestFramework, main: Node) -> void:
 	var clock_before := world.clock.total_minutes
 	var villager_before := villager.global_position
 	var needs := player.survival.needs.duplicate()
-	player.rest_remaining = 1.0
+	player.resting_on_ground = true
 	_press_key(tree, KEY_ESCAPE)
 	tf.check(tree.paused and main.pause_menu.visible and not player.mouse_captured, "Escape pauses the scene tree and releases the mouse")
 	await tree.create_timer(0.15).timeout
 	tf.equal(world.clock.total_minutes, clock_before, "world clock stops while paused")
 	tf.equal(villager.global_position, villager_before, "villager physics stops while paused")
 	tf.equal(player.survival.needs, needs, "needs stop while paused")
-	tf.equal(player.rest_remaining, 1.0, "rest timer stops while paused")
+	tf.check(player.resting_on_ground, "ground rest stays suspended while paused")
 	main.pause_menu.preference_changed.emit("fps_limit", 60)
 	main.pause_menu.preference_changed.emit("debug_overlay_visible", true)
 	var persisted := GameSettings.new(main.settings_path)

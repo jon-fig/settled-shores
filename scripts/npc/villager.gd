@@ -84,6 +84,7 @@ func setup(
 	p_home := Vector3i.ZERO
 ) -> void:
 	world = p_world
+	world.beds.removed.connect(_on_bed_removed)
 	npc_id = p_id
 	display_name = p_name
 	appearance = NpcDefinition.sanitize_appearance(p_appearance)
@@ -105,6 +106,7 @@ func _ensure_model() -> void:
 		return
 	model = VillagerModel.new()
 	tasks.finished.connect(model.on_task_finished)
+	tasks.rest.sleeping_changed.connect(model.set_sleeping_indicator)
 	model.name = "Model"
 	add_child(model)
 
@@ -171,6 +173,15 @@ func get_cell() -> Vector3i:
 func is_walking() -> bool:
 	return state == STATE_WANDERING and not path.is_empty()
 
+func advance_needs(minutes: float) -> void:
+	var recovery := tasks.rest.recovery_rate(self)
+	survival.advance(minutes, tasks.energy_surcharge(self), recovery)
+	if recovery == SurvivalState.BED_GAIN_PER_HOUR:
+		tasks.rest.slept_minutes += minutes
+
+func _on_bed_removed(bed: Vector3i) -> void:
+	tasks.rest.bed_removed(self, bed)
+
 func is_path_valid() -> bool:
 	return _path_valid
 
@@ -214,6 +225,7 @@ func begin_interaction(player_position: Vector3) -> String:
 	if model != null:
 		model.show_tool("")
 		model.animate(0.0, false, 0.0)
+		model.blend_sleep_pose(VillagerRest.POSE_SECONDS, Transform3D.IDENTITY, false)
 	return get_dialogue_text()
 
 func end_interaction() -> void:
@@ -466,8 +478,10 @@ func _process(delta: float) -> void:
 		if lying:
 			var facing: int = world.beds.entries[bed].facing
 			var heading := Basis(Vector3.UP, facing * PI * 0.5)
-			var feet := VoxelNavigation.center_of(bed) + heading.z * 1.20 + Vector3.UP * (BedSites.HEIGHT + 0.23)
-			var basis := heading * Basis(Vector3.UP, PI) * Basis(Vector3.RIGHT, PI * 0.5)
+			# A slight incline lets the heels and torso meet the quilt while
+			# the deeper head rests on the pillow at the anchor end.
+			var feet := VoxelNavigation.center_of(bed) + heading.z * 1.20 + Vector3.UP * (BedSites.HEIGHT + 0.126)
+			var basis := heading * Basis(Vector3.UP, PI) * Basis(Vector3.RIGHT, PI * 0.5 - 0.05)
 			pose = global_transform.affine_inverse() * Transform3D(basis, feet)
 		model.blend_sleep_pose(delta, pose, lying)
 

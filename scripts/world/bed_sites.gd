@@ -2,6 +2,8 @@ class_name BedSites
 extends RefCounted
 ## A bounded index of two-cell beds. Reservations belong to live actors.
 
+signal removed(cell: Vector3i)
+
 const LIMIT := 128
 const HEIGHT := 0.48
 const DIRECTIONS := [Vector3i.BACK, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.LEFT]
@@ -92,6 +94,7 @@ func remove(cell: Vector3i) -> void:
 	entry.body.hide()
 	entry.body.collision_layer = 0
 	entry.body.queue_free()
+	removed.emit(cell)
 
 func clear() -> void:
 	for cell: Vector3i in entries.keys():
