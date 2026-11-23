@@ -130,6 +130,7 @@ func _spawn_entry(entry: Dictionary, near_position: Vector3) -> Villager:
 	villager.path_failed.connect(_on_villager_path_failed)
 	villager.tasks.started.connect(_on_villager_task_started.bind(villager))
 	villager.tasks.finished.connect(_on_villager_task_finished.bind(villager))
+	villager.tasks.rest.sleeping_changed.connect(_on_villager_sleeping_changed.bind(villager))
 	npcs.append(villager)
 	villager.set_debug_visible(debug_enabled)
 	npc_spawned.emit(npc_id)
@@ -270,6 +271,13 @@ func _on_villager_task_started(task: Dictionary, villager: Villager) -> void:
 
 func _on_villager_task_finished(result: Dictionary, villager: Villager) -> void:
 	social.publish_task_finished(villager, result)
+
+func _on_villager_sleeping_changed(sleeping: bool, villager: Villager) -> void:
+	if villager == null or not is_instance_valid(villager):
+		return
+	var activity := "sleeping" if sleeping else "awake"
+	var message := "%s went to sleep." % villager.display_name if sleeping else "%s woke up." % villager.display_name
+	events.publish(WorldEvent.TYPE_STATUS, villager.npc_id, "", message, 0.5, {"status": activity})
 
 # ---------------------------------------------------------------------------
 # Persistence
