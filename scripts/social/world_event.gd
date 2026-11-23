@@ -84,7 +84,7 @@ static func _finite_number(value: Variant) -> bool:
 static func _has_control(value: String) -> bool:
 	for index in range(value.length()):
 		var code := value.unicode_at(index)
-		if code < 32:
+		if code < 32 or (code >= 127 and code <= 159):
 			return true
 	return false
 

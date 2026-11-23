@@ -16,7 +16,7 @@ Survival: hold left to harvest, right to place
 Creative: left breaks, right places
 B — structure mode        R — rotate structure
 E — sleep in an aimed bed, wake, or talk to a nearby villager
-V — show / hide first-person viewmodel
+T — chat with the village      V — show / hide first-person viewmodel
 F1 — show / hide HUD      F3 — performance overlay
 F5 — save world           F9 — reload saved world
 H — toggle this help      ` — developer console
@@ -51,6 +51,9 @@ var _prompt_text := ""
 var _toast_stack: VBoxContainer
 var _toasts: Array[Dictionary] = []
 var _pause_label: Label
+var _chat_panel: PanelContainer
+var _chat_label: Label
+var _chat_timer := 0.0
 var _sleep_overlay: ColorRect
 var _help_panel: PanelContainer
 var _loading_panel: PanelContainer
@@ -160,6 +163,19 @@ func toggle_help() -> void:
 	if _help_panel != null:
 		_help_panel.visible = not _help_panel.visible
 
+## Short local confirmation for a sent chat line. The activity feed remains the
+## persistent record; the world-space bubble is presented by SpeechBubbleLayer.
+func show_chat_confirmation(text: String, seconds := 4.0) -> void:
+	if _chat_label == null or _chat_panel == null:
+		return
+	_chat_label.text = text
+	_chat_label.modulate.a = 1.0
+	_chat_panel.show()
+	_chat_timer = seconds
+
+func get_chat_confirmation_text() -> String:
+	return _chat_label.text if _chat_panel != null and _chat_panel.visible else ""
+
 func set_debug_visible(enabled: bool) -> void:
 	_debug_visible = enabled
 	if _debug_panel != null:
@@ -257,6 +273,9 @@ func clear_notifications() -> void:
 		_retire_toast(entry)
 	_toasts.clear()
 	_recent_toasts.clear()
+	_chat_timer = 0.0
+	if _chat_panel != null:
+		_chat_panel.hide()
 
 func _retire_toast(entry: Dictionary) -> void:
 	var node: Control = entry.node
@@ -333,6 +352,7 @@ func _build() -> void:
 	_build_hotbar()
 	_build_toasts()
 	_build_pause_label()
+	_build_chat_confirmation()
 	_build_help_panel()
 	_build_loading_panel()
 
@@ -530,6 +550,23 @@ func _build_pause_label() -> void:
 	_pause_label.visible = false
 	add_child(_pause_label)
 
+func _build_chat_confirmation() -> void:
+	_chat_panel = PanelContainer.new()
+	_chat_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_chat_panel.offset_left = -330.0
+	_chat_panel.offset_right = 330.0
+	_chat_panel.offset_top = -192.0
+	_chat_panel.offset_bottom = -120.0
+	_chat_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_chat_panel.add_theme_stylebox_override("panel", HudTheme.panel_style(HudTheme.BG_DEEP, HudTheme.BORDER_SOFT, 1, 5, 7))
+	_chat_label = _make_label("", 15, HudTheme.ACCENT)
+	_chat_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_chat_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_chat_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_chat_panel.add_child(_chat_label)
+	_chat_panel.hide()
+	add_child(_chat_panel)
+
 func _build_help_panel() -> void:
 	_help_panel = PanelContainer.new()
 	_help_panel.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
@@ -591,6 +628,7 @@ func _build_loading_panel() -> void:
 
 func _process(delta: float) -> void:
 	_update_toasts(delta)
+	_update_chat_confirmation(delta)
 	if not is_visible_in_tree():
 		return
 	_refresh_timer += delta
@@ -712,6 +750,15 @@ func _refresh_debug() -> void:
 	if player != null and is_instance_valid(player):
 		var position: Vector3 = player.global_position
 		_pos_label.text = "XYZ  %.1f, %.1f, %.1f" % [position.x, position.y, position.z]
+
+func _update_chat_confirmation(delta: float) -> void:
+	if _chat_panel == null or not _chat_panel.visible:
+		return
+	_chat_timer -= delta
+	if _chat_timer <= 0.0:
+		_chat_panel.hide()
+		return
+	_chat_panel.modulate.a = clampf(_chat_timer / 0.45, 0.0, 1.0)
 
 func _update_toasts(delta: float) -> void:
 	for index in range(_toasts.size() - 1, -1, -1):

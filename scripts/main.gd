@@ -26,6 +26,9 @@ var _activity_order: Array[String] = []
 const INTERACT_RANGE := 3.4
 var npc_manager: NpcManager = null
 var dialogue: DialogueUi = null
+var chat: ChatUi = null
+## World-space presentation for the shared speech events.
+var speech_bubbles: SpeechBubbleLayer = null
 var _talking_to: Villager = null
 var _prompt_timer := 0.0
 
@@ -50,6 +53,12 @@ func _ready() -> void:
 	ui_layer.add_child(dialogue)
 	dialogue.closed.connect(_on_dialogue_closed)
 	dialogue.order_requested.connect(_on_villager_order)
+
+	chat = ChatUi.new()
+	chat.name = "Chat"
+	ui_layer.add_child(chat)
+	chat.submitted.connect(_send_chat)
+	chat.closed.connect(_on_chat_closed)
 
 	inventory_ui = InventoryPanel.new()
 	ui_layer.add_child(inventory_ui)
@@ -192,8 +201,12 @@ func _create_session() -> bool:
 	npc_manager = NpcManager.new()
 	npc_manager.name = "NpcManager"
 	world.add_child(npc_manager)
-	npc_manager.setup(world)
+	npc_manager.setup(world, player)
 	npc_manager.events.published.connect(_on_world_event)
+	speech_bubbles = SpeechBubbleLayer.new()
+	speech_bubbles.name = "SpeechBubbles"
+	world.add_child(speech_bubbles)
+	speech_bubbles.setup(npc_manager, player)
 	_seen_activity_ids.clear()
 	_activity_order.clear()
 	return true
@@ -257,6 +270,8 @@ func _teardown_session() -> void:
 		inventory_ui.close()
 	if dialogue != null and dialogue.is_open:
 		dialogue.close()
+	if chat != null and chat.is_open:
+		chat.close()
 	_talking_to = null
 	if dev_console != null and dev_console.is_open:
 		dev_console.close()
@@ -275,6 +290,7 @@ func _teardown_session() -> void:
 		world.queue_free()
 		world = null
 	npc_manager = null
+	speech_bubbles = null
 	hud.visible = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -284,6 +300,10 @@ func _on_mouse_capture_changed(captured: bool) -> void:
 		world.simulation_paused = not captured
 
 func _input(event: InputEvent) -> void:
+	# Chat owns Escape and Enter while its input line has focus. The frame
+	# guard keeps the closing Escape from also opening the pause menu.
+	if chat != null and (chat.is_open or chat.last_closed_frame == Engine.get_process_frames()):
+		return
 	if not event.is_action_pressed("release_mouse") or not is_playing() or world.is_preparing():
 		return
 	if inventory_ui.visible or dialogue.is_open or dev_console.is_open:
@@ -342,6 +362,9 @@ func _change_pause_preference(key: String, value: Variant) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if world == null or player == null:
 		return
+	# While chat is open every key belongs to the chat input line.
+	if chat != null and chat.is_open:
+		return
 	# While the console is open every key belongs to the console input line.
 	if dev_console != null and dev_console.is_open:
 		return
@@ -378,6 +401,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 
+	if event.is_action_pressed("chat") and player.is_controlling() and not player.is_sleeping():
+		_open_chat()
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("inventory") and player.is_controlling() and not player.is_sleeping():
 		_open_inventory()
 		get_viewport().set_input_as_handled()
@@ -532,11 +559,13 @@ func is_playing() -> bool:
 func _on_console_opened() -> void:
 	# The console takes over input; close dialogue so the player is not left in
 	# two "frozen" states with conflicting mouse handling.
-	_console_was_captured = player != null and (player.mouse_captured or dialogue.is_open or inventory_ui.visible)
+	_console_was_captured = player != null and (player.mouse_captured or dialogue.is_open or inventory_ui.visible or chat.is_open)
 	if inventory_ui.visible:
 		inventory_ui.close()
 	if dialogue != null and dialogue.is_open:
 		dialogue.close()
+	if chat != null and chat.is_open:
+		chat.close()
 	if player != null and is_instance_valid(player):
 		player.set_controls_enabled(false)
 		player.set_mouse_captured(false)
@@ -665,6 +694,43 @@ func _process(delta: float) -> void:
 	var nearest := npc_manager.find_nearest(player.global_position, INTERACT_RANGE)
 	hud.set_interaction_prompt("" if nearest == null else "E — Talk to %s" % nearest.display_name)
 
+func _open_chat() -> void:
+	if chat == null or chat.is_open:
+		return
+	if inventory_ui.visible or dialogue.is_open or dev_console.is_open:
+		return
+	player.building_tool.cancel_harvest()
+	player.building_tool.hide_target()
+	hud.set_interaction_prompt("")
+	player.set_controls_enabled(false)
+	player.set_mouse_captured(false)
+	hud.set_paused(false)
+	chat.open()
+
+func _on_chat_closed() -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	if dev_console != null and dev_console.is_open:
+		return
+	player.set_controls_enabled(true)
+	player.set_mouse_captured(true)
+	if hud != null:
+		hud.set_paused(false)
+
+## Validates and publishes one player message through the shared event pipeline.
+func _send_chat(text: String) -> void:
+	if npc_manager == null:
+		return
+	var result: Dictionary = npc_manager.speak(SocialPipeline.PLAYER_ID, text)
+	if not bool(result.get("ok", false)):
+		if chat != null and chat.is_open:
+			chat.show_error(String(result.get("error", "Message was not sent.")))
+		return
+	if chat != null and chat.is_open:
+		chat.close()
+	if hud != null:
+		hud.show_chat_confirmation("You: " + text)
+
 func _open_inventory() -> void:
 	player.set_controls_enabled(false)
 	player.set_mouse_captured(false)
@@ -691,6 +757,7 @@ func _try_interact() -> void:
 		return
 	_talking_to = nearest
 	var text := nearest.begin_interaction(player.global_position)
+	npc_manager.social.speak_dialogue(nearest, text)
 	dialogue.open(nearest.npc_id, nearest.display_name, text)
 	player.set_controls_enabled(false)
 	player.set_mouse_captured(false)
@@ -735,7 +802,10 @@ func _on_villager_order(choice: String) -> void:
 			var error := player.survival.inventory.transfer(npc.survival.inventory, "food", 1) if choice == "Give berries" else npc.survival.inventory.transfer(player.survival.inventory, "log", 1)
 			dialogue.set_text(error if error != "" else "Transferred one item.")
 			return
-	dialogue.set_text(result.get("reason", "I’ll get started." if result.get("status") == "pending" else "Done."))
+	var reply := String(result.get("reason", "I’ll get started." if result.get("status") == "pending" else "Done."))
+	dialogue.set_text(reply)
+	if not result.has("reason"):
+		npc_manager.social.speak_dialogue(npc, reply)
 
 func _to_vector3(values: Variant, fallback: Vector3) -> Vector3:
 	if typeof(values) != TYPE_ARRAY:

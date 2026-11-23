@@ -6,6 +6,8 @@ extends RefCounted
 
 const DEFAULT_HEARING_RADIUS := 8.0
 const DEFAULT_SPEECH_COOLDOWN := 1.5
+const PLAYER_ID := "player"
+const PLAYER_COOLDOWN_SECONDS := 1.0
 const MAX_SPEECH_LENGTH := 200
 const NEED_BAND_OK := "ok"
 const NEED_BAND_LOW := "low"
@@ -18,6 +20,7 @@ var conversations := ConversationLedger.new()
 var attention := AttentionPolicy.new()
 var hearing_radius := DEFAULT_HEARING_RADIUS
 var speech_cooldown_seconds := DEFAULT_SPEECH_COOLDOWN
+var player_cooldown_seconds := PLAYER_COOLDOWN_SECONDS
 var max_speech_length := MAX_SPEECH_LENGTH
 
 var _last_speech_at: Dictionary = {}
@@ -38,63 +41,75 @@ func reset() -> void:
 ## radius. Returns {ok, error, event, heard_by}. Text is data only: it is never
 ## parsed as a command.
 func speak(actor_id: String, text: Variant, target_id := "") -> Dictionary:
+	return _speak(actor_id, text, target_id, false)
+
+## A player-initiated dialogue turn still publishes when the dialogue UI has
+## paused simulation time between two explicit interactions.
+func speak_dialogue(villager: Villager, text: String) -> Dictionary:
+	return _speak(villager.npc_id, text, PLAYER_ID, true)
+
+func _speak(actor_id: String, text: Variant, target_id: String, dialogue_turn: bool) -> Dictionary:
 	if manager == null or events == null or clock == null:
 		return _failure("The social pipeline is not attached.")
 	if not text is String:
 		return _failure("Speech must be text.")
-	var speaker: Villager = manager.get_by_id(actor_id)
-	if speaker == null:
+	var speaker: Node3D = manager.speech_actor(actor_id)
+	if not is_instance_valid(speaker) or speaker.is_queued_for_deletion():
 		return _failure("Unknown speaker.")
-	var target: Variant = null
 	if target_id != "":
 		if target_id == actor_id:
 			return _failure("An actor cannot direct speech at itself.")
-		target = manager.get_by_id(target_id)
-		if target == null:
+		if manager.speech_actor(target_id) == null:
 			return _failure("Unknown speech target.")
 	var message := _normalize_speech(String(text))
 	if message == "":
 		return _failure("Speech cannot be empty.")
 	if message.length() > max_speech_length:
 		return _failure("Speech is too long (maximum %d characters)." % max_speech_length)
+	if WorldEvent._has_control(message):
+		return _failure("Speech contains a control character.")
 
 	var now := now_seconds()
+	var cooldown := speech_cooldown_seconds
+	var cooldown_time := now
+	if actor_id == PLAYER_ID:
+		cooldown = player_cooldown_seconds
+		cooldown_time = Time.get_ticks_msec() / 1000.0
 	var last := float(_last_speech_at.get(actor_id, -INF))
-	if speech_cooldown_seconds > 0.0 and now - last < speech_cooldown_seconds:
+	if not dialogue_turn and cooldown_time - last < cooldown:
 		return _failure("That actor is speaking too quickly.")
-	_last_speech_at[actor_id] = now
 
 	var conversation_id := ""
-	if target != null:
+	if target_id != "":
 		var opened := conversations.open(actor_id, target_id, now)
 		if not bool(opened.ok):
 			return _failure(String(opened.error))
 		conversation_id = String(opened.id)
 
-	var speaker_name := String(speaker.display_name)
-	var position: Vector3 = speaker.get_world_position()
+	var speaker_name := "Player" if actor_id == PLAYER_ID else String(speaker.get("display_name"))
+	var position := speaker.global_position if speaker.is_inside_tree() else speaker.position
 	var result := events.publish(
 		WorldEvent.TYPE_SPEECH,
 		actor_id,
 		target_id,
 		message,
-		0.5 if target != null else 0.35,
+		0.5 if target_id != "" else 0.35,
 		{
 			"speaker_name": speaker_name,
 			"position": [position.x, position.y, position.z],
-			"directed": target != null,
+			"directed": target_id != "",
 			"conversation_id": conversation_id,
 		}
 	)
 	if not bool(result.ok):
 		return _failure(String(result.error))
+	_last_speech_at[actor_id] = cooldown_time
 	var event: Dictionary = result.event
 	var heard_by: Array[String] = []
 	for listener: Villager in manager.npcs:
 		if not is_instance_valid(listener) or listener.npc_id == actor_id:
 			continue
-		var distance: float = speaker.get_world_position().distance_to(listener.get_world_position())
-		if distance > hearing_radius + 0.0001:
+		if position.distance_squared_to(listener.get_world_position()) > hearing_radius * hearing_radius:
 			continue
 		var directed_at_me := target_id != "" and listener.npc_id == target_id
 		if listener.inbox.deliver(event, now, directed_at_me):
