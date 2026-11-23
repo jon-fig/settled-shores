@@ -16,7 +16,7 @@ func _player_speech(tf: TestFramework) -> void:
 	manager.social.player_cooldown_seconds = 0.0
 	manager.get_by_id("ada").position = Vector3(6.0, 11.0, 8.0)
 	manager.get_by_id("milo").position = Vector3(24.0, 11.0, 8.0)
-	player.global_position = Vector3(8.0, 11.0, 8.0)
+	player.position = Vector3(8.0, 11.0, 8.0)
 	var result := manager.speak(SocialPipeline.PLAYER_ID, "Hello, Ada.", "ada")
 	tf.check(bool(result.ok), "the player can speak through the shared pipeline")
 	tf.equal(result.event.source, SocialPipeline.PLAYER_ID, "event identifies the player as speaker")
@@ -42,11 +42,13 @@ func _validation_and_cooldowns(tf: TestFramework) -> void:
 	tf.check(bool(normalized.ok) and String(normalized.event.text) == "Hello world.", "player text is normalized to one line")
 	var markup := manager.speak(SocialPipeline.PLAYER_ID, "[color=red]plain[/color]")
 	tf.check(bool(markup.ok) and String(markup.event.text) == "[color=red]plain[/color]", "rich-text markup is stored as ordinary text")
-	manager.social.player_cooldown_seconds = 0.05
+	# Use a wide window so the rapid-message assertion is not racing real time.
+	# Move the recorded timestamp back to simulate a completed cooldown.
+	manager.social.player_cooldown_seconds = 5.0
 	manager.social._last_speech_at.erase(SocialPipeline.PLAYER_ID)
 	tf.check(bool(manager.speak(SocialPipeline.PLAYER_ID, "First.").ok), "first player message is accepted")
 	tf.check(not bool(manager.speak(SocialPipeline.PLAYER_ID, "Second.").ok), "rapid player messages are rate-limited")
-	OS.delay_msec(80)
+	manager.social._last_speech_at[SocialPipeline.PLAYER_ID] = Time.get_ticks_msec() / 1000.0 - 6.0
 	tf.check(bool(manager.speak(SocialPipeline.PLAYER_ID, "Third.").ok), "player messages are accepted after the cooldown")
 	_cleanup(setup)
 
@@ -82,7 +84,7 @@ func _manager_with_player(ids: Array) -> Dictionary:
 	var tree := Engine.get_main_loop() as SceneTree
 	var player: Player = load("res://scenes/player.tscn").instantiate()
 	tree.root.add_child(player)
-	player.global_position = Vector3(8.0, 11.0, 8.0)
+	player.position = Vector3(8.0, 11.0, 8.0)
 	var manager := NpcManager.new()
 	manager.setup(world, player)
 	for index in range(ids.size()):
