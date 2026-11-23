@@ -108,12 +108,12 @@ func _init() -> void:
 	_sleep_indicator.name = "SleepIndicator"
 	_sleep_indicator.text = "Zzz"
 	_sleep_indicator.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	_sleep_indicator.font_size = 40
-	_sleep_indicator.pixel_size = 0.0065
-	_sleep_indicator.outline_size = 10
+	_sleep_indicator.font_size = 52
+	_sleep_indicator.pixel_size = 0.0082
+	_sleep_indicator.outline_size = 12
 	_sleep_indicator.outline_modulate = Color("#19292d")
 	_sleep_indicator.modulate = Color("#d8f0ec")
-	_sleep_indicator.visibility_range_end = 18.0
+	_sleep_indicator.visibility_range_end = 22.0
 	_sleep_indicator.hide()
 	add_child(_sleep_indicator)
 	set_appearance({})

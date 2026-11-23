@@ -50,6 +50,9 @@ func _run() -> void:
 	await _save("communication_sleep_zzz")
 
 	_ada.tasks.rest.phase = "waking"
+	# Pose and indicator normally change together through the phase setter; keep
+	# the capture deterministic even if a previous fixture hid that signal.
+	_ada.model.set_sleeping_indicator(false)
 	await _seconds(0.16)
 	await _save("communication_sleep_waking")
 	_ada.tasks.rest.phase = "sleeping"
