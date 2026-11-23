@@ -20,6 +20,7 @@ const SHAPES := {
 	Blocks.BUSH: {"column": 4, "size": Vector2(1.04, 0.89)},
 }
 
+static var _stone_material := StandardMaterial3D.new()
 static var _meshes := {}
 static var _material: StandardMaterial3D
 
@@ -99,6 +100,15 @@ static func warm_up() -> void:
 static func mesh_for(block_id: int) -> ArrayMesh:
 	if _meshes.has(block_id):
 		return _meshes[block_id]
+	if block_id == Blocks.LOOSE_STONE:
+		var cluster := SurfaceTool.new()
+		cluster.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var pebble := BoxMesh.new()
+		for offset: Vector3 in [Vector3(-0.13, 0.10, 0), Vector3(0.15, 0.07, 0.1), Vector3(0.06, 0.06, -0.14)]:
+			pebble.size = Vector3(0.29, offset.y * 2, 0.23)
+			cluster.append_from(pebble, 0, Transform3D(Basis(Vector3.UP, offset.x * 4), offset))
+		_meshes[block_id] = cluster.commit()
+		return _meshes[block_id]
 	var size: Vector2 = SHAPES[block_id]["size"]
 	var column: int = SHAPES[block_id].column
 	var surface := SurfaceTool.new()
@@ -124,7 +134,10 @@ static func _card(surface: SurfaceTool, points: PackedVector3Array, column: int)
 		surface.set_color(Color.WHITE)
 		surface.add_vertex(points[corner])
 
-static func material_for(_block_id: int) -> Material:
+static func material_for(block_id: int) -> Material:
+	if block_id == Blocks.LOOSE_STONE:
+		_stone_material.albedo_color = Blocks.get_color(Blocks.STONE)
+		return _stone_material
 	if _material == null:
 		_material = StandardMaterial3D.new()
 		_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED

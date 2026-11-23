@@ -4,7 +4,6 @@ extends MeshInstance3D
 
 const SHEET: Image = preload("res://assets/items/tools.png")
 const SPRITE_CELLS := {
-	"wooden_axe": Vector2i(0, 0), "wooden_pickaxe": Vector2i(1, 0),
 	"stone_axe": Vector2i(0, 1), "stone_pickaxe": Vector2i(1, 1),
 }
 const SUPPLIES: Image = preload("res://assets/items/supplies.png")
