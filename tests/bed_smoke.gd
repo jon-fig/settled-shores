@@ -162,7 +162,7 @@ func _villager_beds() -> void:
 	_tf.check(_world.beds.owner(bed) == null, "cancellation releases an approaching reservation")
 	milo.cancel_task()
 	_world.remove_bed(bed)
-	await _frames(12)
+	await _until(func() -> bool: return _world.drops[bed].scale.x >= 0.99, 120)
 	_world.collect_near(VoxelNavigation.center_of(bed), _main.player.survival.inventory)
 	milo.request_task({"action": "rest"})
 	await _frames(3)
@@ -173,7 +173,7 @@ func _villager_beds() -> void:
 	_tf.check(rediscovered, "active grounded rest refreshes discovery after bed placement (%s: %s; known=%s; revision=%d/%d)" % [milo.tasks.rest.phase, milo.tasks.rest.rejection, str(milo.tasks.rest.known), milo.tasks.rest._registry_revision, _world.beds.revision])
 	milo.cancel_task()
 	_world.remove_bed(newly_placed)
-	await _frames(12)
+	await _until(func() -> bool: return _world.drops[newly_placed].scale.x >= 0.99, 120)
 	_world.collect_near(VoxelNavigation.center_of(newly_placed), _main.player.survival.inventory)
 	_tf.check(_world.place_bed(bed, 1), "the original bed site can be rebuilt after the rediscovery check")
 	ada.survival.needs.energy = 30.0
@@ -185,7 +185,7 @@ func _villager_beds() -> void:
 	_tf.check(not ada.is_walking() and ada.tasks.rest.phase == "grounded", "removing a bed aborts a live approach")
 	ada.survival.needs.energy = 100.0
 	ada.cancel_task()
-	await _frames(12)
+	await _until(func() -> bool: return _world.drops[bed].scale.x >= 0.99, 120)
 	_world.collect_near(VoxelNavigation.center_of(bed), _main.player.survival.inventory)
 	_tf.check(_world.place_bed(bed, 3) and _world.place_bed(second, 0), "two differently oriented beds can be placed on the same floor")
 	ada.global_position = Vector3(9.5, FLOOR_Y + 1, 14.5)

@@ -447,6 +447,8 @@ func _village_routine(tf: TestFramework) -> void:
 func _player_progression(tf: TestFramework) -> void:
 	var world := _small_world()
 	var bag := SurvivalState.new(24).inventory
+	for id: String in Items.DEFINITIONS:
+		tf.check(VoxelWorld.PickupArt.icon(id) != null, "registered item has artwork: " + id)
 	var work := HarvestAction.new()
 	var eye := world.spawn_position + Vector3.UP * 1.35
 	var cell := Vector3i(9, 11, 8)
@@ -454,6 +456,8 @@ func _player_progression(tf: TestFramework) -> void:
 		world.set_block(cell, block)
 		tf.equal(work.begin(world, bag, eye, cell), "", "player can start harvesting " + Blocks.get_display_name(block))
 		tf.equal(work.advance(world, bag, eye, 3.0, true).status, "completed", "player completes timed harvest")
+		var pile: Sprite3D = world.drops[world.drops.keys()[0]]
+		tf.equal(pile.texture, VoxelWorld.PickupArt.icon(pile.get_meta("item")), "pickup uses inventory artwork")
 		world.collect_near(Vector3(cell), bag)
 		if block == Blocks.WOOD:
 			tf.equal(Recipes.craft(bag, "plank"), "", "player crafts planks from gathered log")

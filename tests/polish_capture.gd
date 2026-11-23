@@ -40,9 +40,14 @@ func _capture() -> void:
 		quit(1)
 		return
 	var landing: Vector3i = world.drops.keys()[0]
-	var pile: MeshInstance3D = world.drops[landing]
+	var pile: Sprite3D = world.drops[landing]
 	while pile.scale.x < 0.99:
 		await process_frame
+	paused = true
+	for index in range(3):
+		world.spawn_drop(landing + Vector3i(index - 1, 0, -1), ["water", "food", "stone"][index])
+	paused = false
+	await create_timer(0.22).timeout
 	paused = true
 	await _save("drop")
 	world.collect_near(Vector3(landing), bag)
@@ -63,6 +68,10 @@ func _capture() -> void:
 		tool._use_active_item()
 		arm._process(Viewmodel.IMPACT_TIME)
 		await _save(id)
+	bag.add("stone_pickaxe")
+	bag.equip("stone_pickaxe")
+	arm._process(Viewmodel.EQUIP_TIME)
+	await _save("pickaxe")
 	var workers: Array = main.npc_manager.npcs
 	main.hud.hide()
 	arm.hide()

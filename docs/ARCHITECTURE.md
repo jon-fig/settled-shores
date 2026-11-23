@@ -53,3 +53,11 @@ Current save format 4 stores the player's ordered slots and selected hotbar inde
 The developer console is a player UI with a registry of explicit, validated commands. It calls ordinary gameplay APIs and cannot execute arbitrary scripts. NPC controllers receive structured task requests and results through `VillagerTasks`; movement, collision, inventory and world edits remain engine controlled. The social system can deliver observations without automatically changing work. This boundary supports future alternative controllers without any present external model integration.
 
 `EditProfiler` records mesh, collision, vegetation and pickup costs. `WorldDiagnostics` reads authoritative chunks to report terrain and accessibility without changing them. Tests exercise generation versions, save compatibility, navigation, player physics, HUD, interactions, NPC work and social behavior. The [development guide](DEVELOPMENT.md) lists commands. Historical measurements and bottlenecks live in [performance notes](PERFORMANCE.md).
+
+## Item and terrain artwork
+
+Author inventory art in transparent 64 ? 64 cells in `assets/items/family.svg`, with six columns per row. Keep silhouettes clear at 24 px. Light the upper-left facets, use ochre wood and umber straps, and shade warm gray stone toward mauve. Use a three-quarter view for materials and a diagonal grip for tools. The last two cells contain shovel and hoe studies for future use. Register playable cells in the tool model's ordered cell list.
+
+Both equipment attachments use the same cached mesh. The 0.48-unit shaft has seven sides, with the grip near its lower end. A tilted collar binds a faceted head to the shaft. The inventory, hotbar and dropped items share cached atlas regions. Each pile uses one unshaded billboard at 0.0075 world units per art pixel. Animate its sprite offset to keep its collection position fixed.
+
+Terrain uses 16 px tiles inside 32 px padded atlas cells. Keep variation broad enough to read at walking distance. Use the crossed-card vegetation atlas for blossoms and berry bushes, and a shared low-poly cluster for attached stone deposits.
