@@ -39,9 +39,8 @@ var survival_mode := true
 ## survival_mode so normal survival state and inventory remain intact.
 var terrain_placement_mode := false
 var flying := false
-var rest_remaining := 0.0
+var resting_on_ground := false
 var sleeping_bed := BedSites.NONE
-var _sleep_elapsed := 0.0
 
 func _ready() -> void:
 	InputActions.setup()
@@ -53,6 +52,7 @@ func _ready() -> void:
 
 func setup(p_world: VoxelWorld, p_hud: Hud) -> void:
 	world = p_world
+	world.beds.removed.connect(_on_bed_removed)
 	hud = p_hud
 	if building_tool != null:
 		building_tool.setup(world, self, hud)
@@ -77,7 +77,7 @@ func set_controls_enabled(enabled: bool) -> void:
 	controls_active = enabled
 	if not enabled:
 		velocity = Vector3.ZERO
-		rest_remaining = 0.0
+		resting_on_ground = false
 		if building_tool != null:
 			building_tool.cancel_harvest()
 
@@ -148,6 +148,7 @@ func get_block_aabb() -> AABB:
 ## responsible for validating the destination (see PlayerSafety).
 func teleport_to(position_value: Vector3) -> void:
 	wake()
+	resting_on_ground = false
 	global_position = position_value
 	velocity = Vector3.ZERO
 
@@ -156,6 +157,7 @@ func get_look_angles() -> Vector2:
 
 func apply_saved_transform(position_value: Vector3, look_values: Array) -> void:
 	wake()
+	resting_on_ground = false
 	global_position = position_value
 	velocity = Vector3.ZERO
 	var yaw := 0.0
@@ -205,10 +207,6 @@ func _physics_process(delta: float) -> void:
 		else:
 			velocity = Vector3.DOWN
 			move_and_slide()
-			survival.sleep_for(delta)
-			_sleep_elapsed += delta
-			if _sleep_elapsed >= SurvivalState.BED_MIN_SLEEP_SECONDS:
-				wake()
 			return
 
 	if flying:
@@ -223,15 +221,10 @@ func _physics_process(delta: float) -> void:
 			velocity.y -= GRAVITY * delta
 
 	var input_vector := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	if rest_remaining > 0.0:
+	if resting_on_ground:
 		if input_vector != Vector2.ZERO or Input.is_action_pressed("jump") or not is_on_floor():
-			rest_remaining = 0.0
+			resting_on_ground = false
 			hud.show_message("Rest interrupted.")
-		else:
-			rest_remaining = maxf(0.0, rest_remaining - delta)
-			if rest_remaining == 0.0:
-				survival.recover("rest")
-				hud.show_message("Rested.")
 	var direction := (transform.basis * Vector3(input_vector.x, 0.0, input_vector.y)).normalized()
 	var sprinting := Input.is_action_pressed("sprint") and (not survival_mode or survival.can_sprint())
 	var speed := SPRINT_SPEED if sprinting else WALK_SPEED
@@ -247,6 +240,32 @@ func _physics_process(delta: float) -> void:
 func is_sleeping() -> bool:
 	return sleeping_bed != BedSites.NONE
 
+## Called once with the minutes actually advanced by the session clock.
+func advance_needs(minutes: float) -> void:
+	var recovery := 0.0
+	if is_sleeping() and world.beds.owner(sleeping_bed) == self and is_on_floor():
+		recovery = SurvivalState.BED_GAIN_PER_HOUR
+	elif resting_on_ground and is_on_floor() and Input.get_vector("move_left", "move_right", "move_forward", "move_back") == Vector2.ZERO and not Input.is_action_pressed("jump"):
+		recovery = SurvivalState.GROUND_GAIN_PER_HOUR
+	if not survival_mode and recovery == 0.0:
+		return
+	var activity := 0.0
+	if building_tool.work.active:
+		activity = SurvivalState.WORKING_ENERGY_PER_HOUR
+	elif Vector2(velocity.x, velocity.z).length_squared() > 0.01:
+		activity = SurvivalState.MOVING_ENERGY_PER_HOUR
+	survival.advance(minutes, activity, recovery, survival_mode)
+	if recovery > 0.0 and survival.needs.energy >= 100.0:
+		if is_sleeping():
+			wake()
+		elif resting_on_ground:
+			resting_on_ground = false
+			hud.show_message("Rested.")
+
+func _on_bed_removed(bed: Vector3i) -> void:
+	if sleeping_bed == bed:
+		wake()
+
 func aimed_sleeping_place(reach: float) -> Vector3i:
 	return world.aimed_bed(camera.global_position, -camera.global_basis.z, reach)
 
@@ -258,8 +277,7 @@ func begin_sleep(bed: Vector3i) -> String:
 	if not world.beds.reserve(bed, self):
 		return "That bed is in use."
 	sleeping_bed = bed
-	_sleep_elapsed = 0.0
-	rest_remaining = 0.0
+	resting_on_ground = false
 	velocity = Vector3.ZERO
 	building_tool.cancel_harvest()
 	set_viewmodel_visible(viewmodel_enabled)
@@ -273,7 +291,6 @@ func wake() -> void:
 	if is_instance_valid(world):
 		world.beds.release(sleeping_bed, self)
 	sleeping_bed = BedSites.NONE
-	_sleep_elapsed = 0.0
 	camera.rotation.z = 0.0
 	set_viewmodel_visible(viewmodel_enabled)
 	if is_instance_valid(hud):

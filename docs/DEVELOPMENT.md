@@ -22,13 +22,13 @@ The windowed form exercises the Compatibility renderer and graphical scene asser
 godot --path . --resolution 1280x720 --windowed --script res://tests/run_tests.gd
 ```
 
-`tests/run_tests.gd` calls the unit suites, then `tests/smoke_test.gd` instantiates the main scene. The smoke path invokes survival, HUD, inventory, gameplay and bed scene checks. `tests/run_social.gd` runs the focused social suite. `tests/test_milestone43.gd` pins generation hashes and checks resource reachability and save compatibility. These script names are historical filenames; their checks remain part of the current suite.
+`tests/run_tests.gd` calls the unit suites, then `tests/smoke_test.gd` instantiates the main scene. The smoke path invokes survival, HUD, inventory, gameplay, communication and bed scene checks. Communication coverage includes player chat focus/submission/cancellation, input isolation, cooldowns, activity-feed delivery, bubble creation and expiry, distance hiding and actor removal. `tests/run_social.gd` runs the focused social suite. `tests/test_milestone43.gd` pins generation hashes and checks resource reachability and save compatibility. These script names are historical filenames; their checks remain part of the current suite.
 
 ## Debug and benchmark scripts
 
-The in-game console opens with backtick. `help` lists registered commands, `npc_info ID` shows task and routine context, `npc_visit ID` moves to a villager, and `edit_stats` reports recent edit costs. The complete command reference is in [gameplay](GAMEPLAY.md#developer-console).
+The in-game console opens with backtick. `help` lists registered commands, `npc_info ID` shows task and routine context, `sleep [ID]` shows sleep phase/recovery/simulated hours, `speech` lists recent speech and active bubbles, and `say TEXT...` publishes a player test line. `npc_visit ID` moves to a villager, and `edit_stats` reports recent edit costs. The complete command reference is in [gameplay](GAMEPLAY.md#developer-console).
 
-The `fly [on|off]` developer command enables collision-preserving free flight. WASD moves horizontally, Space ascends and Ctrl descends; gravity returns when flight is disabled. `fps [on|off]` and `coords [on|off]` independently show a small upper-left FPS/XYZ display. These display toggles and flight state are temporary and are not written to world saves. Bed sleep restores 3.6 energy per real second and lasts 25 seconds before an automatic wake (the player may wake sooner).
+The `fly [on|off]` developer command enables collision-preserving free flight. WASD moves horizontally, Space ascends and Ctrl descends; gravity returns when flight is disabled. `fps [on|off]` and `coords [on|off]` independently show a small upper-left FPS/XYZ display. These display toggles and flight state are temporary and are not written to world saves. Bed sleep recovers about 12 energy per simulated hour (grounded rest 6); a typical tired character sleeps for several in-game hours and wakes at full energy or on request. `day_length` changes both real sleep time and recovery consistently.
 
 | Command | Purpose |
 | --- | --- |
@@ -38,8 +38,9 @@ The `fly [on|off]` developer command enables collision-preserving free flight. W
 | `godot --headless --path . --script res://tests/bench_npcs.gd` | NPC workload |
 | `godot --headless --path . --script res://tests/world_diagnostics.gd` | Read-only terrain and reachability JSON |
 | `godot --path . --resolution 1280x720 --script res://tests/bench_survival.gd` | Windowed gameplay frame sample |
+| `godot --path . --resolution 1280x720 --script res://tests/communication_capture.gd` | Windowed sleep, Zzz, speech-bubble and chat captures plus frame timing |
 
-`tests/world_diagnostics.gd` accepts `-- SEED PRESET VERSION` for one case. Other manual helpers include `bench_terrain_variety.gd`, `polish_capture.gd` and `terrain_capture.gd`. The capture scripts write images under `.godot/`. Benchmarks are measurements, not pass/fail gates. See [performance notes](PERFORMANCE.md) for recorded hardware and results.
+`tests/world_diagnostics.gd` accepts `-- SEED PRESET VERSION` for one case. Other manual helpers include `bench_terrain_variety.gd`, `polish_capture.gd`, `terrain_capture.gd` and `communication_capture.gd`. The capture scripts write images under `.godot/`. Benchmarks are measurements, not pass/fail gates. See [performance notes](PERFORMANCE.md) for recorded hardware and results.
 
 ## Project layout
 

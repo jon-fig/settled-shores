@@ -39,14 +39,24 @@ func _energy_and_clock() -> void:
 	_tf.check(is_equal_approx(idle.needs.energy, 98.2) and idle.needs.energy > moving.needs.energy and moving.needs.energy > working.needs.energy, "idle, motion and work use distinct simulated energy rates")
 	idle.needs.energy = 10.0
 	moving.needs.energy = 10.0
-	idle.recover("rest")
 	var clock := SimulationClock.new()
-	moving.sleep_for(SurvivalState.BED_MIN_SLEEP_SECONDS)
-	_tf.check(idle.needs.energy == 70.0 and moving.needs.energy == 100.0, "25 seconds of bed sleep restores energy and clamps at full")
+	var minutes := clock.advance(50.0)
+	idle.advance(minutes, 0.0, SurvivalState.GROUND_GAIN_PER_HOUR)
+	moving.advance(minutes, 0.0, SurvivalState.BED_GAIN_PER_HOUR)
+	_tf.check(idle.needs.energy == 16.0 and moving.needs.energy == 22.0, "one world hour restores six points on the ground or twelve in bed")
+	clock.day_seconds = 600.0
+	moving.advance(clock.advance(25.0), 0.0, SurvivalState.BED_GAIN_PER_HOUR)
+	_tf.equal(moving.needs.energy, 34.0, "a mid-sleep clock speed change preserves hourly recovery")
+	clock.set_time(23, 45)
+	moving.advance(clock.advance(90.0, true), 0.0, SurvivalState.BED_GAIN_PER_HOUR)
+	_tf.equal(moving.needs.energy, 34.0, "setting the time and pausing grant no sleep credit")
+	moving.advance(clock.advance(150.0), 0.0, SurvivalState.BED_GAIN_PER_HOUR)
+	_tf.equal(moving.needs.energy, 100.0, "several simulated hours fill energy and clamp at 100")
 	for pair: Array in [[8, "morning"], [12, "day"], [20, "evening"], [0, "night"]]:
 		clock.set_time(pair[0], 0)
 		_tf.equal(DailyRoutine.phase(clock, "milo"), pair[1], "clock selects the expected routine phase")
 	_tf.check(DailyRoutine.prefers_sleep("night", 65.0) and not DailyRoutine.prefers_sleep("evening", 65.0), "night increases the preference for sleep")
+	_tf.check(DailyRoutine.rested_for_day("morning", 88) and not DailyRoutine.prefers_sleep("night", 88), "routine waking leaves a margin above the bedtime threshold")
 
 func _player_bed() -> void:
 	var player: Player = _main.player
@@ -86,7 +96,8 @@ func _player_bed() -> void:
 	Input.action_press("move_forward")
 	await _frames(24)
 	Input.action_release("move_forward")
-	_tf.check(player.survival.needs.energy > 10.5 and _world.clock.total_minutes > start_time, "player recovers gradually while sleeping")
+	var expected := 10.0 + (_world.clock.total_minutes - start_time) * SurvivalState.BED_GAIN_PER_HOUR / 60.0
+	_tf.check(expected > 10.0 and is_equal_approx(player.survival.needs.energy, expected), "player recovers exactly the elapsed world minutes while sleeping")
 	_tf.check(player.global_position.distance_to(start_position) < 0.05 and not player.building_tool._is_active(), "sleep freezes movement and harvesting")
 	_press("interact")
 	_tf.check(not player.is_sleeping() and _world.beds.owner(bed) == null and player.building_tool._is_active(), "E wakes the player and releases the bed")
@@ -109,7 +120,9 @@ func _player_bed() -> void:
 	await _frames(10)
 	_press("interact")
 	_tf.check(player.is_sleeping(), "reloaded bed is usable")
-	_tf.check(await _until(func() -> bool: return not player.is_sleeping(), 1600), "player automatically wakes after 25 seconds")
+	_world.clock.day_seconds = 12.0
+	_tf.check(await _until(func() -> bool: return not player.is_sleeping(), 280), "player automatically wakes after full simulated recovery")
+	_world.clock.day_seconds = SimulationClock.DEFAULT_DURATION
 	_tf.check(player.survival.needs.energy > 99.0 and not _main.hud._sleep_overlay.visible, "automatic wake follows full recovery and hides the sleep overlay")
 	_press("interact")
 	_tf.check(player.is_sleeping(), "bed can be used again after automatic waking")
@@ -137,6 +150,7 @@ func _villager_beds() -> void:
 	var tess := npcs[2]
 	var bed := Vector3i(10, FLOOR_Y + 1, 11)
 	var second := Vector3i(15, FLOOR_Y + 1, 13)
+	milo.survival.needs.energy = 52.0
 	_world.place_bed(bed, 1)
 	await _frames(6)
 	ada.request_task({"action": "rest"})
@@ -162,12 +176,14 @@ func _villager_beds() -> void:
 	await _frames(12)
 	_world.collect_near(VoxelNavigation.center_of(newly_placed), _main.player.survival.inventory)
 	_tf.check(_world.place_bed(bed, 1), "the original bed site can be rebuilt after the rediscovery check")
+	ada.survival.needs.energy = 30.0
 	ada.request_task({"action": "rest"})
 	await _frames(3)
 	_tf.check(_world.beds.owner(bed) == ada and ada.is_walking(), "bed can be reserved again after cancellation")
 	_world.remove_bed(bed)
 	await _frames(4)
 	_tf.check(not ada.is_walking() and ada.tasks.rest.phase == "grounded", "removing a bed aborts a live approach")
+	ada.survival.needs.energy = 100.0
 	ada.cancel_task()
 	await _frames(12)
 	_world.collect_near(VoxelNavigation.center_of(bed), _main.player.survival.inventory)
@@ -185,11 +201,17 @@ func _villager_beds() -> void:
 	_tf.check(ada.tasks.rest.reserved != milo.tasks.rest.reserved, "each sleeper retains a different reservation")
 	await _frames(24)
 	_tf.check(absf(ada.model.global_basis.y.y) < 0.08 and absf(milo.model.global_basis.y.y) < 0.08, "both live models lie horizontally")
+	_tf.check(ada.model._sleep_indicator.visible and milo.model._sleep_indicator.visible and not tess.model._sleep_indicator.visible, "only villagers asleep in beds show Zzz")
+	ada.tasks.current.remaining = 0.1
+	var before: float = ada.survival.needs.energy
+	await _frames(18)
+	_tf.check(ada.tasks.rest.phase == "sleeping" and ada.survival.needs.energy > before and ada.tasks.current.remaining == 0.1, "a short remaining travel budget cannot time out restorative sleep")
 	_tf.check(absf(ada.model.global_basis.y.dot(milo.model.global_basis.y)) < 0.08, "rotating the bed rotates the lying model")
 	_tf.check(_main.dev_console.execute("npc_info " + ada.npc_id).contains('"rest_phase":"sleeping"'), "console exposes the live sleep phase")
 	var removed := ada.tasks.rest.reserved
 	if removed != BedSites.NONE:
 		_world.remove_bed(removed)
+	_tf.check(not ada.model._sleep_indicator.visible, "removing an occupied bed immediately hides Zzz")
 	await _frames(23)
 	_tf.check(not ada.tasks.rest.pose_active() and ada.model.transform.is_equal_approx(Transform3D.IDENTITY), "bed removal restores the model to a standing transform")
 	milo.survival.needs.hydration = 5.0
@@ -199,10 +221,16 @@ func _villager_beds() -> void:
 	await _frames(20)
 	_tf.check(milo.model.transform.is_equal_approx(Transform3D.IDENTITY), "interrupted sleep animates back to standing")
 	ada.cancel_task()
+	# The explicit cancellation above was an automatic rest; clear its retry
+	# backoff so the following critical-exhaustion check starts a fresh attempt.
+	ada.tasks._cooldowns.rest = 0.0
 	var open_bed: Vector3i = _world.beds.entries.keys()[0]
 	ada.survival.needs.energy = 70.0
 	ada.request_task({"action": "rest"})
-	_tf.check(await _until(func() -> bool: return ada.tasks.last_rest_result.get("diagnostics", {}).get("mode") == "bed", 1800), "villager completes a 25-second bed sleep with a normal wake")
+	_tf.check(await _until(func() -> bool: return ada.tasks.rest.phase == "sleeping", 420), "villager reaches the remaining bed")
+	_world.clock.day_seconds = 12.0
+	_tf.check(await _until(func() -> bool: return ada.tasks.last_rest_result.get("diagnostics", {}).get("mode") == "bed", 220), "villager completes a bed sleep with a normal wake")
+	_world.clock.day_seconds = SimulationClock.DEFAULT_DURATION
 	_tf.check(ada.tasks.rest.preferred == open_bed and _world.beds.owner(open_bed) == null and ada.survival.needs.energy > 99.0, "normal waking records a preference and releases an energized villager")
 	var restored := VillagerTasks.new()
 	_tf.equal(restored.restore(ada.tasks.save_data()), "", "villager preference checkpoint restores")
@@ -213,6 +241,11 @@ func _villager_beds() -> void:
 	_tf.check(await _until(func() -> bool: return _world.beds.owner(open_bed) == milo, 60), "another villager can use the preferred bed")
 	_main.npc_manager.remove_npc(milo.npc_id)
 	_tf.check(_world.beds.owner(open_bed) == null, "removing the actor clears its claim immediately")
+	ada.survival.needs.energy = 10.0
+	_tf.check(await _until(func() -> bool: return ada.tasks.rest.phase == "sleeping", 180), "critical daytime exhaustion can claim a bed")
+	ada.survival.needs.satiety = 5.0
+	await _frames(2)
+	_tf.check(ada.survival.needs.satiety > 40.0 and not ada.model._sleep_indicator.visible and _world.beds.owner(open_bed) == null, "urgent hunger interrupts bed sleep, hides Zzz and releases the claim")
 	await _unreachable_and_resume(ada, tess)
 
 func _unreachable_and_resume(ada: Villager, tess: Villager) -> void:
@@ -233,7 +266,10 @@ func _unreachable_and_resume(ada: Villager, tess: Villager) -> void:
 	tess.request_task({"action": "craft", "recipe": "plank"})
 	await _frames(3)
 	_tf.check(tess.tasks.rest.phase == "grounded" and not tess.tasks.suspended.is_empty(), "exhaustion suspends work and blocked beds lead to grounded rest")
-	_tf.check(await _until(func() -> bool: return tess.tasks.last_rest_result.get("status") == "completed", 220), "grounded rest completes without a reachable bed")
+	_tf.check(not tess.model._sleep_indicator.visible, "grounded fallback does not display Zzz")
+	_world.clock.day_seconds = 6.0
+	_tf.check(await _until(func() -> bool: return tess.tasks.last_rest_result.get("status") == "completed", 240), "grounded rest completes without a reachable bed")
+	_world.clock.day_seconds = SimulationClock.DEFAULT_DURATION
 	_tf.equal(tess.tasks.last_rest_result.get("diagnostics", {}).get("mode"), "ground", "completed fallback records the rest mode")
 	_tf.check(not str(tess.tasks.last_rest_result.get("diagnostics", {}).get("bed_rejection", "")).is_empty(), "unreachable bed gives a concrete rejection")
 	await _frames(3)

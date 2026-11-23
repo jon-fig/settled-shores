@@ -21,6 +21,7 @@ const MIN_NPC_SEPARATION := 1.1
 const DEBUG_INTERVAL := 0.25
 
 var world: VoxelWorld = null
+var player: Player = null
 var npcs: Array[Villager] = []
 ## Structured session event stream and deterministic speech/perception layer.
 var events := WorldEventBus.new()
@@ -32,8 +33,9 @@ var _next_id := 1
 var _debug_mesh: MeshInstance3D = null
 var _debug_timer := 0.0
 
-func setup(p_world: VoxelWorld) -> void:
+func setup(p_world: VoxelWorld, p_player: Player = null) -> void:
 	world = p_world
+	player = p_player
 	if world == null:
 		return
 	events.setup(world.clock)
@@ -170,7 +172,7 @@ func _allocate_id() -> String:
 	return npc_id
 
 func _unique_id(preferred: String) -> String:
-	if preferred == "" or get_by_id(preferred) != null:
+	if preferred in ["", SocialPipeline.PLAYER_ID] or get_by_id(preferred) != null:
 		return _allocate_id()
 	var parts := preferred.split("_")
 	if parts.size() == 2 and parts[0] == "villager" and parts[1].is_valid_int():
@@ -245,6 +247,11 @@ func _on_villager_path_failed(npc_id: String, _reason: String) -> void:
 # ---------------------------------------------------------------------------
 # Speech and social integration
 # ---------------------------------------------------------------------------
+
+func speech_actor(actor_id: String) -> Node3D:
+	if actor_id == SocialPipeline.PLAYER_ID:
+		return player if is_instance_valid(player) else null
+	return get_by_id(actor_id)
 
 ## Validated public speech API. Returns {ok, error, event, heard_by}. Speech is
 ## data only and never changes the speaker's task or movement.

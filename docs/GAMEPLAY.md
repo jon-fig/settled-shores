@@ -17,7 +17,8 @@ Choose Small (4×4 chunks), Medium (6×6) or Large (8×8), optionally set a seed
 | Hold left click | Harvest aimed voxel or bed in survival |
 | Right click | Use selected food or flask, refill a flask, or place a selected item |
 | E | Sleep in an aimed bed, wake, talk to a nearby villager or close dialogue |
-| Esc | Wake, close inventory or dialogue, or pause |
+| T | Open player chat; Enter sends and Esc cancels |
+| Esc | Wake, close inventory, dialogue or chat, or pause |
 | B / R | Toggle creative structure preview / rotate it |
 | V | Toggle first-person hand or tool |
 | F1 / F3 | Toggle HUD / performance overlay |
@@ -25,13 +26,13 @@ Choose Small (4×4 chunks), Medium (6×6) or Large (8×8), optionally set a seed
 | H | Toggle help overlay |
 | Backtick | Open or close developer console |
 
-Developer console commands include `fly [on|off]`, `fps [on|off]` and `coords [on|off]`. Flight preserves collisions; Space ascends, Ctrl descends, and WASD moves horizontally. Disabling flight restores gravity. The compact FPS and XYZ displays can be enabled independently and update four times per second. Bed sleep restores energy over time and lasts 25 seconds before automatically waking; E or Esc can wake the player sooner.
+Developer console commands include `fly [on|off]`, `fps [on|off]` and `coords [on|off]`. Flight preserves collisions; Space ascends, Ctrl descends, and WASD moves horizontally. Disabling flight restores gravity. The compact FPS and XYZ displays can be enabled independently and update four times per second. Bed sleep recovers about 12 energy per simulated hour, so a tired character normally sleeps for several in-game hours; the player wakes at full energy or immediately with E or Esc.
 
 Controls use physical key codes registered in `scripts/core/input_actions.gd`. The game also handles mouse buttons and wheel in the player and building scripts.
 
 ## Survival and gathering
 
-The HUD shows satiety, hydration and energy from 0 to 100. Their baseline hourly costs are 1.6, 2.4 and 1.8 points in simulated time. Movement adds 0.45 energy per simulated hour and active harvesting adds 1.2 in place of that movement surcharge. Sprinting requires all three reserves above 12. Berries restore 45 satiety. A full water flask restores 55 hydration and leaves an empty flask, which can be refilled beside a reachable spring or pond. Standing still on firm ground for three real seconds restores 60 energy through the inventory **Rest** action. Movement interrupts it.
+The HUD shows satiety, hydration and energy from 0 to 100. Their baseline hourly costs are 1.6, 2.4 and 1.8 points in simulated time. Movement adds 0.45 energy per simulated hour and active harvesting adds 1.2 in place of that movement surcharge. Sprinting requires all three reserves above 12. Berries restore 45 satiety. A full water flask restores 55 hydration and leaves an empty flask, which can be refilled beside a reachable spring or pond. Standing still on firm ground restores 6 energy per simulated hour through the inventory **Rest** action; movement interrupts it. Proper bed sleep recovers 12 energy per simulated hour.
 
 Hold left click on a visible block to work until it breaks. Logs come from trunks; a pickaxe is required for stone. A faster matching tool reduces the work time. Player harvests leave collectible ground items. Walking near a pile transfers as much as fits in the bag, and remaining piles persist through saves. Built and natural resources follow different recovery and NPC gathering rules.
 
@@ -39,7 +40,13 @@ Hold left click on a visible block to work until it breaks. Logs come from trunk
 
 The player bag has 24 real slots. Slots 0–7 form the hotbar. The inventory supports picking up, merging, swapping, splitting and transferring stacks with mouse or keyboard. Shift-click moves between the hotbar and backpack. Direct recipe crafting shows ingredients, missing quantities and batch output, and commits an atomic inventory exchange. The plank recipe yields four from one log, and sticks yield four from two planks. Wooden and stone tools use planks or stone plus sticks. Legacy crafting tables remain loadable but do not unlock recipes.
 
-Craft a **Bed** from four planks and two sticks. Select it in the hotbar and right-click a solid floor. Both cells of the bed need support, clear headroom and room around actors. Aim at a nearby bed and press **E** to sleep. The screen darkens and energy recovers at 3.6 points per real second for a 25-second sleep; press **E** or **Esc** to wake early. Hold left click to remove the bed, then collect its single pickup. A villager may already have reserved a shared bed.
+Craft a **Bed** from four planks and two sticks. Select it in the hotbar and right-click a solid floor. Both cells of the bed need support, clear headroom and room around actors. Aim at a nearby bed and press **E** to sleep. The screen darkens and energy recovers over simulated world time at about 12 points per in-game hour, so substantial recovery takes 5–8 hours. Changing simulation speed changes real sleeping time consistently. The player wakes automatically at full energy or immediately with **E** or **Esc**; removing the bed also wakes them safely. Hold left click to remove the bed, then collect its single pickup. A villager may already have reserved a shared bed.
+
+## Speech bubbles and player chat
+
+Villagers show a short world-space speech bubble above their head when they speak in dialogue. Bubbles face the camera, fade after a readable duration and hide when the speaker is more than 20 blocks away. Sleeping villagers in beds show a small animated `Zzz`; grounded rest does not. The activity feed on the right remains the persistent textual record.
+
+Press **T** during normal play to open chat. The input line takes focus, normal editing keys work, **Enter** sends and **Esc** cancels. Messages are limited to 200 characters and a one-second sending cooldown prevents accidental spam. Sent text is published through the same communication pipeline as villager speech, appears in the activity feed as `Player: "..."`, and is available to nearby villagers. Because the player is currently first-person without a visible body, a compact `You: ...` confirmation appears above the hotbar while the underlying player bubble sits out of view behind the camera. Villagers do not generate automatic replies.
 
 ## Building and interaction
 
@@ -69,6 +76,9 @@ Press backtick. Enter submits a command, Up and Down browse command history, and
 | `viewmodel on\|off` | Toggle the held model |
 | `npcs` | List active villagers and IDs |
 | `npc_info ID` | Inspect position, path, task, needs, routine and bed state |
+| `sleep [ID]` | Show player or villager sleep phase, recovery rate and simulated hours slept |
+| `say TEXT...` | Publish a test speech event from the player |
+| `speech [COUNT]` | List recent speech events and active bubble count |
 | `npc_debug on\|off` | Toggle navigation diagnostics |
 | `npc_visit ID` | Teleport near an existing villager |
 | `npc_spawn` | Spawn a villager near the player |
@@ -84,4 +94,4 @@ World data lives at `user://saves/world_save.json`, with a `.bak` previous-save 
 
 ## Limitations
 
-The map is finite and has one save slot. Water is static. The shelter is the only structure template. Distant or enclosed resources may be beyond a villager’s search budget, and physically enclosed villagers may require a terrain edit. Bed search is bounded; a villager can use grounded rest when a reachable bed is unavailable. Speech and perception records are session state, and hearing uses distance without sound occlusion.
+The map is finite and has one save slot. Water is static. The shelter is the only structure template. Distant or enclosed resources may be beyond a villager’s search budget, and physically enclosed villagers may require a terrain edit. Bed search is bounded; a villager can use grounded rest, at half the bed recovery rate, when a reachable bed is unavailable. Speech, bubble presentation and perception records are session state; speech bubbles show at most a small nearby set and are not an off-screen conversation indicator. Hearing and bubble visibility use distance without wall occlusion. The player has no third-person body model yet, so their own bubble is not normally visible in first person.

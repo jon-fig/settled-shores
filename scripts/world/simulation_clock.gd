@@ -6,6 +6,8 @@ extends RefCounted
 const DAY_MINUTES := 1440
 const DEFAULT_DURATION := 1200.0
 var total_minutes := 480.0
+## Monotonic session time for expiring observations and conversations.
+var active_seconds := 0.0
 var day_seconds := DEFAULT_DURATION:
 	set(value):
 		if is_finite(value) and value >= 1.0 and value <= 86400.0:
@@ -16,6 +18,7 @@ func advance(seconds: float, paused := false) -> float:
 		return 0.0
 	var minutes := minutes_for(seconds)
 	total_minutes += minutes
+	active_seconds += seconds
 	return minutes
 
 func minutes_for(seconds: float) -> float:

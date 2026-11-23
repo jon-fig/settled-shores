@@ -13,7 +13,6 @@ var history_limit := DEFAULT_HISTORY_LIMIT
 
 var _next_id := 1
 var _history: Array[Dictionary] = []
-var _seen: Dictionary = {}
 
 func setup(p_clock: SimulationClock) -> void:
 	clock = p_clock
@@ -35,7 +34,7 @@ func publish(
 		"type": event_type,
 		"source": source_id,
 		"target": target_id,
-		"timestamp": now_seconds(),
+		"timestamp": clock.total_minutes * 60.0,
 		"text": text,
 		"priority": priority,
 		"metadata": metadata.duplicate(true) if metadata is Dictionary else {},
@@ -44,7 +43,6 @@ func publish(
 	if error != "":
 		return {"ok": false, "error": error, "event": {}}
 	_next_id += 1
-	_seen[event.id] = true
 	_history.append(event.duplicate(true))
 	while _history.size() > maxi(1, history_limit):
 		_history.pop_front()
@@ -54,7 +52,7 @@ func publish(
 func now_seconds() -> float:
 	if clock == null:
 		return 0.0
-	return float(clock.total_minutes) * float(clock.day_seconds) / float(SimulationClock.DAY_MINUTES)
+	return clock.active_seconds
 
 func get_event(event_id: String) -> Dictionary:
 	for event: Dictionary in _history:
@@ -75,5 +73,4 @@ func get_history_size() -> int:
 
 func clear() -> void:
 	_history.clear()
-	_seen.clear()
 	_next_id = 1

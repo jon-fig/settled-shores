@@ -2,6 +2,8 @@ class_name VillagerRest
 extends RefCounted
 ## Executes one rest intention. Search probes are spread across physics ticks.
 
+signal sleeping_changed(sleeping: bool)
+
 const SEARCH_RADIUS := 24.0
 const MAX_PROBES := 16
 const PATH_NODES := 256
@@ -9,14 +11,19 @@ const POSE_SECONDS := 0.32
 
 var preferred := BedSites.NONE
 var reserved := BedSites.NONE
-var phase := ""
+var phase := "":
+	set(value):
+		var was_sleeping := phase == "sleeping"
+		phase = value
+		if was_sleeping != (phase == "sleeping"):
+			sleeping_changed.emit(phase == "sleeping")
 var rejection := ""
 var known: Array[Vector3i] = []
 var search_origin := BedSites.NONE
 var candidate_count := 0
 var last_probe_count := 0
 var _registry_revision := -1
-var _sleep_elapsed := 0.0
+var slept_minutes := 0.0
 var _stand := BedSites.NONE
 var _stands: Array[Vector3i] = []
 var _site_index := 0
@@ -34,7 +41,7 @@ func reset(npc: Villager) -> void:
 	candidate_count = 0
 	last_probe_count = 0
 	_registry_revision = -1
-	_sleep_elapsed = 0.0
+	slept_minutes = 0.0
 	_stands.clear()
 	_site_index = 0
 	_probes = 0
@@ -42,6 +49,9 @@ func reset(npc: Villager) -> void:
 
 func _discover(npc: Villager) -> void:
 	var from := npc.get_cell()
+	_stands.clear()
+	_site_index = 0
+	_probes = 0
 	search_origin = from
 	_registry_revision = npc.world.beds.revision
 	if preferred != BedSites.NONE and not npc.world.beds.entries.has(preferred):
@@ -115,9 +125,9 @@ func tick(npc: Villager, delta: float) -> Dictionary:
 			if not npc.is_on_floor() or not npc.world.is_walkable(_stand):
 				return _return_to_search(npc, "Bed approach lost its footing.")
 			if phase == "sleeping":
-				npc.survival.sleep_for(delta)
-				_sleep_elapsed += delta
-				if _sleep_elapsed < SurvivalState.BED_MIN_SLEEP_SECONDS or npc.survival.needs.energy < 99.99:
+				var energy: float = npc.survival.needs.energy
+				var routine := DailyRoutine.phase(npc.world.clock, npc.npc_id)
+				if energy < 100.0 and not (npc.tasks.current.maintenance and DailyRoutine.rested_for_day(routine, energy)):
 					return {}
 				preferred = reserved
 				phase = "waking"
@@ -126,20 +136,29 @@ func tick(npc: Villager, delta: float) -> Dictionary:
 			_wait -= delta
 			if _wait <= 0.0:
 				if phase == "waking":
-					return {"mode": "bed", "bed": coordinates(reserved), "error": "", "probes": _probes}
+					return {"mode": "bed", "bed": coordinates(reserved), "slept_hours": slept_minutes / 60.0, "error": "", "probes": _probes}
 				phase = "sleeping"
-				_sleep_elapsed = 0.0
+				slept_minutes = 0.0
 		"grounded":
 			if npc.world.beds.revision != _registry_revision or npc.get_cell() != search_origin:
 				_discover(npc)
 				return {}
-			if not npc.is_on_floor():
-				_wait = 0.0
-				return {}
-			_wait += delta
-			if _wait >= SurvivalState.REST_SECONDS:
-				return {"mode": "ground", "bed_rejection": rejection, "error": npc.survival.recover("rest"), "probes": _probes}
+			if npc.is_on_floor() and npc.survival.needs.energy >= DailyRoutine.GROUND_WAKE_ENERGY:
+				return {"mode": "ground", "bed_rejection": rejection, "error": "", "probes": _probes}
 	return {}
+
+func recovery_rate(npc: Villager) -> float:
+	# The wake pose still holds the bed, so recovery continues through it and
+	# does not lose energy to ordinary drain during the transition.
+	if phase in ["sleeping", "waking"] and npc.is_on_floor() and npc.world.beds.owner(reserved) == npc:
+		return SurvivalState.BED_GAIN_PER_HOUR
+	if phase == "grounded" and npc.is_on_floor():
+		return SurvivalState.GROUND_GAIN_PER_HOUR
+	return 0.0
+
+func bed_removed(npc: Villager, bed: Vector3i) -> void:
+	if reserved == bed:
+		_return_to_search(npc, "Bed was removed.")
 
 func _return_to_search(npc: Villager, reason: String) -> Dictionary:
 	npc.world.beds.release(reserved, npc)

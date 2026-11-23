@@ -209,6 +209,9 @@ func _register_commands() -> void:
 	registry.register("npc_debug", "npc_debug on|off", "Toggle villager navigation diagnostics", 1, 1, _cmd_npc_debug)
 	registry.register("npc_visit", "npc_visit ID", "Move the player near an existing villager", 1, 1, _cmd_npc_visit)
 	registry.register("npc_spawn", "npc_spawn", "Create a new villager near the player. Takes no arguments. Use npc_visit ID to visit an existing villager", 0, 0, _cmd_npc_spawn)
+	registry.register("sleep", "sleep [ID]", "Show sleep state, recovery rate and simulated hours for the player or a villager", 0, 1, _cmd_sleep)
+	registry.register("say", "say TEXT...", "Publish a test speech event from the player (up to eight words)", 1, 8, _cmd_say)
+	registry.register("speech", "speech [COUNT]", "Show recent speech events and active world-space bubbles", 0, 1, _cmd_speech)
 	registry.register("visuals", "visuals on|off", "Toggle optional sky and sun polish", 1, 1, _cmd_visuals)
 	registry.register("save", "save", "Save the world", 0, 0, _cmd_save)
 	registry.register("load", "load", "Reload the saved world", 0, 0, _cmd_load)
@@ -481,6 +484,67 @@ func _cmd_npc_spawn(_args: PackedStringArray) -> String:
 		return "Error: " + String(result["error"])
 	var villager: Villager = result["villager"]
 	return "Spawned %s (%s) nearby." % [villager.display_name, villager.npc_id]
+
+func _cmd_sleep(args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	if args.is_empty():
+		var player := _player()
+		if player == null:
+			return NO_SESSION
+		return "Player: sleeping=%s   energy=%.1f   bed=%.1f/h   ground=%.1f/h" % [
+			str(player.is_sleeping()), player.survival.needs.energy,
+			SurvivalState.BED_GAIN_PER_HOUR, SurvivalState.GROUND_GAIN_PER_HOUR,
+		]
+	var npc := _manager().get_by_id(String(args[0])) if _manager() != null else null
+	if npc == null:
+		return "Error: unknown villager ID. Use npcs to list IDs."
+	var rest: Dictionary = npc.tasks.rest_context(npc)
+	return "%s: phase=%s   energy=%.1f   recovery=%.1f/h   slept=%.2f h   bed=%s   preferred=%s" % [
+		npc.display_name, String(rest.get("rest_phase", "")), float(rest.get("energy", 0.0)),
+		float(rest.get("recovery_per_hour", 0.0)), float(rest.get("slept_hours", 0.0)),
+		str(rest.get("reserved_bed", [])), str(rest.get("preferred_bed", [])),
+	]
+
+func _cmd_say(args: PackedStringArray) -> String:
+	var manager := _manager()
+	if manager == null:
+		return NO_SESSION
+	var text := " ".join(args)
+	var result: Dictionary = manager.speak(SocialPipeline.PLAYER_ID, text)
+	if not bool(result.get("ok", false)):
+		return "Error: " + String(result.get("error", "speech failed"))
+	var event: Dictionary = result.get("event", {})
+	return "Player spoke (%s), heard by %d." % [String(event.get("id", "")), (result.get("heard_by", []) as Array).size()]
+
+func _cmd_speech(args: PackedStringArray) -> String:
+	var manager := _manager()
+	if manager == null:
+		return NO_SESSION
+	var limit := 8
+	if not args.is_empty():
+		var parsed := ConsoleCommandRegistry.parse_number(args[0])
+		if not parsed.ok or parsed.value < 1 or parsed.value > 20:
+			return "Error: expected a count from 1 to 20."
+		limit = int(parsed.value)
+	var lines: Array[String] = []
+	var spoken := 0
+	for event: Dictionary in manager.events.recent(64):
+		if String(event.get("type", "")) != WorldEvent.TYPE_SPEECH:
+			continue
+		spoken += 1
+		if lines.size() >= limit:
+			continue
+		var who := String(event.get("metadata", {}).get("speaker_name", event.get("source", "")))
+		lines.append("  %s [%s]: \"%s\"" % [who, String(event.get("id", "")), String(event.get("text", ""))])
+	if lines.is_empty():
+		lines.append("  (no speech in the current history)")
+	var bubbles: int = 0
+	if main != null and main.speech_bubbles != null:
+		bubbles = int(main.speech_bubbles.active_count())
+	lines.append("Bubbles: %d active   speech events retained: %d" % [bubbles, spoken])
+	return "\n".join(lines)
 
 func _cmd_visuals(args: PackedStringArray) -> String:
 	var mode := String(args[0]).to_lower()

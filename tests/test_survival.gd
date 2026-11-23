@@ -104,9 +104,10 @@ func _time_and_needs(tf: TestFramework) -> void:
 	tf.equal([actor.inventory.count("water"), actor.inventory.count("empty_flask")], [0,1], "empty flask is retained")
 	var prior: float = actor.needs.hydration
 	tf.check(actor.recover("drink") != "" and actor.needs.hydration == prior, "empty flask cannot restore thirst")
-	tf.check(actor.recover("rest") == "" and actor.needs.energy > 0.0, "finishing rest restores energy")
+	actor.advance(180.0, 0.0, SurvivalState.GROUND_GAIN_PER_HOUR)
+	tf.equal(actor.needs.energy, 18.0, "ground rest restores six energy per simulated hour")
 	tf.check(actor.can_sprint(), "eating, drinking and resting restore sprint")
-	actor.recover("rest")
+	actor.advance(600.0, 0.0, SurvivalState.BED_GAIN_PER_HOUR)
 	tf.equal(actor.needs.energy, 100.0, "recovery clamps at 100")
 
 func _small_world() -> VoxelWorld:
