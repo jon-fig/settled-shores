@@ -632,6 +632,12 @@ func _on_world_event(event: Dictionary) -> void:
 				return
 			text = "%s is in urgent need of %s." % [who, String(metadata.get("need", "rest"))]
 			kind = "warning"
+		WorldEvent.TYPE_STATUS:
+			match String(metadata.get("status", "")):
+				"sleeping":
+					text = "%s went to sleep." % who
+				"awake":
+					text = "%s woke up." % who
 		WorldEvent.TYPE_WORLD:
 			text = String(event.get("text", ""))
 		_:
@@ -728,8 +734,6 @@ func _send_chat(text: String) -> void:
 		return
 	if chat != null and chat.is_open:
 		chat.close()
-	if hud != null:
-		hud.show_chat_confirmation("You: " + text)
 
 func _open_inventory() -> void:
 	player.set_controls_enabled(false)
