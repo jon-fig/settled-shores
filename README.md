@@ -6,7 +6,7 @@ Good Blocks is an original 3D voxel sandbox built with Godot 4.7. Explore determ
 
 Create a world from the main menu by choosing a size and optional seed. Small, Medium and Large worlds are finite 4×4, 6×6 and 8×8 chunk maps. Continue loads the single saved world. The initial village plateau includes a spring.
 
-In survival, hold left click to harvest a visible log, open the inventory with **I**, and craft planks, sticks and tools. A pickaxe is required for stone. Gather berries for food, refill a flask beside reachable water, and use the inventory to rest on firm ground. Four planks and two sticks make a bed. Place it on two supported, clear cells with right click, aim at it and press **E** to sleep. Bed sleep recovers energy over several in-game hours; press **E** or **Esc** to wake early. World time and villagers continue during sleep.
+In survival, hold left click to harvest a visible log, open the inventory with **I**, and craft planks, sticks and tools. Hold left click to gather three loose stones from a cluster. Craft a pickaxe from three stone and two sticks to mine solid stone. Gather berries for food, refill a flask beside reachable water, and use the inventory to rest on firm ground. Four planks and two sticks make a bed. Place it on two supported, clear cells with right click, aim at it and press **E** to sleep. Bed sleep recovers energy over several in-game hours; press **E** or **Esc** to wake early. World time and villagers continue during sleep.
 
 Talk to a villager with **E** when nearby. Their dialogue can assign gathering work and transfer supplies, and their replies appear as world-space speech bubbles. Press **T** to chat; Enter sends, Esc cancels, and player messages also enter the activity feed and shared communication stream. See the [gameplay guide](docs/GAMEPLAY.md) for inventory details, all controls, building and console commands.
 
@@ -14,7 +14,7 @@ Talk to a villager with **E** when nearby. Their dialogue can assign gathering w
 
 1. Harvest a trunk block by holding left click until it breaks. Walk to the dropped log to collect it.
 2. Press **I** and craft planks from a log. Make sticks from planks, then craft an axe or pickaxe in the same recipe book.
-3. Select a tool with the hotbar numbers or mouse wheel. A pickaxe is required for stone.
+3. Select a tool with the hotbar numbers or mouse wheel. Hold left click to gather three loose stones from a cluster. Craft a pickaxe from three stone and two sticks to mine solid stone.
 4. Harvest berries for food. Use a filled flask for hydration and refill the empty flask beside reachable water.
 5. Make a bed from four planks and two sticks. Place it on a clear supported floor and use **E** to sleep when energy is low.
 
