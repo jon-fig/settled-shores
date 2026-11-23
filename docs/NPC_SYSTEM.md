@@ -46,3 +46,5 @@ Needs latch below 35 and release at 65. A reserve at 12 or below can interrupt o
 ## Limits
 
 Wandering candidates are accepted only when bounded navigation finds routes both to the candidate and back to the villager's origin. This filters one-way ledges and drops during ordinary wandering. Resource and bed searches use fixed budgets, so distant, disconnected or enclosed sites may fail. A physically enclosed villager may need a terrain edit. Bed preference grants no ownership. Hearing and bubble visibility use distance without wall occlusion. Speech bubbles are presentation only: they are capped, nearby-only and not an off-screen conversation indicator. Social history, inboxes, conversations and bubbles reset on reload. Future AI decisions can use these structured observations while Godot remains responsible for execution and validation.
+
+Ada's stable ID selects a faceted prototype with one vertex-color material. Each rigid mesh groups details under the existing head, torso, shoulder or hip pivot. Ada swaps open and closed eye meshes using the existing sleep signal. The other villagers continue through the pixel-skin renderer. No new save fields are required.

@@ -2,6 +2,7 @@ class_name VillagerModel
 extends Node3D
 ## Rigid pixel-skinned limbs. Local -Z is the face, chest, and toe direction.
 
+const AdaGeometry := preload("res://scripts/npc/ada_geometry.gd")
 const SkinMesh := preload("res://scripts/core/skin_mesh.gd")
 const ToolModel := preload("res://scripts/player/tool_model.gd")
 const SKINS: Image = preload("res://assets/characters/villagers.png")
@@ -61,6 +62,9 @@ const BACK_HAIR := [
 ]
 
 var _skin := StandardMaterial3D.new()
+var _ada_parts: Array[MeshInstance3D] = []
+var _legacy_parts: Array[MeshInstance3D] = []
+var _is_ada := false
 var _appearance: Dictionary = {}
 var _style := -1
 var _leg_left: Node3D
@@ -135,6 +139,7 @@ func _part(parent: Node3D, node_name: String, at: Vector3, size: Vector3, pixels
 	part.material_override = _skin
 	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(part)
+	_legacy_parts.append(part)
 	return part
 
 func _make_leg(label: String, x: float) -> Node3D:
@@ -187,6 +192,21 @@ func _make_shadow() -> MeshInstance3D:
 	return shadow
 
 func set_appearance(appearance: Dictionary, actor_id := "") -> void:
+	_is_ada = actor_id == "villager_1"
+	if _is_ada and _ada_parts.is_empty():
+		_ada_parts = AdaGeometry.build(_torso, _head, [_arm_left, _arm_right], [_leg_left, _leg_right])
+	for part: MeshInstance3D in _legacy_parts:
+		if part != _torso:
+			part.visible = not _is_ada
+	# The torso remains the animation pivot for the prototype tunic.
+	_torso.layers = 0 if _is_ada else 1
+	_arm_left.position.x = -0.265 if _is_ada else -0.343
+	_arm_right.position.x = 0.265 if _is_ada else 0.343
+	for part: MeshInstance3D in _ada_parts:
+		part.visible = _is_ada
+	set_sleeping_indicator(_sleep_indicator.visible)
+	if _is_ada:
+		return
 	var colors := NpcDefinition.sanitize_appearance(appearance)
 	var style := posmod(actor_id.hash(), 3)
 	match actor_id:
@@ -264,7 +284,10 @@ func set_name_text(value: String) -> void:
 func set_sleeping_indicator(sleeping: bool) -> void:
 	_sleep_indicator.visible = sleeping
 	for eyelid: MeshInstance3D in _sleep_eyes:
-		eyelid.visible = sleeping
+		eyelid.visible = sleeping and not _is_ada
+	if _is_ada:
+		_head.get_node("AdaOpenEyes").visible = not sleeping
+		_head.get_node("AdaClosedEyes").visible = sleeping
 	if sleeping:
 		_sleep_indicator.modulate.a = 1.0
 		_sleep_indicator.scale = Vector3.ONE
@@ -276,9 +299,9 @@ func show_tool(id: String) -> void:
 	if tool == null:
 		tool = ToolModel.new()
 		_arm_right.add_child(tool)
-		tool.position = Vector3(-0.012, -0.48, -0.035)
 		tool.rotation = Vector3(-1.21, 0.18, -0.26)
 		tool.scale = Vector3.ONE * 0.91
+	tool.position = Vector3(-0.012, -0.47, -0.028) if _is_ada else Vector3(-0.012, -0.48, -0.035)
 	tool.equip(id)
 
 func on_task_finished(result: Dictionary) -> void:
