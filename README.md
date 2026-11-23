@@ -1,14 +1,14 @@
 # Good Blocks
 
-Good Blocks is an original 3D voxel sandbox built with Godot 4.7. Explore deterministic terrain, gather resources, craft equipment, build with blocks, and manage food, water and energy. Three autonomous villagers work, navigate, meet their needs and use beds. Their current behavior is deterministic. Future controller work may add AI driven decisions through the existing task interface.
+Good Blocks is an original 3D voxel sandbox built with Godot 4.7. Explore deterministic terrain, gather resources, craft equipment, build with blocks, and manage food, water and energy. Three autonomous villagers work, navigate, meet their needs, sleep through simulated nights and speak in world-space bubbles. Their current behavior is deterministic. Future controller work may add AI driven decisions through the existing task and communication interfaces.
 
 ## Play
 
 Create a world from the main menu by choosing a size and optional seed. Small, Medium and Large worlds are finite 4×4, 6×6 and 8×8 chunk maps. Continue loads the single saved world. The initial village plateau includes a spring.
 
-In survival, hold left click to harvest a visible log, open the inventory with **I**, and craft planks, sticks and tools. A pickaxe is required for stone. Gather berries for food, refill a flask beside reachable water, and use the inventory to rest on firm ground. Four planks and two sticks make a bed. Place it on two supported, clear cells with right click, aim at it and press **E** to sleep. Press **E** or **Esc** to wake. World time continues during sleep.
+In survival, hold left click to harvest a visible log, open the inventory with **I**, and craft planks, sticks and tools. A pickaxe is required for stone. Gather berries for food, refill a flask beside reachable water, and use the inventory to rest on firm ground. Four planks and two sticks make a bed. Place it on two supported, clear cells with right click, aim at it and press **E** to sleep. Bed sleep recovers energy over several in-game hours; press **E** or **Esc** to wake early. World time and villagers continue during sleep.
 
-Talk to a villager with **E** when nearby. Their dialogue can assign gathering work and transfer supplies. See the [gameplay guide](docs/GAMEPLAY.md) for inventory details, all controls, building and console commands.
+Talk to a villager with **E** when nearby. Their dialogue can assign gathering work and transfer supplies, and their replies appear as world-space speech bubbles. Press **T** to chat; Enter sends, Esc cancels, and player messages also enter the activity feed and shared communication stream. See the [gameplay guide](docs/GAMEPLAY.md) for inventory details, all controls, building and console commands.
 
 ### First survival session
 
@@ -25,9 +25,9 @@ The HUD shows the three survival reserves, selected item and world time. The inv
 - Seeded, versioned terrain with hills, trees, ponds, shorelines, vegetation and exposed resources.
 - Block editing, a wooden shelter template, block pickups and a 24 slot player inventory with an eight slot hotbar.
 - Direct inventory crafting, equipment, timed gathering and food, water and energy reserves.
-- Placeable beds with collision, persistence and gradual energy recovery. Villagers reserve beds or rest on the ground when needed.
+- Placeable beds with collision, persistence and simulated-time energy recovery. Villagers reserve beds or rest on the ground when needed, show animated `Zzz` while bed sleeping, and keep daily routine offsets.
 - Deterministic villager controllers, bounded voxel pathfinding, resource searches, work and survival priorities.
-- Scripted speech, local hearing, bounded perception inboxes, conversation records and task events.
+- Unified speech events with local hearing, bounded perception inboxes, conversation records, camera-facing speech bubbles and **T**-key player chat.
 - First person tool and consumption gestures, animated villagers, a modular HUD and a developer console.
 - Versioned saves that preserve terrain edits, inventory, needs, villager tasks and beds.
 
@@ -55,6 +55,7 @@ On Windows, use the full path to `Godot_v4.7.2-stable_win64.exe` if it is not on
 | Left click / right click | Harvest / use or place selected item in survival |
 | 1–8 / wheel | Select a hotbar slot |
 | E | Interact with an aimed bed or nearby villager |
+| T | Open player chat (Enter sends, Esc cancels) |
 | Esc | Wake, close a menu or pause |
 | F5 / F9 | Save / reload the world |
 | Backtick | Developer console |
@@ -85,8 +86,8 @@ The suite includes data tests and scene smoke tests. The [development guide](doc
 
 ## Current limitations
 
-Worlds have a fixed size and one save slot. Terrain generation is synchronous, while mesh and collision preparation is sliced across frames. Villager searches have bounded budgets and can fail for distant or enclosed resources. Speech and conversation history reset on reload. The [gameplay](docs/GAMEPLAY.md#limitations), [NPC](docs/NPC_SYSTEM.md#limits) and [performance](docs/PERFORMANCE.md) guides provide details.
+Worlds have a fixed size and one save slot. Terrain generation is synchronous, while mesh and collision preparation is sliced across frames. Villager searches have bounded budgets and can fail for distant or enclosed resources. Speech bubbles, player chat and conversation history are session state and reset on reload. There is no LLM dialogue or off-screen conversation indicator yet. The [gameplay](docs/GAMEPLAY.md#limitations), [NPC](docs/NPC_SYSTEM.md#limits) and [performance](docs/PERFORMANCE.md) guides provide details.
 
 ## Future direction
 
-The existing controller boundary can accept high level decisions from another controller while Godot retains navigation, collision, inventory and task validation. Runtime chunk streaming and further meshing work are possible future improvements. The [NPC](docs/NPC_SYSTEM.md#controller-boundary) and [streaming](docs/STREAMING.md) guides describe the relevant interfaces and prerequisites.
+The existing controller boundary can accept high level decisions from another controller while Godot retains navigation, collision, inventory and task validation. The same communication pipeline already accepts player, deterministic NPC and future controller speech, and nearby perception contexts are available without granting global knowledge. Runtime chunk streaming and further meshing work are possible future improvements. The [NPC](docs/NPC_SYSTEM.md#controller-boundary) and [streaming](docs/STREAMING.md) guides describe the relevant interfaces and prerequisites.

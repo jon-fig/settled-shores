@@ -14,7 +14,7 @@ Authoritative voxel data drives rendering, collision, navigation, harvesting and
 | Player movement, harvesting and building | `scripts/player/player.gd`, `scripts/building/building_tool.gd` |
 | Needs, inventory and recipes | `scripts/survival/` |
 | Villager manager, executor, navigation and routines | `scripts/npc/` |
-| Speech, perception and conversations | `scripts/social/` |
+| Speech, perception, conversations and bubble presentation | `scripts/social/` |
 | HUD, inventory, dialogue and menu | `scripts/ui/` |
 | Save validation and file writes | `scripts/world/save_manager.gd` |
 
@@ -32,17 +32,21 @@ Leaf blocks remain solid. On sloping ground, a canopy one block above the surfac
 
 ## Simulation and transactions
 
-`SimulationClock` advances only on unpaused physics ticks. The default day lasts 1,200 real seconds. `SurvivalState` tracks satiety, hydration and energy. Baseline simulated hourly drain is 1.6, 2.4 and 1.8 points respectively; movement and work add energy cost. Food and water use inventory transactions. Grounded rest grants 60 energy after three real seconds. Bed sleep restores 3.6 energy per real second and lasts 25 seconds before an automatic wake; player and NPC sleep share this rate. The HUD reads live state and refreshes slow values periodically. Developer flight and FPS/coordinate displays are temporary session state, not save data.
+`SimulationClock` advances only on unpaused physics ticks. The default day lasts 1,200 real seconds. `SurvivalState` tracks satiety, hydration and energy. Baseline simulated hourly drain is 1.6, 2.4 and 1.8 points respectively; movement and work add energy cost. Food and water use inventory transactions. Grounded rest recovers 6 energy per simulated hour. Bed sleep recovers 12 per simulated hour, so substantial recovery takes several in-game hours; changing `day_seconds` changes real sleep time consistently and paused ticks grant no recovery. The player wakes automatically at full energy or manually. Villagers use the same rates and add routine-aware waking. `Main` advances every actor's needs once from the elapsed clock minutes, so there is no second real-time sleep timer. The HUD reads live state and refreshes slow values periodically. Developer flight and FPS/coordinate displays are temporary session state, not save data.
 
 `Inventory.exchange()` validates debits, credits, stack limits and final capacity before committing. Player inventory has 24 ordered slots, eight in the hotbar. NPC inventories retain their separate capacity and equipped tool. `Recipes` uses the same transaction path for direct crafting. `HarvestAction` validates reach, line of sight, tools and resource availability before and after a timed action. A player harvest creates a collectible ground pile, while an NPC credits its bag. Paid block placement uses a transaction around the world edit. The gameplay guide describes the user-facing rules.
 
-`BedSites` indexes two-cell bed footprints and builds a low collision body and box-mesh visual. Placement checks support, air, headroom, pickups and actor clearance. Terrain edits cannot obstruct or undermine a bed. Reservations belong to live actors through weak references. The [NPC guide](NPC_SYSTEM.md) covers bed selection, route budgets and release rules. The player sleeps beside a bed with a camera and HUD indication. Villagers blend their existing model into an oriented sleeping pose while their collision body stays at the approach cell.
+`BedSites` indexes two-cell bed footprints and builds a low collision body and box-mesh visual. Placement checks support, air, headroom, pickups and actor clearance. Terrain edits cannot obstruct or undermine a bed. Reservations belong to live actors through weak references. Removing a bed emits one removal signal so the player and resting villagers wake and release stale claims immediately. The [NPC guide](NPC_SYSTEM.md) covers bed selection, route budgets and release rules. The player sleeps beside a bed with a camera and HUD indication. Villagers blend their existing model into an oriented sleeping pose while their collision body stays at the approach cell, and a lightweight `Zzz` label marks genuine bed sleep.
 
 ## Save and load
 
 `SaveManager` writes JSON to `user://saves/world_save.json` through a temporary file and retains the previous file as `.bak`. The save records seed, dimensions, generation version, modified chunks, player state, villager checkpoints, world clock, ground pickups and placed resource provenance. Unmodified terrain regenerates from the recorded seed and generation version. Bed records add anchor and orientation; supporting chunks are included for validation. Live bed reservations and animation phases are reconstructed from pending intentions. A load wakes the player and revalidates NPC tasks. Social history and perception inboxes are session state.
 
-Current save format 4 stores the player's ordered slots and selected hotbar index. Format 3 hotbar assignments migrate to slots. Formats 1 and 2 still load, with legacy defaults where fields were absent. World-generation version is independent of save format. Validation runs before applying a loaded world, and restored actor positions are checked against edited terrain.
+Current save format 4 stores the player's ordered slots and selected hotbar index. Format 3 hotbar assignments migrate to slots. Formats 1 and 2 still load, with legacy defaults where fields were absent. World-generation version is independent of save format. Validation runs before applying a loaded world, and restored actor positions are checked against edited terrain. Sleeping states are reconstructed from saved tasks and survival reserves; a load clears live reservations, sleep poses and chat/bubble history, so no stale claim or invalid pose survives it.
+
+## Communication and presentation
+
+`SocialPipeline` validates speaker identity, text, targets and cooldowns before publishing a speech event on `WorldEventBus`. Player chat, scripted villager dialogue and future controllers share this single path. `SpeechBubbleLayer` consumes published speech events for camera-facing world-space bubbles; the activity feed consumes the same events for its persistent text history. Neither presentation layer can change a task, move an actor or execute a command. Bubbles are pooled, bounded to eight active speakers, follow their live actor and hide beyond 20 blocks. Player speech is delivered to villagers inside the normal hearing radius, and each actor's bounded `PerceptionInbox` remains the controller-facing perception window.
 
 ## Boundaries and debugging
 
