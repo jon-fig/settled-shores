@@ -66,9 +66,16 @@ static func build(torso: Node3D, head: Node3D, arms: Array, legs: Array, look: D
 			cloth_color if i == 3 else hair_color.lightened(0.06 * (i % 2)), 0.15)
 	match look.get("facial_hair", ""):
 		"full", "short":
-			var length := 0.17 if look.facial_hair == "full" else 0.095
-			_piece(face, Vector3(0, 0.158 - length * 0.24, -0.145), Vector3(0.36, length, 0.19), Vector2(1.0, 0.50), hair_color)
-			_piece(face, Vector3(0, 0.183, -0.225), Vector3(0.15, 0.042, 0.038), Vector2(0.85, 0.84), hair_color.lightened(0.07))
+			# The upper edge sits below the mouth. Side tufts frame the
+			# cheeks and connect the beard to the hair above the ears.
+			var depth := 0.137 if look.facial_hair == "full" else 0.085
+			_piece(face, Vector3(0, 0.138 - depth * 0.5, -0.141),
+				Vector3(0.336, depth, 0.175), Vector2(0.94, 0.56), hair_color)
+			for side: float in [-1.0, 1.0]:
+				_piece(face, Vector3(side * 0.154, 0.147, -0.12),
+					Vector3(0.105, 0.145, 0.147), Vector2(0.72, 0.89), hair_color, side * 0.30)
+			_piece(face, Vector3(0, 0.088, -0.218),
+				Vector3(0.14, 0.076, 0.045), Vector2(0.83, 0.62), hair_color.lightened(0.09))
 		"mustache":
 			for side: float in [-1.0, 1.0]:
 				_piece(face, Vector3(side * 0.041, 0.181, -0.208), Vector3(0.094, 0.034, 0.038), Vector2.ONE, hair_color, -side * 0.17)
