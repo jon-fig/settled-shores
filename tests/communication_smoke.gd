@@ -72,23 +72,13 @@ func _chat_input() -> void:
 	_tf.check(_main.speech_bubbles.has_bubble(SocialPipeline.PLAYER_ID), "player speech reaches the bubble layer")
 	_tf.equal(_main.speech_bubbles.get_bubble_text(SocialPipeline.PLAYER_ID), "Hello village", "player bubble carries the message")
 	for npc: Villager in _manager.npcs:
-		if npc.npc_id == "villager_1":
-			var awake := npc.model.get_node("Head/AdaOpenEyes") as MeshInstance3D
-			var asleep := npc.model.get_node("Head/AdaClosedEyes") as MeshInstance3D
-			_tf.check(awake.visible and not asleep.visible, "Ada starts with her prototype eyes open")
-			npc.model.set_sleeping_indicator(true)
-			_tf.check(asleep.visible and not awake.visible, "Ada closes her eyes during bed sleep")
-			npc.model.set_sleeping_indicator(false)
-			_tf.check(awake.visible and not asleep.visible, "Ada reopens her eyes on waking")
-			continue
-		_tf.check(not npc.model.has_node("Head/AdaHead"), "other villagers retain their legacy geometry")
-		var texture: Texture2D = npc.model._skin.albedo_texture
-		_tf.check(not npc.model._sleep_eyes[0].visible and not npc.model._sleep_eyes[1].visible, "%s starts with the atlas face visible" % npc.display_name)
+		var awake := npc.model.get_node("Head/OpenEyes") as MeshInstance3D
+		var asleep := npc.model.get_node("Head/ClosedEyes") as MeshInstance3D
+		_tf.check(awake.visible and not asleep.visible, "%s starts with eyes open" % npc.display_name)
 		npc.model.set_sleeping_indicator(true)
-		_tf.check(npc.model._sleep_eyes[0].visible and npc.model._sleep_eyes[1].visible, "%s gets closed-eye overlays while asleep" % npc.display_name)
-		_tf.check(npc.model._skin.albedo_texture == texture, "sleep eye changes preserve %s's individual atlas texture" % npc.display_name)
+		_tf.check(asleep.visible and not awake.visible, "%s closes eyes while asleep" % npc.display_name)
 		npc.model.set_sleeping_indicator(false)
-		_tf.check(not npc.model._sleep_eyes[0].visible and not npc.model._sleep_eyes[1].visible, "%s restores the awake face" % npc.display_name)
+		_tf.check(awake.visible and not asleep.visible, "%s reopens eyes on waking" % npc.display_name)
 
 	# Escape cancels without opening the pause menu.
 	_main._unhandled_input(_action("chat"))

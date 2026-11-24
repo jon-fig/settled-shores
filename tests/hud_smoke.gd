@@ -104,7 +104,7 @@ func _social_activity() -> void:
 	tf.check(manager != null and manager.social != null, "session owns the social pipeline")
 	if manager == null or manager.social == null:
 		return
-	var ada: Villager = manager.get_by_id("villager_1")
+	var ada: Villager = manager.get_by_id("vlg_1")
 	tf.check(ada != null, "default speaker is available")
 	if ada == null:
 		return

@@ -286,7 +286,7 @@ func _inventory_and_input() -> void:
 
 func _villager_work() -> void:
 	tf.begin_suite("Villager work on generated terrain")
-	var npc: Villager = main.npc_manager.get_by_id("villager_2")
+	var npc: Villager = main.npc_manager.get_by_id("vlg_2")
 	for other: Villager in main.npc_manager.npcs.duplicate():
 		if npc != other:
 			main.npc_manager.remove_npc(other.npc_id)

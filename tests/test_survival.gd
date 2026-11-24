@@ -1,6 +1,7 @@
 extends RefCounted
 
 func run(tf: TestFramework) -> void:
+	_character_family(tf)
 	_inventory(tf)
 	_recipes(tf)
 	_time_and_needs(tf)
@@ -467,4 +468,42 @@ func _player_progression(tf: TestFramework) -> void:
 			tf.equal(Recipes.craft(bag, "stone_pickaxe"), "", "player crafts first pickaxe from collected stone")
 			bag.equip("stone_pickaxe")
 	tf.equal(bag.count("stone"), 1, "player collects mined stone")
+	world.free()
+
+func _character_family(tf: TestFramework) -> void:
+	tf.begin_suite("Faceted character family")
+	var appearance := preload("res://scripts/npc/villager_appearance.gd")
+	var seen := []
+	for index in range(1, 9):
+		var id := "vlg_%d" % index
+		tf.equal(NpcDefinition.canonical_id("villager_%d" % index), id, "legacy alias resolves " + id)
+		var model := VillagerModel.new()
+		model.set_appearance({}, id)
+		tf.equal(model._look, appearance.LOOKS[id], "authored appearance selected for " + id)
+		tf.check(not seen.has(model._look), "appearance is distinct for " + id)
+		seen.append(model._look)
+		var face := model.get_node("Head/Face") as MeshInstance3D
+		var awake := model.get_node("Head/OpenEyes") as MeshInstance3D
+		var asleep := model.get_node("Head/ClosedEyes") as MeshInstance3D
+		model.show_tool("stone_axe")
+		model.animate(0.13, false, 0.0, "wood")
+		tf.check(face.get_parent() == model._head and model.tool.get_parent() == model._arm_right, "head and grip track their pivots for " + id)
+		model.set_sleeping_indicator(true)
+		tf.check(asleep.visible and not awake.visible, "closed eyes shown for " + id)
+		model.set_sleeping_indicator(false)
+		tf.check(awake.visible and not asleep.visible, "awake eyes restored for " + id)
+		model.free()
+	var world := _small_world()
+	var manager := NpcManager.new()
+	manager.setup(world)
+	var old := {"id": "villager_8", "name": "Fern", "position": [8.5, 11.0, 8.5]}
+	manager.apply_save_array([old])
+	var leo := manager.get_by_id("vlg_8")
+	tf.check(leo != null and leo == manager.get_by_id("villager_8"), "old save ID resolves alongside canonical ID")
+	if leo != null:
+		tf.equal(leo.display_name, "Leo", "Fern migrates to Leo")
+	var saved := manager.to_save_array()
+	if not saved.is_empty():
+		tf.equal(saved[0].id, "vlg_8", "new save writes canonical identity")
+	manager.free()
 	world.free()
