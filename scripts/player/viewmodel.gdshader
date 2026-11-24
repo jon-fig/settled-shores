@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode unshaded, shadows_disabled;
+render_mode unshaded, shadows_disabled, cull_disabled;
 
 uniform sampler2D albedo : source_color, hint_default_white, filter_nearest, repeat_disable;
 

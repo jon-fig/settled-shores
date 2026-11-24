@@ -23,8 +23,8 @@ func _capture() -> void:
 	arm.play_swing()
 	arm._process(Viewmodel.IMPACT_TIME)
 	await _save("punch")
-	bag.add("wooden_axe")
-	bag.equip("wooden_axe")
+	bag.add("stone_axe")
+	bag.equip("stone_axe")
 	var eye := player.camera.global_position
 	if tool.work.begin(world, bag, eye, cell) != "":
 		quit(1)
@@ -40,9 +40,14 @@ func _capture() -> void:
 		quit(1)
 		return
 	var landing: Vector3i = world.drops.keys()[0]
-	var pile: MeshInstance3D = world.drops[landing]
+	var pile: Sprite3D = world.drops[landing]
 	while pile.scale.x < 0.99:
 		await process_frame
+	paused = true
+	for index in range(3):
+		world.spawn_drop(landing + Vector3i(index - 1, 0, -1), ["water", "food", "stone"][index])
+	paused = false
+	await create_timer(0.22).timeout
 	paused = true
 	await _save("drop")
 	world.collect_near(Vector3(landing), bag)
@@ -63,6 +68,10 @@ func _capture() -> void:
 		tool._use_active_item()
 		arm._process(Viewmodel.IMPACT_TIME)
 		await _save(id)
+	bag.add("stone_pickaxe")
+	bag.equip("stone_pickaxe")
+	arm._process(Viewmodel.EQUIP_TIME)
+	await _save("pickaxe")
 	var workers: Array = main.npc_manager.npcs
 	main.hud.hide()
 	arm.hide()
@@ -71,7 +80,7 @@ func _capture() -> void:
 		var npc: Villager = workers[index]
 		npc.position = player.position + Vector3(-0.8 + index * 1.6, 0, -3)
 		npc.look_at(Vector3(player.position.x, npc.position.y, player.position.z))
-		npc.model.show_tool(["wooden_axe", "wooden_pickaxe"][index])
+		npc.model.show_tool(["stone_axe", "stone_pickaxe"][index])
 		npc.model.animate(0.13, false, 0, ["wood", "stone"][index])
 	await _save("villagers")
 	quit()

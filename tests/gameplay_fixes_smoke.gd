@@ -10,12 +10,12 @@ func run(tf: TestFramework, main: Node) -> void:
 	var world: VoxelWorld = main.world
 	var hud: Hud = main.hud
 	var bag := player.survival.inventory
-	bag.add("wooden_axe")
-	var axe_slot := _item_slot(bag, "wooden_axe")
+	bag.add("stone_axe")
+	var axe_slot := _item_slot(bag, "stone_axe")
 	_press_key(tree, KEY_1 + axe_slot)
 	await tree.process_frame
 	await tree.process_frame
-	tf.equal(bag.equipped, "wooden_axe", "number key equips the axe")
+	tf.equal(bag.equipped, "stone_axe", "number key equips the axe")
 	tf.check(player.viewmodel._held != null and player.viewmodel._held.visible, "equipped axe is rendered")
 	_check_work_poses(tf, player)
 	for item: String in ["food", "water"]:
@@ -147,8 +147,8 @@ func _check_work_poses(tf: TestFramework, player: Player) -> void:
 	var arm := player.viewmodel
 	var work := player.building_tool.work
 	var bag := player.survival.inventory
-	bag.add("wooden_pickaxe")
-	for id: String in ["wooden_axe", "wooden_pickaxe", ""]:
+	bag.add("stone_pickaxe")
+	for id: String in ["stone_axe", "stone_pickaxe", ""]:
 		bag.equip(id)
 		work.tool = bag.equipped
 		work.duration = 2.0
@@ -175,8 +175,8 @@ func _check_work_poses(tf: TestFramework, player: Player) -> void:
 		arm._process(Viewmodel.SWING_DURATION)
 		arm._process(0.016)
 		tf.check(arm.stance not in ["mine", "chop", "punch"], "completed recovery releases the pose")
-	bag.equip("wooden_axe")
-	bag.remove("wooden_pickaxe", 1)
+	bag.equip("stone_axe")
+	bag.remove("stone_pickaxe", 1)
 
 func _render_occlusion(tf: TestFramework, tree: SceneTree) -> void:
 	var viewport := SubViewport.new()
@@ -190,7 +190,7 @@ func _render_occlusion(tf: TestFramework, tree: SceneTree) -> void:
 	viewport.add_child(camera)
 	var arm := Viewmodel.new()
 	camera.add_child(arm)
-	arm._show_tool("wooden_axe")
+	arm._show_tool("stone_axe")
 	arm.set_process(false)
 
 	var wall := MeshInstance3D.new()

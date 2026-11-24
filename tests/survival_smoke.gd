@@ -286,7 +286,7 @@ func _inventory_and_input() -> void:
 
 func _villager_work() -> void:
 	tf.begin_suite("Villager work on generated terrain")
-	var npc: Villager = main.npc_manager.get_by_id("villager_2")
+	var npc: Villager = main.npc_manager.get_by_id("vlg_2")
 	for other: Villager in main.npc_manager.npcs.duplicate():
 		if npc != other:
 			main.npc_manager.remove_npc(other.npc_id)
@@ -302,33 +302,33 @@ func _villager_work() -> void:
 	world.set_block(protected, Blocks.WOOD, true)
 	world.set_block(resource, Blocks.WOOD)
 	var before := npc.survival.inventory.count("log")
-	npc.survival.inventory.add("wooden_axe")
+	npc.survival.inventory.add("stone_axe")
 	var saw_axe := false
 	npc.tasks.submit(npc, {"action":"gather","resource":"wood"})
 	for _i in range(600):
 		await tree.physics_frame
-		saw_axe = saw_axe or npc.model.shown_tool == "wooden_axe"
+		saw_axe = saw_axe or npc.model.shown_tool == "stone_axe"
 		if npc.tasks.current.is_empty():
 			break
 	tf.equal(npc.tasks.last_result.get("status"), "completed", "one intention navigates and harvests under real physics")
 	tf.check(npc.position.distance_to(start) > 1.0, "NPC physically travelled to work")
 	tf.equal(npc.survival.inventory.count("log"), before + 1, "NPC received exactly the committed resource")
 	tf.equal(world.get_block(resource), Blocks.AIR, "NPC removed the target from generated terrain")
-	tf.check(saw_axe, "working villager displays the wooden axe")
+	tf.check(saw_axe, "working villager displays the stone axe")
 	tf.equal(world.get_block(protected), Blocks.WOOD, "NPC left the closer built log intact")
 	var bag := npc.survival.inventory
-	bag.add("wooden_pickaxe")
+	bag.add("stone_pickaxe")
 	var saw_pick := false
 	npc.tasks.submit(npc, {"action":"gather","resource":"stone"})
 	for _i in range(600):
 		await tree.physics_frame
-		saw_pick = saw_pick or npc.model.shown_tool == "wooden_pickaxe"
+		saw_pick = saw_pick or npc.model.shown_tool == "stone_pickaxe"
 		if npc.tasks.current.is_empty():
 			break
 	tf.check(npc.tasks.last_result.get("status") == "completed" and bag.count("stone") > 0, "Milo discovers and mines exposed spring stone with a pickaxe")
 	var mining_diagnostics: Dictionary = npc.tasks.last_result.get("diagnostics", {})
 	tf.check(mining_diagnostics.has("search_origin") and mining_diagnostics.has("path_probes") and mining_diagnostics.has("resource_probes"), "successful mining reports search origin and bounded probe counts")
-	tf.check(saw_pick, "working villager switches to the wooden pickaxe")
+	tf.check(saw_pick, "working villager switches to the stone pickaxe")
 	npc.survival.needs.hydration = 5.0
 	for _i in range(600):
 		await tree.physics_frame

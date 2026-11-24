@@ -68,9 +68,17 @@ func _chat_input() -> void:
 		_tf.equal(speech.text, "Hello village", "chat event preserves the message")
 	var feed: PackedStringArray = _main.hud.get_notification_texts()
 	_tf.check(feed.has('Player: "Hello village"'), "chat appears in the activity feed")
-	_tf.check(_main.hud.get_chat_confirmation_text() == "You: Hello village", "a local chat confirmation is shown")
+	_tf.check(not feed.has("You: Hello village"), "sending does not create a redundant chat confirmation")
 	_tf.check(_main.speech_bubbles.has_bubble(SocialPipeline.PLAYER_ID), "player speech reaches the bubble layer")
 	_tf.equal(_main.speech_bubbles.get_bubble_text(SocialPipeline.PLAYER_ID), "Hello village", "player bubble carries the message")
+	for npc: Villager in _manager.npcs:
+		var awake := npc.model.get_node("Head/OpenEyes") as MeshInstance3D
+		var asleep := npc.model.get_node("Head/ClosedEyes") as MeshInstance3D
+		_tf.check(awake.visible and not asleep.visible, "%s starts with eyes open" % npc.display_name)
+		npc.model.set_sleeping_indicator(true)
+		_tf.check(asleep.visible and not awake.visible, "%s closes eyes while asleep" % npc.display_name)
+		npc.model.set_sleeping_indicator(false)
+		_tf.check(awake.visible and not asleep.visible, "%s reopens eyes on waking" % npc.display_name)
 
 	# Escape cancels without opening the pause menu.
 	_main._unhandled_input(_action("chat"))

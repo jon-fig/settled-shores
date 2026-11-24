@@ -208,8 +208,8 @@ func _definition_tests(tf: TestFramework) -> void:
 	tf.check(villager.model.get_node_or_null("Torso") != null, "model has a torso")
 	tf.check(villager.model.get_node_or_null("LeftArm") != null, "model has arms")
 	tf.check(villager.model.get_node_or_null("RightLeg") != null, "model has legs")
-	var boot := villager.model.get_node("RightLeg/Boot") as MeshInstance3D
-	tf.check(boot.position.z < 0.0, "the boot toe points toward the villager's face")
+	var boot := villager.model.get_node("RightLeg/TrouserAndBoot") as MeshInstance3D
+	tf.check(boot.get_aabb().get_center().z < 0.0, "the boot toe points toward the villager's face")
 	tf.check(villager.model.get_node_or_null("NameLabel") != null, "model has a name label")
 	var collision := villager.get_node_or_null("Collision") as CollisionShape3D
 	tf.check(collision != null and collision.shape is CapsuleShape3D, "villager has a capsule collider")
@@ -228,10 +228,10 @@ func _definition_tests(tf: TestFramework) -> void:
 			PlayerSafety.is_safe_standing_position(world, npc.position, NPC_BODY_SIZE),
 			"%s spawns in a safe standing position" % npc.display_name
 		)
-	tf.check(manager.get_by_id("villager_1") != null, "manager looks up villagers by id")
+	tf.check(manager.get_by_id("vlg_1") != null, "manager looks up villagers by id")
 	tf.check(manager.find_nearest(world.spawn_position, 8.0) != null, "manager finds the nearest villager")
 	tf.check(manager.find_nearest(world.spawn_position, 0.1) == null, "interaction range is respected")
-	tf.check(manager.info_report("villager_1").contains("Path:"), "npc info reports navigation data")
+	tf.check(manager.info_report("vlg_1").contains("Path:"), "npc info reports navigation data")
 	tf.check(manager.list_report().contains("Ada"), "npc list includes names")
 
 	var extra: Dictionary = manager.spawn_extra(world.spawn_position)
@@ -242,7 +242,7 @@ func _definition_tests(tf: TestFramework) -> void:
 
 	manager.max_npcs = 4
 	tf.check(not bool(manager.spawn_extra(world.spawn_position)["ok"]), "the NPC limit is enforced")
-	tf.check(manager.remove_npc("villager_1"), "villagers can be removed")
+	tf.check(manager.remove_npc("vlg_1"), "villagers can be removed")
 	tf.check(manager.get_count() == 3, "removal updates the registry")
 	manager.clear_npcs()
 	tf.equal(manager.get_count(), 0, "clear removes every villager")
@@ -513,7 +513,7 @@ func _npc_persistence_tests(tf: TestFramework) -> void:
 		reloaded.setup(saved_world)
 		reloaded.apply_save_array(saved_npcs)
 		tf.equal(reloaded.get_count(), 3, "villagers spawn after a save load")
-		tf.check(reloaded.get_by_id("villager_2") != null, "restored ids are stable")
+		tf.check(reloaded.get_by_id("vlg_2") != null, "restored ids are stable")
 		reloaded.free()
 		saved_world.free()
 
@@ -551,7 +551,7 @@ func _dialogue_tests(tf: TestFramework) -> void:
 	var closed_count := [0]
 	ui.closed.connect(func() -> void: closed_count[0] += 1)
 
-	ui.open("villager_1", "Ada", "The hills are quiet today.")
+	ui.open("vlg_1", "Ada", "The hills are quiet today.")
 	tf.check(ui.is_open, "dialogue opens")
 	tf.check(ui.visible, "dialogue panel is visible")
 	tf.equal(ui.speaker_name, "Ada", "dialogue shows the villager name")

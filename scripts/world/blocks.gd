@@ -27,6 +27,7 @@ const SPRING := 13
 const CRAFTING_TABLE := 14
 const SAND := 15
 const GRAVEL := 16
+const LOOSE_STONE := 17
 
 ## Block ids the player can select in the hotbar, in hotbar order.
 const PLACEABLE := [GRASS, DIRT, STONE, WOOD, LEAVES, PLANKS, COBBLESTONE, SAND, GRAVEL]
@@ -66,6 +67,7 @@ static func face_uv_rect(id: int, normal: Vector3i, alternate := false) -> Rect2
 	return Rect2(origin / 128.0, Vector2.ONE * (16.0 / 128.0))
 
 const DEFINITIONS := {
+	LOOSE_STONE: {"id": LOOSE_STONE, "name": "Loose stone", "solid": false, "opaque": false, "placeable": false, "decoration": true, "color": Color.GRAY},
 	CRAFTING_TABLE: {
 		"id": CRAFTING_TABLE, "name": "Crafting Table", "solid": true, "opaque": true,
 		"placeable": true, "color": Color(0.48, 0.26, 0.13),

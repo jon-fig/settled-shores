@@ -11,11 +11,39 @@ func run(tf: TestFramework) -> void:
 	world.set_block(Vector3i(4, 40, 4), Blocks.COBBLESTONE)
 	world.set_block(Vector3i(20, 40, 4), Blocks.PLANKS) # chunk (1,0)
 
+	var replica := VoxelWorld.new()
+	replica.generate(2026, 2, 2)
+	var origin := Vector3i(world.spawn_position.floor())
+	var deposit := Vector3i(-1,-1,-1)
+	for offset: Vector2i in WorldGenerator.DIRS_4:
+		for distance in range(4, 8):
+			for y in range(origin.y - 3, origin.y + 4):
+				var cell := Vector3i(origin.x + offset.x * distance, y, origin.z + offset.y * distance)
+				if world.get_block(cell) == Blocks.LOOSE_STONE:
+					deposit = cell
+	tf.equal(replica.get_block(deposit), Blocks.LOOSE_STONE, "same seed reproduces the spawn deposit")
+	replica.free()
+	tf.check(deposit.x >= 0, "spawn clearing contains loose stone")
+	if deposit.x >= 0:
+		tf.equal(world.get_block(deposit + Vector3i.DOWN), Blocks.STONE, "deposit has solid stone support")
+		tf.check(VoxelNavigation.find_path(world, origin, deposit).ok, "spawn deposit has a walkable route")
+		var eye := Vector3(deposit) + Vector3(0.5, 1.35, 0.5)
+		var gather := HarvestAction.new()
+		var bag := Inventory.new()
+		tf.equal(gather.begin(world, bag, eye, deposit), "", "player gathers stone bare-handed")
+		tf.equal(gather.advance(world, bag, eye, 1.0, true).status, "completed", "player finishes deposit harvest")
+		world.collect_near(Vector3(deposit), bag)
+		tf.equal(bag.count("stone"), 3, "deposit drops three collectible stone")
+		tf.check(gather.begin(world, bag, eye, deposit) != "", "depleted deposit cannot be gathered twice")
+	var modified_count := 0
+	for chunk: Chunk in world.chunks.values():
+		if chunk.modified:
+			modified_count += 1
 	var payload := world.to_save_data(Vector3(4.5, 41.0, 4.5), Vector2(0.5, -0.2))
-	tf.equal(payload.generation_version, 3, "new saves record the terrain generation version")
+	tf.equal(payload.generation_version, 4, "new saves record the terrain generation version")
 	tf.equal(SaveManager.write_payload(payload, path), "", "save file written")
 	tf.check(FileAccess.file_exists(path), "save file exists on disk")
-	tf.equal((payload["chunks"] as Dictionary).size(), 2, "only modified chunks are stored")
+	tf.equal((payload["chunks"] as Dictionary).size(), modified_count, "only modified chunks are stored")
 
 	var loaded := SaveManager.load_file(path)
 	tf.check(loaded["ok"], "save file loads (error: %s)" % String(loaded["error"]))
@@ -23,6 +51,8 @@ func run(tf: TestFramework) -> void:
 		var world_loaded := VoxelWorld.new()
 		var apply_error: String = world_loaded.apply_save_data(loaded["data"])
 		tf.equal(apply_error, "", "save data applies cleanly")
+		if deposit.x >= 0:
+			tf.equal(world_loaded.get_block(deposit), Blocks.AIR, "depleted deposit stays depleted after reload")
 		tf.equal(world_loaded.world_seed, 2026, "seed restored")
 		tf.equal(world_loaded.get_block(Vector3i(4, 40, 4)), Blocks.COBBLESTONE, "first edit restored")
 		tf.equal(world_loaded.get_block(Vector3i(20, 40, 4)), Blocks.PLANKS, "second chunk edit restored")

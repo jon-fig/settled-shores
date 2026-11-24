@@ -68,7 +68,7 @@ func spawn_default_villagers() -> void:
 func spawn_villager(entry: Dictionary, near_position: Vector3) -> Villager:
 	return _spawn_entry(entry, near_position)
 
-## Console-friendly spawn: picks an unused name and a generated appearance.
+## Console-friendly spawn fills the first vacant extra identity.
 ## Returns {ok, villager, error}.
 func spawn_extra(near_position: Vector3) -> Dictionary:
 	if world == null:
@@ -78,9 +78,13 @@ func spawn_extra(near_position: Vector3) -> Dictionary:
 			"ok": false, "villager": null,
 			"error": "villager limit reached (%d)" % max_npcs,
 		}
-	var index := _next_id
+	var index := 4
+	while index <= 8 and get_by_id("vlg_%d" % index) != null:
+		index += 1
+	if index > 8:
+		return {"ok": false, "villager": null, "error": "all five extra identities are present"}
 	var entry := {
-		"id": "",
+		"id": "vlg_%d" % index,
 		"name": NpcDefinition.extra_name(index - 1),
 		"appearance": NpcDefinition.random_appearance(index * 37 + world.world_seed),
 		"greeting": "Hello. I just arrived; the paths here take some getting used to.",
@@ -98,13 +102,15 @@ func _spawn_entry(entry: Dictionary, near_position: Vector3) -> Villager:
 	if not is_finite(spot.x):
 		return null
 
-	var preferred := String(entry.get("id", "")).strip_edges()
+	var preferred := NpcDefinition.canonical_id(String(entry.get("id", "")).strip_edges())
 	var npc_id := _unique_id(preferred if preferred != "" else _allocate_id())
 	var name_value := String(entry.get("name", "Villager")).strip_edges()
+	if npc_id == "vlg_8" and name_value == "Fern":
+		name_value = "Leo"
 	if name_value.is_empty():
 		name_value = "Villager"
 	var appearance := NpcDefinition.sanitize_appearance(entry.get("appearance", {}))
-	var seed_value := absi(hash(npc_id)) ^ int(world.world_seed)
+	var seed_value := absi(hash(NpcDefinition.seed_id(npc_id))) ^ int(world.world_seed)
 
 	var villager: Villager = VILLAGER_SCENE.instantiate()
 	villager.name = "Villager_" + npc_id
@@ -130,6 +136,7 @@ func _spawn_entry(entry: Dictionary, near_position: Vector3) -> Villager:
 	villager.path_failed.connect(_on_villager_path_failed)
 	villager.tasks.started.connect(_on_villager_task_started.bind(villager))
 	villager.tasks.finished.connect(_on_villager_task_finished.bind(villager))
+	villager.tasks.rest.sleeping_changed.connect(_on_villager_sleeping_changed.bind(villager))
 	npcs.append(villager)
 	villager.set_debug_visible(debug_enabled)
 	npc_spawned.emit(npc_id)
@@ -167,7 +174,7 @@ func _is_clear_of_npcs(spot: Vector3) -> bool:
 	return true
 
 func _allocate_id() -> String:
-	var npc_id := "villager_%d" % _next_id
+	var npc_id := "vlg_%d" % _next_id
 	_next_id += 1
 	return npc_id
 
@@ -175,7 +182,7 @@ func _unique_id(preferred: String) -> String:
 	if preferred in ["", SocialPipeline.PLAYER_ID] or get_by_id(preferred) != null:
 		return _allocate_id()
 	var parts := preferred.split("_")
-	if parts.size() == 2 and parts[0] == "villager" and parts[1].is_valid_int():
+	if parts.size() == 2 and parts[0] == "vlg" and parts[1].is_valid_int():
 		_next_id = maxi(_next_id, int(parts[1]) + 1)
 	return preferred
 
@@ -184,6 +191,7 @@ func _unique_id(preferred: String) -> String:
 # ---------------------------------------------------------------------------
 
 func get_by_id(npc_id: String) -> Villager:
+	npc_id = NpcDefinition.canonical_id(npc_id)
 	for villager: Villager in npcs:
 		if is_instance_valid(villager) and villager.npc_id == npc_id:
 			return villager
@@ -205,6 +213,7 @@ func get_count() -> int:
 	return npcs.size()
 
 func remove_npc(npc_id: String) -> bool:
+	npc_id = NpcDefinition.canonical_id(npc_id)
 	var villager := get_by_id(npc_id)
 	if villager == null:
 		return false
@@ -256,6 +265,8 @@ func speech_actor(actor_id: String) -> Node3D:
 ## Validated public speech API. Returns {ok, error, event, heard_by}. Speech is
 ## data only and never changes the speaker's task or movement.
 func speak(actor_id: String, text: Variant, target_id := "") -> Dictionary:
+	actor_id = NpcDefinition.canonical_id(actor_id)
+	target_id = NpcDefinition.canonical_id(target_id)
 	return social.speak(actor_id, text, target_id)
 
 ## The only path through which a planner may respond, suspend or resume.
@@ -270,6 +281,13 @@ func _on_villager_task_started(task: Dictionary, villager: Villager) -> void:
 
 func _on_villager_task_finished(result: Dictionary, villager: Villager) -> void:
 	social.publish_task_finished(villager, result)
+
+func _on_villager_sleeping_changed(sleeping: bool, villager: Villager) -> void:
+	if villager == null or not is_instance_valid(villager):
+		return
+	var activity := "sleeping" if sleeping else "awake"
+	var message := "%s went to sleep." % villager.display_name if sleeping else "%s woke up." % villager.display_name
+	events.publish(WorldEvent.TYPE_STATUS, villager.npc_id, "", message, 0.5, {"status": activity})
 
 # ---------------------------------------------------------------------------
 # Persistence

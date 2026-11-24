@@ -1,75 +1,24 @@
 class_name VillagerModel
 extends Node3D
-## Rigid pixel-skinned limbs. Local -Z is the face, chest, and toe direction.
-
-const SkinMesh := preload("res://scripts/core/skin_mesh.gd")
+## Rigid faceted villagers. Local -Z faces forward.
+const Geometry := preload("res://scripts/npc/humanoid_geometry.gd")
+const Appearance := preload("res://scripts/npc/villager_appearance.gd")
 const ToolModel := preload("res://scripts/player/tool_model.gd")
-const SKINS: Image = preload("res://assets/characters/villagers.png")
-const SKIN_SIZE := Vector2i(64, 64)
-const BODY_HEIGHT := 1.6
 const HIP_HEIGHT := 0.575
 const SHOULDER_HEIGHT := 1.109
 const NECK_HEIGHT := 1.135
 const STEP_LENGTH := 0.55
-## A work stroke takes 0.36 seconds; the existing stroke envelope drives the
-## arm and shoulder through wind-up, impact, and recovery.
 const WORK_PERIOD := 0.36
 const GESTURE_TIME := 0.70
-## Editable source swatches run shadow to highlight. Trim and eye colors are fixed.
-const SWATCHES := {
-	"skin": [0xa26f55, 0xc38d67, 0xe3b287, 0xf5cb9b],
-	"hair": [0x2d2223, 0x43302b, 0x5c4333, 0x77583f],
-	"shirt": [0x3e5269, 0x516b86, 0x6483a1, 0x86a0b3],
-	"pants": [0x363d4c, 0x444d59, 0x525e68, 0x65727a],
-	"shoes": [0x282729, 0x353136, 0x453d3b, 0x645449],
-}
-## Back-of-head panels, painted per actor from the hair palette. The template
-## pattern read as a face from behind, which made villagers look like they were
-## walking backwards; these keep the hair fall plain and give each style one
-## readable detail. Indices run darkest to lightest hair.
-const BACK_HAIR := [
-	[ # Ada: a single braid line down the centre
-		[2, 2, 2, 3, 3, 2, 2, 2],
-		[1, 2, 2, 3, 2, 2, 1, 2],
-		[1, 1, 2, 3, 2, 1, 1, 2],
-		[1, 1, 2, 3, 2, 1, 1, 1],
-		[1, 1, 2, 3, 2, 1, 1, 1],
-		[1, 1, 2, 2, 2, 1, 1, 1],
-		[0, 1, 1, 2, 1, 1, 1, 0],
-		[0, 0, 1, 1, 1, 0, 0, 0],
-	],
-	[ # Milo: short hair with a tuft on one side
-		[2, 2, 2, 2, 2, 2, 2, 2],
-		[2, 2, 2, 2, 3, 2, 2, 2],
-		[1, 2, 2, 2, 2, 2, 2, 2],
-		[1, 1, 2, 2, 2, 2, 1, 2],
-		[1, 1, 1, 2, 2, 1, 1, 1],
-		[1, 1, 1, 1, 1, 1, 1, 1],
-		[0, 1, 1, 1, 1, 1, 1, 0],
-		[0, 0, 0, 1, 1, 0, 0, 0],
-	],
-	[ # Tess: a hair-tie band below the bun
-		[2, 2, 2, 2, 2, 2, 2, 2],
-		[1, 2, 2, 2, 2, 2, 2, 2],
-		[1, 1, 2, 2, 2, 2, 1, 2],
-		[1, 1, 1, 2, 2, 1, 1, 1],
-		[1, 1, 1, 2, 2, 1, 1, 1],
-		[1, 2, 3, 3, 3, 2, 1, 1],
-		[1, 1, 1, 2, 2, 1, 1, 1],
-		[0, 0, 1, 1, 1, 0, 0, 0],
-	],
-]
 
-var _skin := StandardMaterial3D.new()
-var _appearance: Dictionary = {}
-var _style := -1
+var _parts: Array[MeshInstance3D] = []
+var _look: Dictionary
 var _leg_left: Node3D
 var _leg_right: Node3D
 var _arm_left: Node3D
 var _arm_right: Node3D
 var _head: Node3D
-var _torso: MeshInstance3D
-var _detail: MeshInstance3D
+var _torso: Node3D
 var _shadow: MeshInstance3D
 var _name_label := Label3D.new()
 var _sleep_indicator := Label3D.new()
@@ -83,17 +32,12 @@ var tool: ToolModel
 var shown_tool := ""
 
 func _init() -> void:
-	_skin.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_skin.vertex_color_use_as_albedo = true
-	_skin.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	_leg_left = _make_leg("LeftLeg", -0.12)
-	_leg_right = _make_leg("RightLeg", 0.12)
-	_torso = _part(self, "Torso", Vector3(0, 0.855, 0), Vector3(0.49, 0.56, 0.30), Vector3i(8, 11, 5), Vector2i(0, 16))
+	_leg_left = _pivot("LeftLeg", Vector3(-0.12, HIP_HEIGHT, 0))
+	_leg_right = _pivot("RightLeg", Vector3(0.12, HIP_HEIGHT, 0))
+	_torso = _pivot("Torso", Vector3(0, 0.855, 0))
 	_head = _pivot("Head", Vector3(0, NECK_HEIGHT, 0))
-	_part(_head, "HeadSkin", Vector3(0, 0.222, -0.007), Vector3(0.444, 0.444, 0.424), Vector3i(8, 8, 8), Vector2i.ZERO)
-	_arm_left = _make_arm("LeftArm", -0.343)
-	_arm_right = _make_arm("RightArm", 0.343)
-	_detail = _part(_head, "Accessory", Vector3.ZERO, Vector3(0.21, 0.235, 0.105), Vector3i(4, 5, 2), Vector2i(0, 40))
+	_arm_left = _pivot("LeftArm", Vector3(-0.265, SHOULDER_HEIGHT, 0))
+	_arm_right = _pivot("RightArm", Vector3(0.265, SHOULDER_HEIGHT, 0))
 	_shadow = _make_shadow()
 	_name_label.name = "NameLabel"
 	_name_label.position.y = 1.80
@@ -116,7 +60,7 @@ func _init() -> void:
 	_sleep_indicator.visibility_range_end = 22.0
 	_sleep_indicator.hide()
 	add_child(_sleep_indicator)
-	set_appearance({})
+	set_appearance({}, "vlg_1")
 
 func _pivot(node_name: String, at: Vector3) -> Node3D:
 	var pivot := Node3D.new()
@@ -124,27 +68,6 @@ func _pivot(node_name: String, at: Vector3) -> Node3D:
 	pivot.position = at
 	add_child(pivot)
 	return pivot
-
-func _part(parent: Node3D, node_name: String, at: Vector3, size: Vector3, pixels: Vector3i, uv: Vector2i) -> MeshInstance3D:
-	var part := MeshInstance3D.new()
-	part.name = node_name
-	part.position = at
-	part.mesh = SkinMesh.box(size, pixels, uv, SKIN_SIZE)
-	part.material_override = _skin
-	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(part)
-	return part
-
-func _make_leg(label: String, x: float) -> Node3D:
-	var leg := _pivot(label, Vector3(x, HIP_HEIGHT, 0))
-	_part(leg, "Trouser", Vector3(0, -0.247, 0), Vector3(0.216, 0.51, 0.214), Vector3i(4, 10, 4), Vector2i(32, 16))
-	_part(leg, "Boot", Vector3(0, -0.488, -0.041), Vector3(0.226, 0.16, 0.288), Vector3i(4, 3, 5), Vector2i(32, 32))
-	return leg
-
-func _make_arm(label: String, x: float) -> Node3D:
-	var arm := _pivot(label, Vector3(x, SHOULDER_HEIGHT, 0))
-	_part(arm, "SleeveAndHand", Vector3(0, -0.27, 0), Vector3(0.188, 0.54, 0.20), Vector3i(4, 11, 4), Vector2i(32, 0))
-	return arm
 
 func _make_shadow() -> MeshInstance3D:
 	var surface := QuadMesh.new()
@@ -165,82 +88,29 @@ func _make_shadow() -> MeshInstance3D:
 	return shadow
 
 func set_appearance(appearance: Dictionary, actor_id := "") -> void:
-	var colors := NpcDefinition.sanitize_appearance(appearance)
-	var style := posmod(actor_id.hash(), 3)
-	match actor_id:
-		"", "villager_1": style = 0
-		"villager_2": style = 1
-		"villager_3": style = 2
-	if _style == style and _appearance == colors:
+	var look := Appearance.get_look(actor_id, appearance)
+	if not _parts.is_empty() and _look == look:
 		return
-	_appearance = colors
-	_style = style
-	# The CPU-imported template stays intact. Each actor gets their saved palette.
-	var sheet := SKINS.get_region(Rect2i(Vector2i(style * SKIN_SIZE.x, 0), SKIN_SIZE))
-	var palette := {}
-	for role: String in SWATCHES:
-		var base := Color(colors[role])
-		var shades := [base.darkened(0.32), base.darkened(0.16), base, base.lightened(0.15)]
-		for i in range(4):
-			palette[(int(SWATCHES[role][i]) << 8) | 255] = shades[i]
-	for y in range(sheet.get_height()):
-		for x in range(sheet.get_width()):
-			var key := sheet.get_pixel(x, y).to_rgba32()
-			if palette.has(key):
-				sheet.set_pixel(x, y, palette[key])
-	var hair_shades := _shades(colors["hair"])
-	var leather_shades := _shades(colors["shoes"])
-	var shirt_shades := _shades(colors["shirt"])
-	_paint_back_hair(sheet, style, hair_shades)
-	_paint_accessory(sheet, style, hair_shades, leather_shades, shirt_shades)
-	_skin.albedo_texture = ImageTexture.create_from_image(sheet)
-	var parent := _torso if style == 1 else _head
-	if _detail.get_parent() != parent:
-		_detail.reparent(parent, false)
-	match style:
-		0: # Ada's plait falls past her collar
-			_detail.position = Vector3(-0.012, -0.060, 0.226)
-			_detail.scale = Vector3(0.50, 1.55, 1.0)
-		1: # Milo's cross-body field bag sits proud of his lower back
-			_detail.position = Vector3(-0.10, -0.145, 0.185)
-			_detail.scale = Vector3(1.35, 0.95, 1.2)
-		2: # Tess's bun sits high on her nape
-			_detail.position = Vector3(0.0, 0.165, 0.258)
-			_detail.scale = Vector3(1.35, 1.25, 1.4)
-
-static func _shades(base: Color) -> Array:
-	return [base.darkened(0.32), base.darkened(0.16), base, base.lightened(0.15)]
-
-## Repaints the back of the head after the palette swap so every actor keeps a
-## plain hair fall with one style detail of their own.
-func _paint_back_hair(sheet: Image, style: int, hair: Array) -> void:
-	var rows: Array = BACK_HAIR[style]
-	for y in range(8):
-		for x in range(8):
-			sheet.set_pixel(24 + x, 8 + y, hair[rows[y][x]])
-
-## Accessory swatch (origin 0,40): a solid piece with its own tie, coloured
-## from the actor's hair, or leather for Milo's bag.
-func _paint_accessory(sheet: Image, style: int, hair: Array, leather: Array, shirt: Array) -> void:
-	var shades: Array = leather if style == 1 else hair
-	for y in range(7):
-		for x in range(12):
-			var border := x == 0 or x == 11 or y == 0 or y == 6
-			sheet.set_pixel(x, 40 + y, shades[1] if border else shades[2])
-	if style == 0:
-		# Shirt-coloured tie at the top of the plait.
-		for x in range(2, 10):
-			sheet.set_pixel(x, 42, shirt[2])
-	elif style == 2:
-		# A darker band at the root of the bun so it separates from the hair.
-		for x in range(12):
-			sheet.set_pixel(x, 45, shades[1])
+	for part: MeshInstance3D in _parts:
+		part.free()
+	_look = look
+	_parts = Geometry.build(_torso, _head, [_arm_left, _arm_right], [_leg_left, _leg_right], look)
+	var width := float(look.get("build", 1.0))
+	_torso.scale.x = width
+	var height := float(look.get("height", 1.0))
+	_head.scale = Vector3.ONE * height
+	_torso.scale.y = height
+	_arm_left.position.x = -0.265 * width
+	_arm_right.position.x = 0.265 * width
+	set_sleeping_indicator(_sleep_indicator.visible)
 
 func set_name_text(value: String) -> void:
 	_name_label.text = value
 
 func set_sleeping_indicator(sleeping: bool) -> void:
 	_sleep_indicator.visible = sleeping
+	_head.get_node("OpenEyes").visible = not sleeping
+	_head.get_node("ClosedEyes").visible = sleeping
 	if sleeping:
 		_sleep_indicator.modulate.a = 1.0
 		_sleep_indicator.scale = Vector3.ONE
@@ -252,9 +122,9 @@ func show_tool(id: String) -> void:
 	if tool == null:
 		tool = ToolModel.new()
 		_arm_right.add_child(tool)
-		tool.position = Vector3(-0.012, -0.48, -0.035)
 		tool.rotation = Vector3(-1.21, 0.18, -0.26)
 		tool.scale = Vector3.ONE * 0.91
+	tool.position = Vector3(-0.012, -0.47, -0.028)
 	tool.equip(id)
 
 func on_task_finished(result: Dictionary) -> void:
@@ -281,7 +151,7 @@ func animate(delta: float, moving: bool, speed: float, activity := "", look_pitc
 		# A restrained pulse keeps the billboard above the reclining head without
 		# a per-NPC animation player or extra process loop.
 		var pulse := 0.5 + 0.5 * sin(_idle_time * 2.2)
-		_sleep_indicator.position = Vector3(0.04, 1.37, -0.59 - 0.045 * pulse)
+		_sleep_indicator.position = Vector3(0.04, 1.37, -0.80 - 0.045 * pulse)
 		_sleep_indicator.scale = Vector3.ONE * (0.98 + 0.06 * pulse)
 		_sleep_indicator.modulate.a = 0.82 + 0.18 * pulse
 	_shadow.visible = grounded
@@ -363,4 +233,8 @@ func animate(delta: float, moving: bool, speed: float, activity := "", look_pitc
 				_arm_left.rotation.x = 0.24
 				_arm_right.rotation.x = 0.24
 				_head.rotation.x = -0.16
-	_name_label.position.y = 1.35 if activity == "rest" else 1.80
+	var rise := (float(_look.get("height", 1.0)) - 1.0) * 0.6
+	_head.position.y += rise
+	_arm_left.position.y += rise * 0.6
+	_arm_right.position.y += rise * 0.6
+	_name_label.position.y = (1.35 if activity == "rest" else 1.80) + rise

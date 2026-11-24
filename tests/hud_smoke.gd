@@ -67,11 +67,11 @@ func _hud_state() -> void:
 	tf.check(not hud.is_loading_visible(), "loading overlay can be hidden")
 
 	var bag := player.survival.inventory
-	bag.add("wooden_axe")
+	bag.add("stone_axe")
 	entries = hud.get_hotbar_entries()
 	var axe_index := -1
 	for index in range(entries.size()):
-		if String(entries[index].item) == "wooden_axe":
+		if String(entries[index].item) == "stone_axe":
 			axe_index = index
 			break
 	tf.check(axe_index >= 0, "new tools appear on the survival hotbar")
@@ -80,10 +80,10 @@ func _hud_state() -> void:
 		key.physical_keycode = KEY_1 + axe_index
 		key.pressed = true
 		tree.root.push_input(key)
-		tf.equal(bag.equipped, "wooden_axe", "number keys equip a hotbar tool")
+		tf.equal(bag.equipped, "stone_axe", "number keys equip a hotbar tool")
 		entries = hud.get_hotbar_entries()
 		tf.check(bool(entries[axe_index].selected), "equipped hotbar slot is highlighted")
-	bag.remove("wooden_axe")
+	bag.remove("stone_axe")
 
 	player.set_survival_mode(false)
 	await tree.process_frame
@@ -104,7 +104,7 @@ func _social_activity() -> void:
 	tf.check(manager != null and manager.social != null, "session owns the social pipeline")
 	if manager == null or manager.social == null:
 		return
-	var ada: Villager = manager.get_by_id("villager_1")
+	var ada: Villager = manager.get_by_id("vlg_1")
 	tf.check(ada != null, "default speaker is available")
 	if ada == null:
 		return

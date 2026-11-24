@@ -8,8 +8,6 @@ const DEFINITIONS := {
 	"bed": {"cost": {"plank": 4, "stick": 2}, "yield": 1},
 	"plank": {"cost": {"log": 1}, "yield": 4},
 	"stick": {"cost": {"plank": 2}, "yield": 4},
-	"wooden_axe": {"cost": {"plank": 3, "stick": 2}, "yield": 1},
-	"wooden_pickaxe": {"cost": {"plank": 3, "stick": 2}, "yield": 1},
 	"stone_axe": {"cost": {"stone": 3, "stick": 2}, "yield": 1},
 	"stone_pickaxe": {"cost": {"stone": 3, "stick": 2}, "yield": 1},
 }

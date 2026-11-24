@@ -15,7 +15,7 @@ const SHOES_FALLBACK := "#2b2b2f"
 
 const DEFAULT_VILLAGERS := [
 	{
-		"id": "villager_1",
+		"id": "vlg_1",
 		"name": "Ada",
 		"appearance": {
 			"skin": "#e6b78c",
@@ -31,7 +31,7 @@ const DEFAULT_VILLAGERS := [
 		],
 	},
 	{
-		"id": "villager_2",
+		"id": "vlg_2",
 		"name": "Milo",
 		"appearance": {
 			"skin": "#c98d63",
@@ -47,7 +47,7 @@ const DEFAULT_VILLAGERS := [
 		],
 	},
 	{
-		"id": "villager_3",
+		"id": "vlg_3",
 		"name": "Tess",
 		"appearance": {
 			"skin": "#f0c9a6",
@@ -65,7 +65,7 @@ const DEFAULT_VILLAGERS := [
 ]
 
 ## Extra names used by `npc_spawn` after the three named villagers.
-const EXTRA_NAMES := ["Nia", "Rook", "Pip", "Juno", "Bram", "Ivy", "Sol", "Fern"]
+const EXTRA_NAMES := ["Nia", "Rook", "Pip", "Juno", "Bram", "Ivy", "Sol", "Leo"]
 
 const SHIRT_PALETTE := [
 	"#b8544a", "#4f7b57", "#8a6bb0", "#3f7f9e", "#c08a3e", "#9e5b7d",
@@ -134,3 +134,14 @@ static func to_hex(appearance: Dictionary) -> Dictionary:
 		else:
 			result[key] = String(value)
 	return result
+
+static func canonical_id(id: String) -> String:
+	var suffix := id.trim_prefix("villager_")
+	if suffix != id and suffix.is_valid_int() and int(suffix) > 0:
+		return "vlg_%d" % int(suffix)
+	return id
+
+## Preserve seeded behavior for existing numeric identities.
+static func seed_id(id: String) -> String:
+	var suffix := id.trim_prefix("vlg_")
+	return "villager_" + suffix if suffix != id and suffix.is_valid_int() else id

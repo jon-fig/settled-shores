@@ -31,7 +31,7 @@ const SPAWN_CLEAR_RADIUS := 9.0
 ## Trunks are kept at least this far apart (Chebyshev) so neighbouring canopies
 ## cannot merge into sealed one-block gaps.
 const MIN_TREE_SPACING := 5
-const GENERATION_VERSION := 3
+const GENERATION_VERSION := 4
 
 ## Optional phase timings for the diagnostics/benchmark scripts. Off by default
 ## so ordinary generation pays only a handful of clock reads.
@@ -119,6 +119,8 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 		_scatter_vegetation(chunks, heights, width, depth, center_x, center_z, world_seed, water_columns)
 	else:
 		_scatter_vegetation_legacy(chunks, heights, width, depth, center_x, center_z, world_seed)
+	if version >= 4:
+		_place_deposits(chunks, heights, width, depth, world_seed)
 	now_us = Time.get_ticks_usec()
 	timings["vegetation_us"] = now_us - phase_us
 	timings["total_us"] = now_us - started_us
@@ -131,6 +133,27 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	var spawn_z := depth / 2
 	var spawn_height := heights[spawn_z * width + spawn_x]
 	return Vector3(float(spawn_x) + 0.5, float(spawn_height) + 1.0, float(spawn_z) + 0.5)
+
+## Seed a small exposed seam near spawn, then scatter clusters on outcrops.
+static func _place_deposits(chunks: Dictionary, heights: PackedInt32Array, width: int, depth: int, seed: int) -> void:
+	var center := Vector2i(width / 2, depth / 2)
+	var start := int(_hash01(center.x, center.y, seed) * 4) % 4
+	var placed := 0
+	for i in range(16):
+		var radius := 7 - floori(i / 4.0)
+		var pos := center + Vector2i(DIRS_4[(start + i) % 4]) * radius
+		var y := heights[pos.y * width + pos.x]
+		if _get_block(chunks, pos.x, y, pos.y) == Blocks.GRASS and _get_block(chunks, pos.x, y + 1, pos.y) == Blocks.AIR:
+			_set_block(chunks, pos.x, y, pos.y, Blocks.STONE)
+			_set_block(chunks, pos.x, y + 1, pos.y, Blocks.LOOSE_STONE)
+			placed += 1
+			if placed == 2:
+				break
+	for z in range(1, depth - 1):
+		for x in range(1, width - 1):
+			var y := heights[z * width + x] + 1
+			if _get_block(chunks, x, y, z) == Blocks.STONE and _get_block(chunks, x, y + 1, z) == Blocks.AIR and _hash01(x, z, seed + 89) < 0.3:
+				_set_block(chunks, x, y + 1, z, Blocks.LOOSE_STONE)
 
 ## Seeded shallow basins. Candidate centers are spaced widely enough to avoid
 ## puddles; each bowl is carved below its surrounding terrain and receives a

@@ -21,9 +21,11 @@ func update(npc: Node, delta: float) -> void:
 		var request := {}
 		if bag.count("food") < 2:
 			request = {"action": "gather", "resource": "food"}
-		elif bag.count("wooden_pickaxe") == 0 and bag.count("stone_pickaxe") == 0:
-			if bag.count("plank") >= 3 and bag.count("stick") >= 2:
-				request = {"action": "craft", "recipe": "wooden_pickaxe"}
+		elif bag.count("stone_pickaxe") == 0:
+			if bag.count("stick") >= 2 and bag.count("stone") < 3:
+				request = {"action": "gather", "resource": "stone"}
+			elif bag.count("stick") >= 2:
+				request = {"action": "craft", "recipe": "stone_pickaxe"}
 			elif bag.count("stick") < 2 and bag.count("plank") >= 2:
 				request = {"action": "craft", "recipe": "stick"}
 			elif bag.count("log") > 0:

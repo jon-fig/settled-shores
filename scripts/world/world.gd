@@ -212,7 +212,7 @@ func generate(
 
 const DROP_LIMIT := 256
 var drops := {}
-var _drop_meshes := {}
+const PickupArt := preload("res://scripts/player/tool_model.gd")
 
 func drop_landing(cell: Vector3i, item: String) -> Vector3i:
 	while cell.y > 0 and get_block(cell + Vector3i.DOWN) == Blocks.AIR:
@@ -232,15 +232,13 @@ func spawn_drop(cell: Vector3i, id: String, count := 1) -> void:
 		var existing: Node = drops[cell]
 		existing.set_meta("count", int(existing.get_meta("count")) + count)
 		return
-	var node := MeshInstance3D.new()
-	if not _drop_meshes.has(id):
-		var cube := BoxMesh.new()
-		cube.size = Vector3.ONE * 0.28
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color("#397d73") if id == "bed" else (Blocks.get_color(Items.placeable_block(id)) if id != "food" else Color.DARK_RED)
-		cube.material = mat
-		_drop_meshes[id] = cube
-	node.mesh = _drop_meshes[id]
+	var node := Sprite3D.new()
+	node.texture = PickupArt.icon(id)
+	node.pixel_size = 0.0075
+	node.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	node.shaded = false
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.offset.y = 10
 	node.position = Vector3(cell) + Vector3(0.5, 0.22, 0.5)
 	node.set_meta("item", id)
 	node.set_meta("count", count)
@@ -248,6 +246,9 @@ func spawn_drop(cell: Vector3i, id: String, count := 1) -> void:
 	drops[cell] = node
 	if not is_inside_tree():
 		return
+	var bob := node.create_tween().set_loops().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	bob.tween_property(node, "offset:y", 17.0, 0.8)
+	bob.tween_property(node, "offset:y", 10.0, 0.8)
 	node.scale = Vector3.ONE * 0.1
 	node.create_tween().tween_property(node, "scale", Vector3.ONE, 0.15)
 
@@ -262,7 +263,7 @@ func collect_near(feet: Vector3, bag: Inventory) -> void:
 		for z in range(-1, 2):
 			for y in range(-1, 3):
 				var cell := origin + Vector3i(x, y, z)
-				var node: MeshInstance3D = drops.get(cell)
+				var node: Sprite3D = drops.get(cell)
 				if node == null or node.scale.x < 0.99 or node.position.distance_to(feet + Vector3.UP * 0.6) > 1.55:
 					continue
 				var id: String = node.get_meta("item")

@@ -8,8 +8,6 @@ const DEFINITIONS := {
 	"plank": {"name": "Plank", "block": Blocks.PLANKS, "category": "material", "stack": 32},
 	"stick": {"name": "Stick", "category": "material", "stack": 32},
 	"stone": {"name": "Stone", "block": Blocks.STONE, "category": "material", "stack": 16},
-	"wooden_axe": {"name": "Wooden axe", "category": "tool", "stack": 1, "kind": "axe", "speed": 2.0},
-	"wooden_pickaxe": {"name": "Wooden pickaxe", "category": "tool", "stack": 1, "kind": "pickaxe", "speed": 1.0},
 	"stone_axe": {"name": "Stone axe", "category": "tool", "stack": 1, "kind": "axe", "speed": 3.0},
 	"stone_pickaxe": {"name": "Stone pickaxe", "category": "tool", "stack": 1, "kind": "pickaxe", "speed": 1.8},
 	"food": {"name": "Wild berries", "category": "food", "stack": 12, "recovery": 45.0},
@@ -28,6 +26,7 @@ const DEFINITIONS := {
 const HARVEST := {
 	Blocks.WOOD: {"item": "log", "seconds": 1.8, "tool": "axe"},
 	Blocks.STONE: {"item": "stone", "seconds": 1.4, "tool": "pickaxe", "required": true},
+	Blocks.LOOSE_STONE: {"item": "stone", "quantity": 3, "seconds": 0.7},
 	Blocks.BUSH: {"item": "food", "seconds": 0.5},
 	Blocks.LEAVES: {"item": "leaves", "seconds": 0.25},
 	Blocks.DIRT: {"item": "dirt", "seconds": 0.45},

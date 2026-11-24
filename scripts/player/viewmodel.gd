@@ -8,9 +8,8 @@ extends Node3D
 ## early and late envelopes for a quick strike and a slower recovery. Eating
 ## adds a short repeated lift before the held item lowers out of view.
 
-const SkinMesh := preload("res://scripts/core/skin_mesh.gd")
+const Humanoid := preload("res://scripts/npc/humanoid_geometry.gd")
 const ToolModel := preload("res://scripts/player/tool_model.gd")
-const ARM_SKIN: Texture2D = preload("res://assets/characters/first_person.png")
 const BASE_POSITION := Vector3(0.58, -0.435, -0.91)
 ## Grip point of a drawn tool: low and to the right, with the head up-left.
 const TOOL_POSITION := Vector3(0.72, -0.50, -0.86)
@@ -58,14 +57,13 @@ var gesture := "swing"
 
 func _ready() -> void:
 	var skin := _overlay_material()
-	skin.set_shader_parameter("albedo", ARM_SKIN)
 	_arm = MeshInstance3D.new()
-	_arm.mesh = SkinMesh.box(Vector3(0.225, 0.208, 0.72), Vector3i(5, 5, 13), Vector2i.ZERO, ARM_SKIN.get_size())
+	_arm.mesh = Humanoid.forearm()
 	_arm.material_override = skin
 	_arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_arm)
 	_thumb = MeshInstance3D.new()
-	_thumb.mesh = SkinMesh.box(Vector3(0.075, 0.083, 0.115), Vector3i(2, 2, 3), Vector2i(39, 0), ARM_SKIN.get_size())
+	_thumb.mesh = Humanoid.thumb()
 	_thumb.material_override = skin
 	_thumb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_arm.add_child(_thumb)
@@ -103,7 +101,7 @@ func _overlay_material() -> ShaderMaterial:
 	return material
 
 ## Only one of the hand and the tool exists on screen at a time. The fist keeps
-## its painted grip pose for bare-handed punching.
+## its closed grip pose for bare-handed punching.
 func _show_tool(id: String) -> void:
 	_equipped = id
 	var gripping := id != ""

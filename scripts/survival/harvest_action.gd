@@ -61,21 +61,22 @@ func advance(world: VoxelWorld, bag: Inventory, eye: Vector3, seconds: float, dr
 	var item: String = Items.HARVEST[block].get("item", "")
 	if world.placed_resources.get(cell, false):
 		item = ""
+	var quantity := int(Items.HARVEST[block].get("quantity", 1))
 	if drop and item != "":
 		var landing := world.drop_landing(cell, item)
 		if not world.drops.has(landing) and world.drops.size() >= VoxelWorld.DROP_LIMIT:
 			return {"status": "failed", "reason": "Collect ground items before harvesting more."}
 		if not world.remove_block(cell):
 			return {"status": "failed", "reason": "Target disappeared."}
-		world.spawn_drop(landing, item)
+		world.spawn_drop(landing, item, quantity)
 		return {"status": "completed", "item": item, "collected": 0}
 	if item != "":
-		var error := bag.exchange_with_edit({}, {item: 1}, world.remove_block.bind(cell))
+		var error := bag.exchange_with_edit({}, {item: quantity}, world.remove_block.bind(cell))
 		if error != "":
 			return {"status": "failed", "reason": error}
 	elif not world.remove_block(cell):
 		return {"status": "failed", "reason": "Target disappeared."}
-	return {"status": "completed", "item": item, "collected": 0 if item == "" else 1}
+	return {"status": "completed", "item": item, "collected": 0 if item == "" else quantity}
 
 static func refill(world: VoxelWorld, bag: Inventory, eye: Vector3, debit_slot := -1) -> String:
 	var source := Vector3i(roundi(eye.x), roundi(eye.y), roundi(eye.z))

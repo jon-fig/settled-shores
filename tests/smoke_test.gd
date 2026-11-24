@@ -171,9 +171,9 @@ func _console_checks(tf: TestFramework, main) -> void:
 	tf.check(player.is_viewmodel_visible(), "viewmodel shows on command")
 	tf.check(console.execute("viewmodel maybe").begins_with("Error"), "viewmodel requires on or off")
 
-	tf.check(console.execute("npcs").contains("villager_1"), "npcs lists active villagers")
+	tf.check(console.execute("npcs").contains("vlg_1"), "npcs lists active villagers")
 	tf.check(console.execute("npcs").contains("Ada"), "npc list includes villager names")
-	tf.check(console.execute("npc_info villager_1").contains("State:"), "npc_info reports a villager")
+	tf.check(console.execute("npc_info vlg_1").contains("State:"), "npc_info reports a villager")
 	tf.check(console.execute("npc_info missing").begins_with("Error"), "npc_info rejects unknown ids")
 	tf.check(console.execute("npc_debug on").contains("on"), "npc_debug can be enabled")
 	tf.check(main.npc_manager.debug_enabled, "npc debug flag reaches the manager")
