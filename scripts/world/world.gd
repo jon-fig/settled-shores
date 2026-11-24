@@ -32,7 +32,7 @@ var _material: StandardMaterial3D = null
 var _environment_node: WorldEnvironment = null
 var _sun: DirectionalLight3D = null
 var _sky_disk: DirectionalLight3D
-var _plant_material: StandardMaterial3D
+var _plant_material: ShaderMaterial
 ## The developer console can switch to a flat background independently of lighting.
 var _enhanced_visuals := true
 var _graphics_preset := GameSettings.DEFAULT_GRAPHICS
@@ -77,7 +77,9 @@ func _ensure_environment() -> void:
 		# disabling back-face culling removes hairline sky slivers where a top
 		# face meets a side face at block corners on some rasterizers.
 		_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		_plant_material = Vegetation.material_for(Blocks.TALL_GRASS).duplicate()
+		_plant_material = ShaderMaterial.new()
+		_plant_material.shader = preload("res://scripts/world/plant_breeze.gdshader")
+		_plant_material.set_shader_parameter("atlas", Vegetation.PLANTS)
 		villager_material.vertex_color_use_as_albedo = true
 		villager_material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 		villager_material.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -89,6 +91,7 @@ func _ensure_environment() -> void:
 		environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 		environment.ambient_light_color = Color(0.62, 0.70, 0.80)
 		environment.ambient_light_sky_contribution = 0.0
+		environment.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 		_environment_node = WorldEnvironment.new()
 		_environment_node.name = "Environment"
 		_environment_node.environment = environment
@@ -109,15 +112,26 @@ func _ensure_environment() -> void:
 		_sky_disk.sky_mode = DirectionalLight3D.SKY_MODE_SKY_ONLY
 		_sky_disk.light_energy = 1.25
 		add_child(_sky_disk)
-		apply_graphics(_graphics_preset, _shadows_enabled)
+		apply_graphics(_graphics_preset, _shadows_enabled, effect_preferences)
 
 	_apply_visuals()
 
-func apply_graphics(preset: String, shadows: bool) -> void:
+var _cloud_texture: NoiseTexture2D
+var _ao := true
+var _ao_revision := 0
+var effect_preferences := {}
+
+func apply_graphics(preset: String, shadows: bool, effects := {}) -> void:
+	var previous_ao := _ao
+	_ao = preset != "low" and effects.get("ao", true)
 	_graphics_preset = preset
+	effect_preferences = effects.duplicate()
 	_shadows_enabled = shadows
 	if _sun == null:
 		return
+	if previous_ao != _ao:
+		_ao_revision += 1
+		_refresh_ao(_ao_revision)
 	var high := preset == "high"
 	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if high else DirectionalLight3D.SHADOW_ORTHOGONAL
 	_sun.directional_shadow_blend_splits = high
@@ -127,6 +141,18 @@ func apply_graphics(preset: String, shadows: bool) -> void:
 	villager_material.shading_mode = shading
 	_sky_minute = -1
 	update_daylight()
+
+## Refresh visible surfaces one chunk per frame. Physics shapes and decorations
+## stay valid because changing AO only changes coplanar triangles and colors.
+func _refresh_ao(revision: int) -> void:
+	for pos: Vector2i in chunk_nodes.keys():
+		if revision != _ao_revision:
+			return
+		var node: ChunkNode = chunk_nodes.get(pos)
+		if node and node.mesh_instance.mesh:
+			node.mesh_instance.mesh = ChunkMesher.build_chunk_geometry(chunks, pos, false, _ao).mesh
+			if is_inside_tree():
+				await get_tree().process_frame
 
 ## Toggles the optional sky/sun treatment. Everything gameplay-related is
 ## unaffected; only the environment background and sun visibility change.
@@ -162,11 +188,11 @@ func _apply_visuals() -> void:
 	update_daylight()
 
 func update_daylight() -> void:
-	var bucket := floori(clock.minute_of_day() / 5.0)
+	var bucket := floori(clock.minute_of_day())
 	if bucket == _sky_minute or _environment_node == null:
 		return
 	_sky_minute = bucket
-	var angle := TAU * (bucket * 5.0 / 1440.0 - 0.25)
+	var angle := TAU * (bucket / 1440.0 - 0.25)
 	var elevation := sin(angle)
 	var light := smoothstep(-0.22, 0.45, elevation)
 	var direct := smoothstep(0.0, 0.52, elevation)
@@ -182,15 +208,52 @@ func update_daylight() -> void:
 		env.ambient_light_color = Color(0.24, 0.28, 0.42).lerp(Color(0.62, 0.70, 0.80), light)
 		env.ambient_light_energy = 0.9
 	if env.sky != null:
-		var sky := env.sky.sky_material as ProceduralSkyMaterial
-		sky.sky_top_color = Color(0.025, 0.04, 0.10).lerp(Color(0.25, 0.45, 0.78), light)
-		sky.sky_horizon_color = horizon
-		sky.ground_horizon_color = horizon
-		sky.ground_bottom_color = Color("#191e2c").lerp(Color(0.28, 0.40, 0.28), light) if lit else Color(0.28, 0.40, 0.28)
+		if lit:
+			var atmosphere := env.sky.sky_material as ShaderMaterial
+			if atmosphere == null:
+				atmosphere = ShaderMaterial.new()
+				atmosphere.shader = preload("res://scripts/world/atmosphere.gdshader")
+				if _cloud_texture == null:
+					var noise := FastNoiseLite.new()
+					noise.frequency = 0.027
+					noise.fractal_octaves = 3
+					_cloud_texture = NoiseTexture2D.new()
+					_cloud_texture.width = 256
+					_cloud_texture.height = 256
+					_cloud_texture.seamless = true
+					_cloud_texture.noise = noise
+				atmosphere.set_shader_parameter("cloud_texture", _cloud_texture)
+				env.sky.sky_material = atmosphere
+			horizon = horizon.lerp(Color("#e6ac92"), twilight * 0.85)
+			atmosphere.set_shader_parameter("horizon", horizon)
+			atmosphere.set_shader_parameter("zenith", Color("#17233d").lerp(Color("#5996ce"), light))
+			atmosphere.set_shader_parameter("cloud_cover", 0.48 if effect_preferences.get("clouds", true) else -1.0)
+			atmosphere.set_shader_parameter("daylight", light)
+			atmosphere.set_shader_parameter("sun_direction", Basis.from_euler(Vector3(-angle, deg_to_rad(38.0), 0.0)).z)
+		else:
+			var sky := env.sky.sky_material as ProceduralSkyMaterial
+			if sky == null:
+				sky = ProceduralSkyMaterial.new()
+				sky.sky_curve = 0.12
+				sky.sun_angle_max = 12.0
+				sky.sun_curve = 0.1
+				sky.ground_bottom_color = Color(0.28, 0.40, 0.28)
+				env.sky.sky_material = sky
+			sky.sky_top_color = Color(0.025, 0.04, 0.10).lerp(Color(0.25, 0.45, 0.78), light)
+			sky.sky_horizon_color = horizon
+			sky.ground_horizon_color = horizon
+	env.fog_enabled = lit and effect_preferences.get("fog", true)
+	env.fog_density = 0.005 if _graphics_preset == "high" else 0.003
+	env.fog_light_color = horizon
+	env.fog_sky_affect = 0.0
 	_sky_disk.rotation = Vector3(-angle, deg_to_rad(38.0), 0.0)
 	_sky_disk.visible = _enhanced_visuals and elevation > -0.04
 	_sky_disk.light_color = Color("#ffc382").lerp(Color("#fff2ce"), light)
 	_sun.rotation = _sky_disk.rotation
+	if not lit and elevation < -0.04:
+		_sky_disk.rotation.x += PI
+		_sky_disk.visible = _enhanced_visuals
+		_sky_disk.light_color = Color("#b7cbe4")
 	_sun.visible = lit and elevation > 0.0
 	_sun.light_color = Color("#ffc997").lerp(Color("#fff5e7"), direct)
 	_sun.light_energy = 0.27 * direct
@@ -199,7 +262,8 @@ func update_daylight() -> void:
 	_sun.shadow_opacity = 0.72 * smoothstep(0.10, 0.32, elevation)
 
 	_material.albedo_color = Color.WHITE if lit else Color(0.52, 0.56, 0.68).lerp(Color.WHITE, light)
-	_plant_material.albedo_color = Color("#65718a").lerp(Color.WHITE, light) if lit else Color.WHITE
+	_plant_material.set_shader_parameter("wind_strength", 0.032 if lit and effect_preferences.get("wind", true) else 0.0)
+	_plant_material.set_shader_parameter("tint", Color("#65718a").lerp(Color.WHITE, light) if lit else Color.WHITE)
 
 func spring_cell() -> Vector3i:
 	return Vector3i(chunks_x * CHUNK_SIZE / 2 + 4, WorldGenerator.SPAWN_LEVEL, chunks_z * CHUNK_SIZE / 2 - 4)
@@ -334,6 +398,7 @@ func _take_drop(cell: Vector3i, remaining: int) -> bool:
 	return true
 
 func clear() -> void:
+	_ao_revision += 1
 	beds.clear()
 	for node: Node in drops.values():
 		_destroy_node(node)
@@ -526,6 +591,8 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 		dirty[chunk_pos] = true
 		if Blocks.is_opaque(previous) == Blocks.is_opaque(block):
 			continue
+		if _ao and local.x in [0, CHUNK_SIZE-1] and local.z in [0, CHUNK_SIZE-1]:
+			_add_if_loaded(dirty, chunk_pos + Vector2i(-1 if local.x == 0 else 1, -1 if local.z == 0 else 1))
 		if local.x == 0:
 			_add_if_loaded(dirty, chunk_pos + Vector2i.LEFT)
 		elif local.x == CHUNK_SIZE - 1:
@@ -617,7 +684,7 @@ func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false) -> Diction
 			"mesh_build_us": 0, "mesh_assign_us": 0,
 		}
 	var started_us := Time.get_ticks_usec()
-	var geometry := ChunkMesher.build_chunk_geometry(chunks, chunk_pos)
+	var geometry := ChunkMesher.build_chunk_geometry(chunks, chunk_pos, false, _ao)
 	var mesh_build_us := Time.get_ticks_usec() - started_us
 	var timings := node.set_geometry(geometry["mesh"], _material, geometry["faces"])
 	var mesh_assign_us := int(timings["mesh_us"])
