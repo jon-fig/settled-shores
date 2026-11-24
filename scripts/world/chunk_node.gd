@@ -20,7 +20,6 @@ func _init(p_chunk_pos: Vector2i = Vector2i.ZERO) -> void:
 
 	mesh_instance = MeshInstance3D.new()
 	mesh_instance.name = "Mesh"
-	mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mesh_instance)
 
 	static_body = StaticBody3D.new()
@@ -57,7 +56,7 @@ func set_geometry(mesh: ArrayMesh, material: Material, faces := PackedVector3Arr
 
 ## Replaces the chunk's decorative vegetation. [param multimeshes] maps block
 ## ids to MultiMesh instances; types that are absent are hidden.
-func set_vegetation(multimeshes: Dictionary) -> void:
+func set_vegetation(multimeshes: Dictionary, plant_material: Material) -> void:
 	for block_id: int in _vegetation_nodes.keys():
 		if multimeshes.has(block_id):
 			continue
@@ -71,7 +70,7 @@ func set_vegetation(multimeshes: Dictionary) -> void:
 			node = MultiMeshInstance3D.new()
 			node.name = "Vegetation_%d" % block_id
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			node.material_override = Vegetation.material_for(block_id)
+			node.material_override = Vegetation.material_for(block_id) if block_id == Blocks.LOOSE_STONE else plant_material
 			add_child(node)
 			_vegetation_nodes[block_id] = node
 		node.multimesh = multimeshes[block_id]

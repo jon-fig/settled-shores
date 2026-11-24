@@ -95,6 +95,7 @@ func setup(
 		home_cell = VoxelNavigation.cell_of(get_world_position())
 	_ensure_model()
 	model.set_appearance(appearance, npc_id)
+	model.set_world_material(world.villager_material)
 	model.set_name_text(display_name)
 	if controller == null:
 		var wander := WanderController.new()

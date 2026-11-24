@@ -11,6 +11,8 @@ func run(tf: TestFramework) -> void:
 	var defaults := GameSettings.new(path, legacy)
 	tf.equal(defaults.load_settings(), "", "missing settings file uses defaults")
 	tf.equal(defaults.display_mode, "windowed", "default display is windowed")
+	tf.equal(defaults.graphics_preset, "medium", "Medium graphics is the default")
+	tf.check(defaults.shadows_enabled, "directional shadows default on")
 	tf.check(defaults.vsync_enabled, "V-Sync defaults on")
 	tf.equal(defaults.fps_limit, 0, "FPS cap defaults to uncapped")
 	tf.check(defaults.hud_visible, "HUD defaults visible")
@@ -21,6 +23,8 @@ func run(tf: TestFramework) -> void:
 	tf.equal(defaults.set_fps_limit(60), "", "FPS cap preference saves")
 	tf.equal(defaults.set_hud_visible(false), "", "HUD visibility preference saves")
 	tf.equal(defaults.set_debug_overlay_visible(true), "", "overlay preference saves")
+	tf.equal(defaults.set_graphics_preset("high"), "", "graphics preset saves")
+	tf.equal(defaults.set_shadows_enabled(false), "", "shadow override saves")
 	tf.check(FileAccess.file_exists(path), "preferences live in their own settings file")
 
 	var reloaded := GameSettings.new(path, legacy)
@@ -39,6 +43,8 @@ func run(tf: TestFramework) -> void:
 	malformed.set_value("settings", "fps_limit", -3)
 	malformed.set_value("settings", "hud_visible", 1)
 	malformed.set_value("settings", "debug_overlay_visible", "no")
+	malformed.set_value("settings", "graphics_preset", "ultra")
+	malformed.set_value("settings", "shadows_enabled", "no")
 	malformed.save(path)
 	var fallback := GameSettings.new(path, legacy)
 	tf.equal(fallback.load_settings(), "", "malformed values are tolerated")
@@ -47,6 +53,9 @@ func run(tf: TestFramework) -> void:
 	tf.equal(fallback.fps_limit, 0, "bad FPS cap falls back")
 	tf.check(fallback.hud_visible, "bad HUD visibility falls back")
 	tf.check(not fallback.debug_overlay_visible, "bad overlay value falls back")
+
+	tf.equal(fallback.graphics_preset, "medium", "invalid graphics preset falls back")
+	tf.check(fallback.shadows_enabled, "invalid shadow override falls back")
 
 	# Migration: a display.cfg from an earlier build remains readable.
 	_cleanup([path])
