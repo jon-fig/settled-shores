@@ -5,8 +5,8 @@ extends RefCounted
 ## Only faces that touch a non-opaque neighbour are emitted, so internal faces
 ## between solid blocks never reach the GPU. Corners in FACES are listed
 ## counter-clockwise as seen from outside, with matching outward normals. Face
-## brightness is baked into vertex colors (the chunk material is unshaded), which
-## avoids lights entirely; the material is double-sided so the terrain stays
+## brightness is baked into vertex colors. Medium and High also use the face
+## normals for daylight. The material is double-sided so the terrain stays
 ## watertight at block corners regardless of winding conventions.
 ##
 ## Performance notes: the chunk mesh is rebuilt on every block edit, so this

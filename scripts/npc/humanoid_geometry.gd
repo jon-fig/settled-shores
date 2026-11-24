@@ -125,7 +125,8 @@ static func _attach(parent: Node3D, surface: SurfaceTool, label: String) -> Mesh
 	part.name = label
 	part.mesh = surface.commit()
 	part.material_override = _material
-	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if label in ["OpenEyes", "ClosedEyes"]:
+		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(part)
 	return part
 
@@ -156,6 +157,7 @@ static func _triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, 
 	var light := normal.dot(Vector3(-0.55, 0.73, -0.42))
 	var color := tint.lightened(light * 0.17) if light > 0 else tint.darkened(-light * 0.28)
 	for point: Vector3 in [a, b, c]:
+		surface.set_normal(normal)
 		surface.set_color(color)
 		surface.add_vertex(point)
 

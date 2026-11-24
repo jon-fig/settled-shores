@@ -212,7 +212,7 @@ func _register_commands() -> void:
 	registry.register("sleep", "sleep [ID]", "Show sleep state, recovery rate and simulated hours for the player or a villager", 0, 1, _cmd_sleep)
 	registry.register("say", "say TEXT...", "Publish a test speech event from the player (up to eight words)", 1, 8, _cmd_say)
 	registry.register("speech", "speech [COUNT]", "Show recent speech events and active world-space bubbles", 0, 1, _cmd_speech)
-	registry.register("visuals", "visuals on|off", "Toggle optional sky and sun polish", 1, 1, _cmd_visuals)
+	registry.register("visuals", "visuals on|off", "Toggle the procedural sky and sun disk", 1, 1, _cmd_visuals)
 	registry.register("save", "save", "Save the world", 0, 0, _cmd_save)
 	registry.register("load", "load", "Reload the saved world", 0, 0, _cmd_load)
 	registry.register("clear", "clear", "Clear the console output", 0, 0, _cmd_clear)
@@ -554,7 +554,7 @@ func _cmd_visuals(args: PackedStringArray) -> String:
 	if world == null:
 		return NO_SESSION
 	world.set_enhanced_visuals(mode == "on")
-	return "Visual enhancements %s." % mode
+	return "Procedural sky %s." % mode
 
 func _cmd_save(_args: PackedStringArray) -> String:
 	if main == null:

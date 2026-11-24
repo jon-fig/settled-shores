@@ -9,6 +9,7 @@ func run(tf: TestFramework, main: Node) -> void:
 	var player: Player = main.player
 	var world: VoxelWorld = main.world
 	var hud: Hud = main.hud
+	await _sprint_checks(tf, main, tree, player)
 	var bag := player.survival.inventory
 	bag.add("stone_axe")
 	var axe_slot := _item_slot(bag, "stone_axe")
@@ -118,6 +119,7 @@ func run(tf: TestFramework, main: Node) -> void:
 	tf.equal(villager.global_position, villager_before, "villager physics stops while paused")
 	tf.equal(player.survival.needs, needs, "needs stop while paused")
 	tf.check(player.resting_on_ground, "ground rest stays suspended while paused")
+	_graphics_checks(tf, main, world)
 	main.pause_menu.preference_changed.emit("fps_limit", 60)
 	main.pause_menu.preference_changed.emit("debug_overlay_visible", true)
 	var persisted := GameSettings.new(main.settings_path)
@@ -224,6 +226,71 @@ func _item_slot(bag: Inventory, id: String) -> int:
 		if bag.slot_at(index).get("item") == id:
 			return index
 	return -1
+
+func _sprint_checks(tf: TestFramework, main: Node, tree: SceneTree, player: Player) -> void:
+	player.set_flying(true)
+	Input.action_press("move_forward")
+	_shift(true)
+	for i in range(3):
+		await tree.physics_frame
+	tf.check(is_equal_approx(Vector2(player.velocity.x, player.velocity.z).length(), Player.SPRINT_SPEED), "physical Shift press produces sprint speed")
+	_shift(true, true)
+	OS.delay_msec(80)
+	_shift(false)
+	for i in range(3):
+		await tree.physics_frame
+	tf.check(is_equal_approx(Vector2(player.velocity.x, player.velocity.z).length(), Player.WALK_SPEED), "Shift key-up after repeat and a stalled frame restores walk speed")
+	_shift(true)
+	_press_key(tree, KEY_I)
+	tf.check(main.inventory_ui.visible, "inventory can interrupt a held sprint")
+	_shift(false)
+	main.inventory_ui.close()
+	for i in range(3):
+		await tree.physics_frame
+	tf.check(is_equal_approx(Vector2(player.velocity.x, player.velocity.z).length(), Player.WALK_SPEED), "Shift release while inventory owns focus restores walk speed")
+	Input.action_release("move_forward")
+	player.set_flying(false)
+
+func _shift(pressed: bool, repeated := false) -> void:
+	var event := InputEventKey.new()
+	event.physical_keycode = KEY_SHIFT
+	event.keycode = KEY_SHIFT
+	event.shift_pressed = pressed
+	event.pressed = pressed
+	event.echo = repeated
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func _graphics_checks(tf: TestFramework, main: Node, world: VoxelWorld) -> void:
+	var clock_before := world.clock.total_minutes
+	var sun := world.get_node("Sun") as DirectionalLight3D
+	world.clock.set_time(15, 0)
+	world.update_daylight()
+	main.pause_menu._graphics.select(GameSettings.GRAPHICS_PRESETS.find("low"))
+	main.pause_menu._graphics.item_selected.emit(main.pause_menu._graphics.selected)
+	tf.check(not sun.visible and not sun.shadow_enabled and main.pause_menu._shadows.disabled, "Low disables scene sunlight and shadows immediately")
+	main.pause_menu._graphics.select(GameSettings.GRAPHICS_PRESETS.find("medium"))
+	main.pause_menu._graphics.item_selected.emit(main.pause_menu._graphics.selected)
+	tf.check(sun.visible and sun.shadow_enabled and not main.pause_menu._shadows.disabled, "Medium lights and shadows apply in the paused scene")
+	var medium_distance := sun.directional_shadow_max_distance
+	main.pause_menu._graphics.select(GameSettings.GRAPHICS_PRESETS.find("high"))
+	main.pause_menu._graphics.item_selected.emit(main.pause_menu._graphics.selected)
+	tf.check(sun.directional_shadow_max_distance > medium_distance, "High extends the directional shadow range")
+	main.pause_menu._shadows.button_pressed = false
+	tf.check(sun.visible and not sun.shadow_enabled, "shadow override preserves direct sunlight")
+	main.pause_menu._shadows.button_pressed = true
+	var afternoon_rotation := sun.rotation
+	var afternoon_color := sun.light_color
+	world.clock.set_time(17, 25)
+	world.update_daylight()
+	tf.check(sun.rotation != afternoon_rotation and sun.light_color.r > sun.light_color.b and sun.light_color.b < afternoon_color.b, "sun moves and warms toward sunset")
+	world.clock.set_time(0, 0)
+	world.update_daylight()
+	tf.check(not sun.visible and not sun.shadow_enabled and world._environment_node.environment.ambient_light_energy > 0.0, "night retains ambient light and stops drawing shadows")
+	world.clock.total_minutes = clock_before
+	world.update_daylight()
+	main.pause_menu._graphics.select(GameSettings.GRAPHICS_PRESETS.find("medium"))
+	main.pause_menu._graphics.item_selected.emit(main.pause_menu._graphics.selected)
 
 func _press_key(tree: SceneTree, key: int) -> void:
 	var event := InputEventKey.new()

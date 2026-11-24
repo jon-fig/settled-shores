@@ -31,10 +31,13 @@ var chunk_nodes: Dictionary = {}
 var _material: StandardMaterial3D = null
 var _environment_node: WorldEnvironment = null
 var _sun: DirectionalLight3D = null
-## Optional sky/sun polish. Terrain and characters are unshaded, so this costs
-## no shadow or lighting work on blocks; `visuals off` restores the flat colour
-## sky and hides the sun for low-end machines.
+var _sky_disk: DirectionalLight3D
+var _plant_material: StandardMaterial3D
+## The developer console can switch to a flat background independently of lighting.
 var _enhanced_visuals := true
+var _graphics_preset := GameSettings.DEFAULT_GRAPHICS
+var _shadows_enabled := true
+var villager_material := StandardMaterial3D.new()
 
 ## Rolling timings of the most recent block edits (see `edit_stats`).
 var edit_profiler := EditProfiler.new()
@@ -74,7 +77,10 @@ func _ensure_environment() -> void:
 		# disabling back-face culling removes hairline sky slivers where a top
 		# face meets a side face at block corners on some rasterizers.
 		_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		_material.disable_receive_shadows = true
+		_plant_material = Vegetation.material_for(Blocks.TALL_GRASS).duplicate()
+		villager_material.vertex_color_use_as_albedo = true
+		villager_material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+		villager_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	if _environment_node == null:
 		var environment := Environment.new()
@@ -82,21 +88,45 @@ func _ensure_environment() -> void:
 		environment.background_color = Color(0.53, 0.71, 0.92)
 		environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 		environment.ambient_light_color = Color(0.62, 0.70, 0.80)
-		environment.ambient_light_energy = 0.9
+		environment.ambient_light_sky_contribution = 0.0
 		_environment_node = WorldEnvironment.new()
 		_environment_node.name = "Environment"
 		_environment_node.environment = environment
 		add_child(_environment_node)
 
-		# The sky needs a directional light to place a sun; shadows stay off.
 		_sun = DirectionalLight3D.new()
 		_sun.name = "Sun"
-		_sun.rotation_degrees = Vector3(-52.0, 38.0, 0.0)
-		_sun.shadow_enabled = false
-		_sun.sky_mode = DirectionalLight3D.SKY_MODE_SKY_ONLY
+		_sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+		_sun.directional_shadow_split_1 = 0.42
+		_sun.directional_shadow_fade_start = 0.65
+		_sun.shadow_bias = 0.25
+		_sun.shadow_normal_bias = 1.8
 		add_child(_sun)
+		# ProceduralSkyMaterial uses light energy for the disk. Keep the disk
+		# independent so dim twilight lighting cannot darken it below the sky.
+		_sky_disk = DirectionalLight3D.new()
+		_sky_disk.name = "SkySunDisk"
+		_sky_disk.sky_mode = DirectionalLight3D.SKY_MODE_SKY_ONLY
+		_sky_disk.light_energy = 1.25
+		add_child(_sky_disk)
+		apply_graphics(_graphics_preset, _shadows_enabled)
 
 	_apply_visuals()
+
+func apply_graphics(preset: String, shadows: bool) -> void:
+	_graphics_preset = preset
+	_shadows_enabled = shadows
+	if _sun == null:
+		return
+	var high := preset == "high"
+	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if high else DirectionalLight3D.SHADOW_ORTHOGONAL
+	_sun.directional_shadow_blend_splits = high
+	_sun.directional_shadow_max_distance = 44.0 if high else 26.0
+	var shading := BaseMaterial3D.SHADING_MODE_UNSHADED if preset == "low" else BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	_material.shading_mode = shading
+	villager_material.shading_mode = shading
+	_sky_minute = -1
+	update_daylight()
 
 ## Toggles the optional sky/sun treatment. Everything gameplay-related is
 ## unaffected; only the environment background and sun visibility change.
@@ -128,8 +158,6 @@ func _apply_visuals() -> void:
 		environment.sky = null
 		environment.background_mode = Environment.BG_COLOR
 		environment.background_color = Color(0.53, 0.71, 0.92)
-	if _sun != null:
-		_sun.visible = _enhanced_visuals
 	_sky_minute = -1
 	update_daylight()
 
@@ -139,24 +167,39 @@ func update_daylight() -> void:
 		return
 	_sky_minute = bucket
 	var angle := TAU * (bucket * 5.0 / 1440.0 - 0.25)
-	var light := smoothstep(-0.22, 0.45, sin(angle))
+	var elevation := sin(angle)
+	var light := smoothstep(-0.22, 0.45, elevation)
+	var direct := smoothstep(0.0, 0.52, elevation)
+	var twilight := light * (1.0 - direct)
+	var lit := _graphics_preset != "low"
 	var horizon := Color(0.14, 0.18, 0.31).lerp(Color(0.71, 0.83, 0.94), light)
 	var env := _environment_node.environment
 	env.background_color = horizon
-	env.ambient_light_color = Color(0.24, 0.28, 0.42).lerp(Color(0.62, 0.70, 0.80), light)
+	if lit:
+		env.ambient_light_color = Color("#909dbb").lerp(Color("#e7e5e0"), light).lerp(Color("#e8bea1"), twilight * 0.45)
+		env.ambient_light_energy = lerpf(0.56, 0.77, light)
+	else:
+		env.ambient_light_color = Color(0.24, 0.28, 0.42).lerp(Color(0.62, 0.70, 0.80), light)
+		env.ambient_light_energy = 0.9
 	if env.sky != null:
 		var sky := env.sky.sky_material as ProceduralSkyMaterial
 		sky.sky_top_color = Color(0.025, 0.04, 0.10).lerp(Color(0.25, 0.45, 0.78), light)
 		sky.sky_horizon_color = horizon
 		sky.ground_horizon_color = horizon
-	_sun.rotation.x = -angle
-	# The unshaded world takes its daylight tint below. Keep the visible disk
-	# luminous against the horizon even when the surrounding ground is dim.
-	_sun.visible = _enhanced_visuals and sin(angle) > -0.04
-	_sun.light_color = Color("#ffc382").lerp(Color("#fff2ce"), light)
-	_sun.light_energy = 1.25
-	# One shared unshaded material tints all terrain, including flat-sky mode.
-	_material.albedo_color = Color(0.52, 0.56, 0.68).lerp(Color.WHITE, light)
+		sky.ground_bottom_color = Color("#191e2c").lerp(Color(0.28, 0.40, 0.28), light) if lit else Color(0.28, 0.40, 0.28)
+	_sky_disk.rotation = Vector3(-angle, deg_to_rad(38.0), 0.0)
+	_sky_disk.visible = _enhanced_visuals and elevation > -0.04
+	_sky_disk.light_color = Color("#ffc382").lerp(Color("#fff2ce"), light)
+	_sun.rotation = _sky_disk.rotation
+	_sun.visible = lit and elevation > 0.0
+	_sun.light_color = Color("#ffc997").lerp(Color("#fff5e7"), direct)
+	_sun.light_energy = 0.27 * direct
+
+	_sun.shadow_enabled = lit and _shadows_enabled and elevation > 0.10
+	_sun.shadow_opacity = 0.72 * smoothstep(0.10, 0.32, elevation)
+
+	_material.albedo_color = Color.WHITE if lit else Color(0.52, 0.56, 0.68).lerp(Color.WHITE, light)
+	_plant_material.albedo_color = Color("#65718a").lerp(Color.WHITE, light) if lit else Color.WHITE
 
 func spring_cell() -> Vector3i:
 	return Vector3i(chunks_x * CHUNK_SIZE / 2 + 4, WorldGenerator.SPAWN_LEVEL, chunks_z * CHUNK_SIZE / 2 - 4)
@@ -560,7 +603,7 @@ func _rebuild_vegetation(chunk_pos: Vector2i) -> int:
 	if chunk == null or node == null:
 		return 0
 	var started_us := Time.get_ticks_usec()
-	node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos))
+	node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos), _plant_material)
 	var elapsed_us := Time.get_ticks_usec() - started_us
 	chunk_rebuilt.emit(chunk_pos)
 	return elapsed_us
@@ -584,7 +627,7 @@ func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false) -> Diction
 	timings["vegetation_us"] = 0
 	if rebuild_vegetation:
 		var veg_started := Time.get_ticks_usec()
-		node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos))
+		node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos), _plant_material)
 		timings["vegetation_us"] = Time.get_ticks_usec() - veg_started
 	chunk_rebuilt.emit(chunk_pos)
 	return timings

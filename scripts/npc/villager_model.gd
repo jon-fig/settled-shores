@@ -12,6 +12,7 @@ const WORK_PERIOD := 0.36
 const GESTURE_TIME := 0.70
 
 var _parts: Array[MeshInstance3D] = []
+var _world_material: Material
 var _look: Dictionary
 var _leg_left: Node3D
 var _leg_right: Node3D
@@ -95,6 +96,7 @@ func set_appearance(appearance: Dictionary, actor_id := "") -> void:
 		part.free()
 	_look = look
 	_parts = Geometry.build(_torso, _head, [_arm_left, _arm_right], [_leg_left, _leg_right], look)
+	set_world_material(_world_material)
 	var width := float(look.get("build", 1.0))
 	_torso.scale.x = width
 	var height := float(look.get("height", 1.0))
@@ -103,6 +105,12 @@ func set_appearance(appearance: Dictionary, actor_id := "") -> void:
 	_arm_left.position.x = -0.265 * width
 	_arm_right.position.x = 0.265 * width
 	set_sleeping_indicator(_sleep_indicator.visible)
+
+func set_world_material(material: Material) -> void:
+	_world_material = material
+	if material != null:
+		for part: MeshInstance3D in _parts:
+			part.material_override = material
 
 func set_name_text(value: String) -> void:
 	_name_label.text = value

@@ -186,6 +186,7 @@ func _create_session() -> bool:
 
 	world = WORLD_SCENE.instantiate()
 	add_child(world)
+	world.apply_graphics(settings.graphics_preset, settings.shadows_enabled)
 
 	player = PLAYER_SCENE.instantiate()
 	add_child(player)
@@ -345,6 +346,12 @@ func _change_pause_preference(key: String, value: Variant) -> void:
 	match key:
 		"display_mode":
 			error = change_display(String(value))
+		"graphics_preset":
+			error = settings.set_graphics_preset(String(value))
+			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled)
+		"shadows_enabled":
+			error = settings.set_shadows_enabled(bool(value))
+			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled)
 		"vsync":
 			error = settings.set_vsync(bool(value))
 			settings.apply_engine_preferences()

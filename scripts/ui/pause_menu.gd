@@ -10,6 +10,8 @@ var _actions: VBoxContainer
 var _preferences: VBoxContainer
 var _status: Label
 var _display: OptionButton
+var _graphics: OptionButton
+var _shadows: CheckButton
 var _vsync: CheckButton
 var _fps: SpinBox
 var _hud: CheckButton
@@ -47,6 +49,15 @@ func _ready() -> void:
 	_row("Display mode", _display)
 	_display.item_selected.connect(func(index: int) -> void:
 		preference_changed.emit("display_mode", DisplaySettings.MODES.keys()[index]))
+	_graphics = OptionButton.new()
+	for preset: String in GameSettings.GRAPHICS_PRESETS:
+		_graphics.add_item("Medium (Recommended)" if preset == "medium" else preset.capitalize())
+	_row("Graphics preset", _graphics)
+	_shadows = _toggle("Directional shadows", "shadows_enabled")
+	_shadows.tooltip_text = "Available on Medium and High."
+	_graphics.item_selected.connect(func(index: int) -> void:
+		_shadows.disabled = GameSettings.GRAPHICS_PRESETS[index] == "low"
+		preference_changed.emit("graphics_preset", GameSettings.GRAPHICS_PRESETS[index]))
 	_vsync = _toggle("V-Sync", "vsync")
 	_fps = SpinBox.new()
 	_fps.max_value = 10000
@@ -65,6 +76,9 @@ func _ready() -> void:
 
 func open(settings: GameSettings) -> void:
 	_display.select(DisplaySettings.MODES.keys().find(settings.display_mode))
+	_graphics.select(GameSettings.GRAPHICS_PRESETS.find(settings.graphics_preset))
+	_shadows.disabled = settings.graphics_preset == "low"
+	_shadows.set_pressed_no_signal(settings.shadows_enabled)
 	_vsync.set_pressed_no_signal(settings.vsync_enabled)
 	_fps.set_value_no_signal(settings.fps_limit)
 	_hud.set_pressed_no_signal(settings.hud_visible)

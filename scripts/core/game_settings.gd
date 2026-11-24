@@ -2,7 +2,7 @@ class_name GameSettings
 extends RefCounted
 ## Machine-level preferences, stored separately from any world save.
 ##
-## Display mode, V-Sync, FPS cap and HUD visibility belong to the player's
+## Display mode, V-Sync, FPS cap, graphics and HUD visibility belong to the player's
 ## machine, not to an individual world. The file is intentionally tolerant:
 ## missing or malformed keys fall back to the previous defaults, and an older
 ## `user://display.cfg` is read once when no display mode exists yet.
@@ -10,6 +10,8 @@ extends RefCounted
 const PATH := "user://settings.cfg"
 const LEGACY_DISPLAY_PATH := "user://display.cfg"
 const SECTION := "settings"
+const GRAPHICS_PRESETS := ["low", "medium", "high"]
+const DEFAULT_GRAPHICS := "medium"
 
 var preference_path: String
 var legacy_display_path: String
@@ -18,6 +20,8 @@ var vsync_enabled := true
 var fps_limit := 0
 var hud_visible := true
 var debug_overlay_visible := false
+var graphics_preset := DEFAULT_GRAPHICS
+var shadows_enabled := true
 
 func _init(path := PATH, legacy_path := LEGACY_DISPLAY_PATH) -> void:
 	preference_path = path
@@ -31,6 +35,8 @@ func load_settings() -> String:
 	fps_limit = 0
 	hud_visible = true
 	debug_overlay_visible = false
+	graphics_preset = DEFAULT_GRAPHICS
+	shadows_enabled = true
 	var has_display := false
 
 	var config := ConfigFile.new()
@@ -52,6 +58,12 @@ func load_settings() -> String:
 		var debug: Variant = config.get_value(SECTION, "debug_overlay_visible", debug_overlay_visible)
 		if typeof(debug) == TYPE_BOOL:
 			debug_overlay_visible = bool(debug)
+		var preset: Variant = config.get_value(SECTION, "graphics_preset", graphics_preset)
+		if preset is String and GRAPHICS_PRESETS.has(preset):
+			graphics_preset = preset
+		var shadows: Variant = config.get_value(SECTION, "shadows_enabled", shadows_enabled)
+		if shadows is bool:
+			shadows_enabled = shadows
 	elif error != ERR_FILE_NOT_FOUND and FileAccess.file_exists(preference_path):
 		return "could not read settings (%s)" % error_string(error)
 
@@ -71,6 +83,8 @@ func save_settings() -> String:
 	config.set_value(SECTION, "fps_limit", fps_limit)
 	config.set_value(SECTION, "hud_visible", hud_visible)
 	config.set_value(SECTION, "debug_overlay_visible", debug_overlay_visible)
+	config.set_value(SECTION, "graphics_preset", graphics_preset)
+	config.set_value(SECTION, "shadows_enabled", shadows_enabled)
 	var error := config.save(preference_path)
 	if error != OK:
 		return "could not save settings (%s)" % error_string(error)
@@ -100,6 +114,16 @@ func set_debug_overlay_visible(visible: bool) -> String:
 	debug_overlay_visible = visible
 	return save_settings()
 
+func set_graphics_preset(preset: String) -> String:
+	if not GRAPHICS_PRESETS.has(preset):
+		return "Unknown graphics preset."
+	graphics_preset = preset
+	return save_settings()
+
+func set_shadows_enabled(enabled: bool) -> String:
+	shadows_enabled = enabled
+	return save_settings()
+
 ## Applies engine-level preferences. Display mode is applied by DisplaySettings
 ## because it owns the window-mode transitions.
 func apply_engine_preferences() -> void:
@@ -115,5 +139,7 @@ func as_dictionary() -> Dictionary:
 		"vsync": vsync_enabled,
 		"fps_limit": fps_limit,
 		"hud_visible": hud_visible,
+		"graphics_preset": graphics_preset,
+		"shadows_enabled": shadows_enabled,
 		"debug_overlay_visible": debug_overlay_visible,
 	}
