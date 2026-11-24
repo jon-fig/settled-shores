@@ -272,6 +272,15 @@ func _graphics_checks(tf: TestFramework, main: Node, world: VoxelWorld) -> void:
 	main.pause_menu._graphics.select(GameSettings.GRAPHICS_PRESETS.find("medium"))
 	main.pause_menu._graphics.item_selected.emit(main.pause_menu._graphics.selected)
 	tf.check(sun.visible and sun.shadow_enabled and not main.pause_menu._shadows.disabled, "Medium lights and shadows apply in the paused scene")
+	var env := world._environment_node.environment
+	var sky := env.sky.sky_material as ShaderMaterial
+	tf.check(sky != null and env.fog_enabled, "Medium creates a celestial sky and enables distance fog")
+	main.pause_menu._effect_buttons["wind"].button_pressed = false
+	tf.equal(world._plant_material.get_shader_parameter("wind_strength"), 0.0, "wind toggle anchors all vegetation vertices")
+	main.pause_menu._effect_buttons["wind"].button_pressed = true
+	main.pause_menu._effect_buttons["clouds"].button_pressed = false
+	tf.check(sky.get_shader_parameter("cloud_cover") < 0.0, "cloud override clears the sky layer")
+	main.pause_menu._effect_buttons["clouds"].button_pressed = true
 	var medium_distance := sun.directional_shadow_max_distance
 	main.pause_menu._graphics.select(GameSettings.GRAPHICS_PRESETS.find("high"))
 	main.pause_menu._graphics.item_selected.emit(main.pause_menu._graphics.selected)
@@ -287,6 +296,7 @@ func _graphics_checks(tf: TestFramework, main: Node, world: VoxelWorld) -> void:
 	world.clock.set_time(0, 0)
 	world.update_daylight()
 	tf.check(not sun.visible and not sun.shadow_enabled and world._environment_node.environment.ambient_light_energy > 0.0, "night retains ambient light and stops drawing shadows")
+	tf.check(sky.get_shader_parameter("daylight") == 0.0, "midnight exposes stars and moon")
 	world.clock.total_minutes = clock_before
 	world.update_daylight()
 	main.pause_menu._graphics.select(GameSettings.GRAPHICS_PRESETS.find("medium"))

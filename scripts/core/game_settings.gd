@@ -21,9 +21,13 @@ var fps_limit := 0
 var hud_visible := true
 var debug_overlay_visible := false
 var graphics_preset := DEFAULT_GRAPHICS
+const EFFECTS := {"ao": "Voxel AO (rebuilds terrain)", "fog": "Distance fog", "clouds": "Moving clouds", "wind": "Vegetation sway"}
+var effects := EFFECTS.duplicate()
 var shadows_enabled := true
 
 func _init(path := PATH, legacy_path := LEGACY_DISPLAY_PATH) -> void:
+	for key: String in EFFECTS:
+		effects[key] = true
 	preference_path = path
 	legacy_display_path = legacy_path
 
@@ -37,11 +41,16 @@ func load_settings() -> String:
 	debug_overlay_visible = false
 	graphics_preset = DEFAULT_GRAPHICS
 	shadows_enabled = true
+	for key: String in EFFECTS:
+		effects[key] = true
 	var has_display := false
 
 	var config := ConfigFile.new()
 	var error := config.load(preference_path)
 	if error == OK:
+		for key: String in EFFECTS:
+			var enabled: Variant = config.get_value(SECTION, key, true)
+			effects[key] = enabled if enabled is bool else true
 		var value: Variant = config.get_value(SECTION, "display_mode", display_mode)
 		if typeof(value) == TYPE_STRING and DisplaySettings.MODES.has(value):
 			display_mode = String(value)
@@ -85,6 +94,8 @@ func save_settings() -> String:
 	config.set_value(SECTION, "debug_overlay_visible", debug_overlay_visible)
 	config.set_value(SECTION, "graphics_preset", graphics_preset)
 	config.set_value(SECTION, "shadows_enabled", shadows_enabled)
+	for key: String in EFFECTS:
+		config.set_value(SECTION, key, effects.get(key, true))
 	var error := config.save(preference_path)
 	if error != OK:
 		return "could not save settings (%s)" % error_string(error)
@@ -141,5 +152,6 @@ func as_dictionary() -> Dictionary:
 		"hud_visible": hud_visible,
 		"graphics_preset": graphics_preset,
 		"shadows_enabled": shadows_enabled,
+		"effects": effects.duplicate(),
 		"debug_overlay_visible": debug_overlay_visible,
 	}

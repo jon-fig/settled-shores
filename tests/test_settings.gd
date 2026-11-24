@@ -18,6 +18,9 @@ func run(tf: TestFramework) -> void:
 	tf.check(defaults.hud_visible, "HUD defaults visible")
 	tf.check(not defaults.debug_overlay_visible, "performance overlay defaults hidden")
 
+	for key: String in GameSettings.EFFECTS:
+		tf.check(defaults.effects[key], key + " defaults on")
+		defaults.effects[key] = false
 	tf.equal(defaults.set_display_mode("borderless"), "", "display preference saves")
 	tf.equal(defaults.set_vsync(false), "", "V-Sync preference saves")
 	tf.equal(defaults.set_fps_limit(60), "", "FPS cap preference saves")
@@ -56,6 +59,9 @@ func run(tf: TestFramework) -> void:
 
 	tf.equal(fallback.graphics_preset, "medium", "invalid graphics preset falls back")
 	tf.check(fallback.shadows_enabled, "invalid shadow override falls back")
+
+	for key: String in GameSettings.EFFECTS:
+		tf.check(fallback.effects[key], key + " defaults on when absent from older files")
 
 	# Migration: a display.cfg from an earlier build remains readable.
 	_cleanup([path])
