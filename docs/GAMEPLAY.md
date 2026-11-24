@@ -6,6 +6,8 @@ Good Blocks is a first-person voxel sandbox. See the [README](../README.md) for 
 
 Choose Small (4×4 chunks), Medium (6×6) or Large (8×8), optionally set a seed, then create a world. Continue loads the single saved world. A day lasts 20 real minutes by default. Pausing, inventory, dialogue and console input suspend simulation. F5 saves and F9 reloads. The pause menu also saves and returns to the main menu.
 
+In Pause → Settings, choose Low for the baseline look, Medium for sunlight and nearby shadows, or High for shadows at a longer distance. Directional shadows can be turned off independently on Medium and High. Changes apply immediately and carry over to later sessions.
+
 ## Controls
 
 | Input | Action |
@@ -82,7 +84,7 @@ Press backtick. Enter submits a command, Up and Down browse command history, and
 | `npc_debug on\|off` | Toggle navigation diagnostics |
 | `npc_visit ID` | Teleport near an existing villager |
 | `npc_spawn` | Spawn a villager near the player |
-| `visuals on\|off` | Toggle optional sky and sun |
+| `visuals on\|off` | Toggle the procedural sky and sun disk |
 | `save` / `load` | Save / reload the world |
 | `clear` | Clear console output |
 
