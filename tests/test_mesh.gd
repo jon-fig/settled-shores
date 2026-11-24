@@ -40,6 +40,15 @@ func run(tf: TestFramework) -> void:
 	air_chunk[Vector2i.ZERO] = Chunk.new(Vector2i.ZERO)
 	tf.check(ChunkMesher.build_chunk_mesh(air_chunk, Vector2i.ZERO) == null, "empty chunks produce no mesh")
 
+	var corner_chunk := Chunk.new(Vector2i.ZERO)
+	var diagonal := Chunk.new(Vector2i.ONE)
+	corner_chunk.set_block(Vector3i(15, 8, 15), Blocks.STONE)
+	var across := {Vector2i.ZERO: corner_chunk, Vector2i.ONE: diagonal}
+	var clear_corner := _top_corner_value(across)
+	diagonal.set_block(Vector3i(0, 9, 0), Blocks.STONE)
+	tf.check(_top_corner_value(across) < clear_corner, "diagonal opaque neighbor shades the adjacent top corner")
+	diagonal.set_block(Vector3i(0, 9, 0), Blocks.TALL_GRASS)
+	tf.equal(_top_corner_value(across), clear_corner, "transparent decoration leaves AO clear")
 	tf.begin_suite("Chunk geometry and collision")
 	var world := VoxelWorld.new()
 	world.generate(555, 2, 2)
@@ -64,9 +73,23 @@ func run(tf: TestFramework) -> void:
 	tf.check(border_shape != null, "neighbour chunk keeps collision after a border edit")
 	if border_shape != null:
 		tf.equal(border_shape.get_faces().size(), border_geometry.faces.size(), "neighbour collision matches its mesh after a border edit")
+	rebuild_signals.clear()
+	world.set_block(Vector3i(15, WorldConfig.WORLD_HEIGHT-2, 15), Blocks.STONE)
+	tf.check(rebuild_signals.has(Vector2i.ONE), "corner placement refreshes AO in the diagonally adjacent chunk")
+	rebuild_signals.clear()
+	world.set_block(Vector3i(15, WorldConfig.WORLD_HEIGHT-2, 15), Blocks.AIR)
+	tf.check(rebuild_signals.has(Vector2i.ONE), "corner removal refreshes diagonal AO")
 	world.free()
 
 func _vertex_count(mesh: ArrayMesh) -> int:
 	if mesh == null or mesh.get_surface_count() == 0:
 		return 0
 	return mesh.surface_get_array_len(0)
+
+func _top_corner_value(chunks: Dictionary) -> float:
+	var mesh: ArrayMesh = ChunkMesher.build_chunk_geometry(chunks, Vector2i.ZERO, false, true).mesh
+	var arrays := mesh.surface_get_arrays(0)
+	for i in arrays[Mesh.ARRAY_VERTEX].size():
+		if arrays[Mesh.ARRAY_VERTEX][i] == Vector3(16, 9, 16) and arrays[Mesh.ARRAY_NORMAL][i].dot(Vector3.UP) > 0.99:
+			return arrays[Mesh.ARRAY_COLOR][i].r
+	return -1.0

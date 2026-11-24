@@ -54,6 +54,10 @@ const FACES := [
 ## Godot uses clockwise front faces for both drawing and one-sided collision.
 const QUAD_ORDER := [0, 2, 1, 0, 3, 2]
 
+const FLIPPED_QUAD_ORDER := [1, 0, 3, 1, 3, 2]
+## First occurrence of each corner in the cached six-vertex UV array.
+const CORNER_UV_INDEX := [0, 2, 1, 4]
+
 static var _tables_ready := false
 static var _opaque_lookup := PackedByteArray()
 static var _decoration_lookup := PackedByteArray()
@@ -68,7 +72,7 @@ static func build_chunk_mesh(chunks: Dictionary, chunk_pos: Vector2i, solid_only
 
 ## Builds the render mesh plus the triangle list used for collision.
 ## Returns {mesh: ArrayMesh|null, faces: PackedVector3Array, face_count: int}.
-static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_only := false) -> Dictionary:
+static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_only := false, ao := false) -> Dictionary:
 	var chunk: Chunk = chunks.get(chunk_pos)
 	if chunk == null:
 		return _empty_geometry()
@@ -101,6 +105,36 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 	var corners_table := _corner_table
 	var normal_table := _normal_table
 	var brightness_table := _brightness_table
+
+	var padded := size + 2
+	var stride := padded * padded
+	var occupancy := PackedByteArray()
+	var offsets := []
+	if ao:
+		occupancy.resize((max_y + 4) * stride)
+		for z in range(-1, size + 1):
+			for x in range(-1, size + 1):
+				var pos := Vector3i(origin) + Vector3i(x, 0, z)
+				var source: Chunk = chunks.get(WorldConfig.world_to_chunk(pos))
+				if source == null:
+					continue
+				var src := WorldConfig.chunk_index(WorldConfig.local_from_world(pos))
+				var dst := stride + (z + 1) * padded + x + 1
+				for h in range(mini(max_y + 2, height)):
+					occupancy[dst] = opaque[source.blocks[src]]
+					src += layer_stride
+					dst += stride
+		for face: Dictionary in FACES:
+			var sides := PackedInt32Array()
+			var n: Vector3i = face.normal
+			for corner: Vector3 in face.corners:
+				if n.x == 0:
+					sides.append(int(corner.x) * 2 - 1)
+				if n.y == 0:
+					sides.append((int(corner.y) * 2 - 1) * stride)
+				if n.z == 0:
+					sides.append((int(corner.z) * 2 - 1) * padded)
+			offsets.append(sides)
 
 	for y in range(max_y + 1):
 		var layer := y * layer_stride
@@ -160,6 +194,25 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 
 					var corners := corners_table[face_index]
 					var normal := normal_table[face_index]
+					if ao:
+						var levels := PackedByteArray()
+						var outside := (y + 1) * stride + (z + 1) * padded + x + 1
+						outside += int(normal.x) + int(normal.z) * padded + int(normal.y) * stride
+						var steps: PackedInt32Array = offsets[face_index]
+						for k in range(4):
+							var a := steps[k * 2]
+							var b := steps[k * 2 + 1]
+							var sides := occupancy[outside + a] + occupancy[outside + b]
+							levels.append(3 if sides == 2 else sides + occupancy[outside + a + b])
+						var order := FLIPPED_QUAD_ORDER if levels[0] + levels[2] > levels[1] + levels[3] else QUAD_ORDER
+						var atlas_uv := _face_uvs[uv_base + face_index]
+						for k: int in order:
+							vertices.append(position + corners[k])
+							normals.append(normal)
+							colors.append(color.darkened(0.055 * levels[k]))
+							uvs.append(atlas_uv[CORNER_UV_INDEX[k]])
+						face_count += 1
+						continue
 					uvs.append_array(_face_uvs[uv_base + face_index])
 					for corner_index: int in QUAD_ORDER:
 						vertices.append(position + corners[corner_index])
