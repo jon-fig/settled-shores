@@ -8,7 +8,7 @@ const DAYTIME_WAKE_ENERGY := 88.0
 const GROUND_WAKE_ENERGY := 80.0
 
 static func phase(clock: SimulationClock, actor_id: String) -> String:
-	var offset := int(actor_id.hash() % 61) - 30
+	var offset := int(NpcDefinition.seed_id(actor_id).hash() % 61) - 30
 	var minute := posmod(clock.minute_of_day() + offset, SimulationClock.DAY_MINUTES)
 	if minute < 360 or minute >= 1320:
 		return "night"

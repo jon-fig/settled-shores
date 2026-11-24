@@ -228,7 +228,7 @@ static func validate_npcs(entries: Variant, require_survival := false) -> String
 				return error
 		if not entry.get("id") is String:
 			return "a saved villager has an invalid id"
-		var npc_id := String(entry.id).strip_edges()
+		var npc_id := NpcDefinition.canonical_id(String(entry.id).strip_edges())
 		if npc_id == "":
 			return "a saved villager is missing its id"
 		if seen.has(npc_id):
