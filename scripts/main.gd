@@ -72,6 +72,8 @@ func _ready() -> void:
 	pause_menu.save_requested.connect(_save_from_pause)
 	pause_menu.leave_requested.connect(_leave_game)
 	pause_menu.preference_changed.connect(_change_pause_preference)
+	pause_menu.ai_setting_changed.connect(_change_ai_setting)
+	pause_menu.ai_controller_changed.connect(_change_ai_controller)
 
 	menu = MainMenu.new()
 	ui_layer.add_child(menu)
@@ -203,6 +205,7 @@ func _create_session() -> bool:
 	npc_manager.name = "NpcManager"
 	world.add_child(npc_manager)
 	npc_manager.setup(world, player)
+	npc_manager.apply_ai_settings(settings)
 	npc_manager.events.published.connect(_on_world_event)
 	speech_bubbles = SpeechBubbleLayer.new()
 	speech_bubbles.name = "SpeechBubbles"
@@ -285,6 +288,8 @@ func _teardown_session() -> void:
 		player = null
 	if npc_manager != null and npc_manager.events.published.is_connected(_on_world_event):
 		npc_manager.events.published.disconnect(_on_world_event)
+	if npc_manager != null and is_instance_valid(npc_manager) and npc_manager.llm != null:
+		npc_manager.llm.reset_session()
 	if world != null:
 		world.cancel_preparation()
 		remove_child(world)
@@ -319,7 +324,7 @@ func _input(event: InputEvent) -> void:
 	player.set_mouse_captured(false)
 	hud.set_paused(false)
 	get_tree().paused = true
-	pause_menu.open(settings)
+	pause_menu.open(settings, _ai_snapshot())
 	get_viewport().set_input_as_handled()
 
 func _resume_game() -> void:
@@ -340,6 +345,74 @@ func _leave_game(quit_game: bool) -> void:
 	else:
 		menu.set_continue_available(FileAccess.file_exists(save_path))
 		menu.show()
+
+func _ai_snapshot() -> Dictionary:
+	var villagers: Array = []
+	if npc_manager != null and is_instance_valid(npc_manager):
+		for villager: Villager in npc_manager.npcs:
+			if not is_instance_valid(villager):
+				continue
+			villagers.append({
+				"id": villager.npc_id,
+				"name": villager.display_name,
+				"mode": "llm" if npc_manager.llm != null and npc_manager.llm.is_llm_controlled(villager.npc_id) else "local",
+			})
+	return {
+		"enabled": settings.ai_enabled,
+		"provider": settings.ai_provider,
+		"model": settings.ai_model,
+		"max_output_tokens": settings.ai_max_output_tokens,
+		"requests_per_minute": settings.ai_requests_per_minute,
+		"tokens_per_minute": settings.ai_tokens_per_minute,
+		"session_token_budget": settings.ai_session_token_budget,
+		"credentials": {
+			"groq": LlmConfig.credential_available("groq"),
+			"nvidia": LlmConfig.credential_available("nvidia"),
+			"mock": true,
+		},
+		"villagers": villagers,
+	}
+
+func _change_ai_setting(key: String, value: Variant) -> void:
+	var error := ""
+	match key:
+		"ai_enabled":
+			error = settings.set_ai_enabled(bool(value))
+		"ai_provider":
+			error = settings.set_ai_provider(String(value))
+		"ai_model":
+			error = settings.set_ai_model(String(value))
+		"max_output_tokens", "requests_per_minute", "tokens_per_minute", "session_token_budget":
+			error = settings.set_ai_budget(key, int(value))
+		_:
+			error = "Unknown AI setting."
+	if npc_manager != null and is_instance_valid(npc_manager):
+		npc_manager.apply_ai_settings(settings)
+	pause_menu.show_status(error if error != "" else "AI settings updated.")
+
+func _change_ai_controller(npc_id: String, enabled: bool) -> void:
+	if npc_manager == null or not is_instance_valid(npc_manager):
+		return
+	var result := npc_manager.set_controller_mode(npc_id, "llm" if enabled else "local")
+	if not bool(result.get("ok", false)):
+		pause_menu.show_status(String(result.get("error", "Controller change failed.")))
+		return
+	var villager: Villager = npc_manager.get_by_id(npc_id)
+	var name := villager.display_name if villager != null else npc_id
+	if enabled and not permissions_ready_for_ai():
+		var reason := "enable external AI and configure the provider and model."
+		if settings.ai_provider != "mock" and not LlmConfig.credential_available(settings.ai_provider):
+			reason = "%s is not set." % LlmConfig.env_var_for(settings.ai_provider)
+		pause_menu.show_status("%s uses the LLM controller, but external requests are unavailable: %s" % [name, reason])
+		return
+	pause_menu.show_status("%s now uses the %s controller." % [name, "LLM" if enabled else "deterministic"])
+
+func permissions_ready_for_ai() -> bool:
+	if not settings.ai_enabled:
+		return false
+	if settings.ai_provider == "mock":
+		return true
+	return settings.ai_model.strip_edges() != "" and LlmConfig.credential_available(settings.ai_provider)
 
 func _change_pause_preference(key: String, value: Variant) -> void:
 	var error := ""
