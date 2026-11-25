@@ -13,6 +13,7 @@ var _actions: VBoxContainer
 var _preferences: VBoxContainer
 var _status: Label
 var _display: OptionButton
+var _resolution: OptionButton
 var _graphics: OptionButton
 var _shadows: CheckButton
 var _effect_buttons := {}
@@ -67,6 +68,14 @@ func _ready() -> void:
 	_row(_preferences, "Display mode", _display)
 	_display.item_selected.connect(func(index: int) -> void:
 		preference_changed.emit("display_mode", DisplaySettings.MODES.keys()[index]))
+	_resolution = OptionButton.new()
+	for key: String in DisplaySettings.RESOLUTION_ORDER:
+		_resolution.add_item(DisplaySettings.resolution_label(key))
+		_resolution.set_item_metadata(_resolution.item_count - 1, key)
+	_resolution.tooltip_text = "Choosing a size switches to windowed mode, up to Full HD. Fullscreen uses the display's resolution."
+	_row(_preferences, "Window resolution", _resolution)
+	_resolution.item_selected.connect(func(index: int) -> void:
+		preference_changed.emit("resolution", _resolution.get_item_metadata(index)))
 	_graphics = OptionButton.new()
 	for preset: String in GameSettings.GRAPHICS_PRESETS:
 		_graphics.add_item("Medium (Recommended)" if preset == "medium" else preset.capitalize())
@@ -162,6 +171,7 @@ func _build_ai_page(column: VBoxContainer) -> void:
 
 func open(settings: GameSettings, ai := {}) -> void:
 	_display.select(DisplaySettings.MODES.keys().find(settings.display_mode))
+	_resolution.select(maxi(0, DisplaySettings.RESOLUTION_ORDER.find(settings.resolution)))
 	_graphics.select(GameSettings.GRAPHICS_PRESETS.find(settings.graphics_preset))
 	_shadows.disabled = settings.graphics_preset == "low"
 	_shadows.set_pressed_no_signal(settings.shadows_enabled)

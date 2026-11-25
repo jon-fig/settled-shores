@@ -81,6 +81,7 @@ func _ready() -> void:
 	menu.continue_requested.connect(_on_continue_requested)
 	menu.quit_requested.connect(_on_quit_requested)
 	display.apply(get_window(), settings.display_mode, false)
+	display.apply_resolution(get_window(), settings.resolution)
 	menu.select_display(display.selected)
 	if _settings_error != "":
 		menu.show_status("Settings: %s (using defaults)." % _settings_error)
@@ -416,9 +417,22 @@ func permissions_ready_for_ai() -> bool:
 
 func _change_pause_preference(key: String, value: Variant) -> void:
 	var error := ""
+	var status := ""
 	match key:
 		"display_mode":
 			error = change_display(String(value))
+		"resolution":
+			var resolution_key := String(value)
+			error = settings.set_resolution(resolution_key)
+			if error == "":
+				if settings.display_mode != "windowed":
+					error = change_display("windowed")
+					if error == "":
+						status = "Resolution set to %s. Switched to windowed mode." % DisplaySettings.resolution_label(resolution_key)
+				else:
+					error = display.apply_resolution(get_window(), settings.resolution)
+					if error == "":
+						status = "Resolution set to %s." % DisplaySettings.resolution_label(resolution_key)
 		"graphics_preset":
 			error = settings.set_graphics_preset(String(value))
 			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
@@ -441,7 +455,7 @@ func _change_pause_preference(key: String, value: Variant) -> void:
 		"debug_overlay_visible":
 			error = settings.set_debug_overlay_visible(bool(value))
 			hud.set_debug_visible(settings.debug_overlay_visible)
-	pause_menu.show_status(error)
+	pause_menu.show_status(error if error != "" else status)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if world == null or player == null:
@@ -583,7 +597,9 @@ func change_display(mode: String) -> String:
 	var error := display.apply(get_window(), mode, false)
 	menu.select_display(display.selected)
 	if error == "" and settings != null:
-		error = settings.set_display_mode(display.selected)
+		error = display.apply_resolution(get_window(), settings.resolution)
+		if error == "":
+			error = settings.set_display_mode(display.selected)
 	call_deferred("_restore_display_mouse")
 	return error
 
