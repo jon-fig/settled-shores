@@ -209,6 +209,11 @@ func _register_commands() -> void:
 	registry.register("npc_debug", "npc_debug on|off", "Toggle villager navigation diagnostics", 1, 1, _cmd_npc_debug)
 	registry.register("npc_visit", "npc_visit ID", "Move the player near an existing villager (e.g. vlg_1)", 1, 1, _cmd_npc_visit)
 	registry.register("npc_spawn", "npc_spawn", "Create a new villager near the player. Takes no arguments. Use npc_visit ID to visit an existing villager", 0, 0, _cmd_npc_spawn)
+	registry.register("npc_controller", "npc_controller ID llm|local", "Switch one villager between the deterministic and LLM controllers", 2, 2, _cmd_npc_controller)
+	registry.register("npc_llm_info", "npc_llm_info ID", "Inspect an LLM villager's observation, decision, validation and usage", 1, 1, _cmd_npc_llm_info)
+	registry.register("npc_llm_pause", "npc_llm_pause", "Stop dispatching new external AI requests", 0, 0, _cmd_npc_llm_pause)
+	registry.register("npc_llm_resume", "npc_llm_resume", "Resume external AI requests", 0, 0, _cmd_npc_llm_resume)
+	registry.register("npc_llm_stats", "npc_llm_stats", "Show request, token and queue statistics", 0, 0, _cmd_npc_llm_stats)
 	registry.register("sleep", "sleep [ID]", "Show sleep state, recovery rate and simulated hours for the player or a villager", 0, 1, _cmd_sleep)
 	registry.register("say", "say TEXT...", "Publish a test speech event from the player (up to eight words)", 1, 8, _cmd_say)
 	registry.register("speech", "speech [COUNT]", "Show recent speech events and active world-space bubbles", 0, 1, _cmd_speech)
@@ -484,6 +489,55 @@ func _cmd_npc_spawn(_args: PackedStringArray) -> String:
 		return "Error: " + String(result["error"])
 	var villager: Villager = result["villager"]
 	return "Spawned %s (%s) nearby." % [villager.display_name, villager.npc_id]
+
+func _cmd_npc_controller(args: PackedStringArray) -> String:
+	var manager := _manager()
+	if manager == null or manager.llm == null:
+		return NO_SESSION
+	var mode := String(args[1]).to_lower()
+	if mode in ["local", "deterministic", "off"]:
+		mode = "local"
+	elif mode in ["llm", "on"]:
+		mode = "llm"
+	else:
+		return "Error: usage: npc_controller ID llm|local"
+	var result: Dictionary = manager.set_controller_mode(String(args[0]), mode)
+	if not bool(result.get("ok", false)):
+		return "Error: " + String(result.get("error", "controller change failed"))
+	var villager: Villager = manager.get_by_id(String(args[0]))
+	var name := villager.display_name if villager != null else String(args[0])
+	var text := "%s now uses the %s controller." % [name, "LLM" if mode == "llm" else "deterministic"]
+	if mode == "llm":
+		var configuration_error: String = manager.llm.config.validate()
+		if configuration_error != "":
+			text += " External requests are unavailable: %s. Deterministic fallback is active." % configuration_error
+	return text
+
+func _cmd_npc_llm_info(args: PackedStringArray) -> String:
+	var manager := _manager()
+	if manager == null or manager.llm == null:
+		return NO_SESSION
+	return manager.llm.inspector_report(String(args[0]))
+
+func _cmd_npc_llm_pause(_args: PackedStringArray) -> String:
+	var manager := _manager()
+	if manager == null or manager.llm == null:
+		return NO_SESSION
+	manager.llm.set_requests_paused(true)
+	return "External AI requests paused. Selected villagers use deterministic fallback."
+
+func _cmd_npc_llm_resume(_args: PackedStringArray) -> String:
+	var manager := _manager()
+	if manager == null or manager.llm == null:
+		return NO_SESSION
+	manager.llm.set_requests_paused(false)
+	return "External AI requests resumed."
+
+func _cmd_npc_llm_stats(_args: PackedStringArray) -> String:
+	var manager := _manager()
+	if manager == null or manager.llm == null:
+		return NO_SESSION
+	return manager.llm.stats_report()
 
 func _cmd_sleep(args: PackedStringArray) -> String:
 	var world := _world()

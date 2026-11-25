@@ -1,0 +1,274 @@
+class_name LlmObservationBuilder
+extends RefCounted
+## Builds a compact, bounded semantic observation for one villager.
+##
+## Restrictions are intentional:
+##   - only the actor's own inventory and equipment;
+##   - nearby villagers by distance, never their inventories;
+##   - only surface-visible resources within a small radius;
+##   - only speech this actor actually received in its perception inbox;
+##   - remembered locations are the actor's own bounded memory.
+## No raw chunks, navigation graphs or hidden underground resources are exposed.
+
+const SIGHT_RADIUS := 10.0
+const RESOURCE_RADIUS := 8
+const BED_RADIUS := 10.0
+const MAX_NEARBY_VILLAGERS := 5
+const MAX_SPEECH := 4
+const MAX_OTHER_EVENTS := 2
+const MAX_RESOURCES := 4
+const MAX_MEMORY := 8
+const MAX_TEXT_CHARS := 3800
+
+var manager: NpcManager = null
+var npc: Villager = null
+var memory: Array = []
+var history: Array = []
+
+func _init(p_manager: NpcManager, p_npc: Villager, p_memory: Array = [], p_history: Array = []) -> void:
+	manager = p_manager
+	npc = p_npc
+	memory = p_memory
+	history = p_history
+
+func build() -> Dictionary:
+	if npc == null or npc.world == null or manager == null:
+		return {}
+	var world := npc.world
+	var now_seconds := manager.social.now_seconds()
+	var current := _task_summary()
+	var observation := {
+		"time": world.clock.label(),
+		"day_phase": DailyRoutine.phase(world.clock, npc.npc_id),
+		"position": _coords(npc.get_cell()),
+		"needs": {
+			"satiety": roundi(float(npc.survival.needs.satiety)),
+			"hydration": roundi(float(npc.survival.needs.hydration)),
+			"energy": roundi(float(npc.survival.needs.energy)),
+		},
+		"activity": current,
+		"inventory": _inventory(),
+		"equipped": npc.survival.inventory.equipped,
+		"nearby_villagers": _nearby_villagers(),
+		"nearby_resources": _scan_resources(),
+		"remembered_resources": _remembered_resources(),
+		"features": _features(),
+		"speech": _speech(now_seconds),
+		"recent_events": _other_events(now_seconds),
+		"recent_outcomes": _recent_outcomes(),
+		"objectives": "Survive, maintain needs, and help the village.",
+		"memory_note": "Bounded session memory; no global map knowledge.",
+	}
+	return observation
+
+## Stable compact JSON. Optional sections are dropped before the payload can
+## exceed the input budget; the core identity, needs, activity and inventory stay.
+func render(observation: Dictionary) -> String:
+	if observation.is_empty():
+		return "{}"
+	var text := JSON.stringify(observation)
+	if text.length() <= MAX_TEXT_CHARS:
+		return text
+	var trimmed: Dictionary = observation.duplicate(true)
+	for key: String in ["remembered_resources", "recent_events", "nearby_villagers", "nearby_resources"]:
+		trimmed.erase(key)
+		text = JSON.stringify(trimmed)
+		if text.length() <= MAX_TEXT_CHARS:
+			return text
+	return JSON.stringify(trimmed)
+
+func estimate_text_tokens(text: String) -> int:
+	return LlmConfig.estimate_tokens(text)
+
+func _task_summary() -> Dictionary:
+	var task: Dictionary = npc.tasks.current
+	var request: Dictionary = task.get("request", {})
+	var activity := {
+		"state": npc.get_state_name(),
+		"task": String(request.get("action", "")) if not request.is_empty() else "",
+		"status": String(task.get("status", "")) if not task.is_empty() else "",
+		"resource": String(request.get("resource", "")),
+		"recipe": String(request.get("recipe", "")),
+		"collected": int(task.get("collected", 0)),
+		"quantity": int(request.get("quantity", 1)),
+		"maintenance": bool(task.get("maintenance", false)),
+		"rest_phase": npc.tasks.rest.phase,
+	}
+	return activity
+
+func _inventory() -> Array:
+	var result: Array = []
+	for stack: Dictionary in npc.survival.inventory.stacks():
+		result.append({"item": String(stack.get("item", "")), "count": int(stack.get("count", 0))})
+	return result
+
+func _nearby_villagers() -> Array:
+	var result: Array = []
+	var origin := npc.get_world_position()
+	for other: Villager in manager.npcs:
+		if other == npc or not is_instance_valid(other):
+			continue
+		var distance := origin.distance_to(other.get_world_position())
+		if distance > SIGHT_RADIUS:
+			continue
+		var task: Dictionary = other.tasks.current
+		var request: Dictionary = task.get("request", {})
+		result.append({
+			"id": other.npc_id,
+			"name": other.display_name,
+			"distance": snappedf(distance, 0.1),
+			"state": other.get_state_name(),
+			"activity": String(request.get("action", "")),
+			"directed": false,
+		})
+	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a.distance) < float(b.distance))
+	return result.slice(0, MAX_NEARBY_VILLAGERS)
+
+func _speech(now_seconds: float) -> Array:
+	var directed: Array = []
+	var overheard: Array = []
+	for event: Dictionary in npc.inbox.pending(now_seconds):
+		if String(event.get("type", "")) != WorldEvent.TYPE_SPEECH:
+			continue
+		var metadata: Dictionary = event.get("metadata", {})
+		var entry := {
+			"id": String(event.get("id", "")),
+			"source": String(event.get("source", "")),
+			"from": String(metadata.get("speaker_name", event.get("source", ""))),
+			"text": String(event.get("text", "")),
+			"directed": bool(event.get("directed_at_me", false)),
+		}
+		if entry.directed:
+			directed.append(entry)
+		else:
+			overheard.append(entry)
+		if directed.size() + overheard.size() >= MAX_SPEECH:
+			break
+	var result: Array = directed + overheard
+	return result.slice(0, MAX_SPEECH)
+
+func _other_events(now_seconds: float) -> Array:
+	var result: Array = []
+	for event: Dictionary in npc.inbox.pending(now_seconds):
+		var event_type := String(event.get("type", ""))
+		if event_type == WorldEvent.TYPE_SPEECH:
+			continue
+		var text := String(event.get("text", ""))
+		if text == "":
+			text = String((event.get("metadata", {}) as Dictionary).get("status", event_type))
+		result.append({"type": event_type, "text": text})
+		if result.size() >= MAX_OTHER_EVENTS:
+			break
+	return result
+
+func _recent_outcomes() -> Array:
+	var result: Array = []
+	for entry: Dictionary in history:
+		if not entry.has("status"):
+			continue
+		result.append({
+			"action": String(entry.get("action", "")),
+			"status": String(entry.get("status", "")),
+			"reason": String(entry.get("reason", "")),
+			"collected": int(entry.get("collected", 0)),
+		})
+		if result.size() >= 3:
+			break
+	return result
+
+func _remembered_resources() -> Array:
+	var result: Array = []
+	var origin := npc.get_cell()
+	for entry: Dictionary in memory:
+		var pos: Array = entry.get("position", [])
+		if pos.size() != 3:
+			continue
+		var cell := Vector3i(int(pos[0]), int(pos[1]), int(pos[2]))
+		var distance := Vector2i(cell.x - origin.x, cell.z - origin.z).length()
+		if distance > 32.0:
+			continue
+		result.append({
+			"resource": String(entry.get("resource", "")),
+			"position": pos.duplicate(),
+			"distance": snappedf(distance, 0.1),
+		})
+		if result.size() >= MAX_MEMORY:
+			break
+	return result
+
+func _features() -> Dictionary:
+	var beds: Array = []
+	var origin := npc.get_world_position()
+	for cell: Vector3i in npc.world.beds.entries:
+		var center := VoxelNavigation.center_of(cell)
+		var distance := origin.distance_to(center)
+		if distance <= BED_RADIUS:
+			beds.append({"position": _coords(cell), "distance": snappedf(distance, 0.1)})
+	return {"beds_nearby": beds.slice(0, 3)}
+
+func _scan_resources() -> Array:
+	var origin := npc.get_cell()
+	var found := {}
+	for dx in range(-RESOURCE_RADIUS, RESOURCE_RADIUS + 1):
+		for dz in range(-RESOURCE_RADIUS, RESOURCE_RADIUS + 1):
+			var column := Vector3i(origin.x + dx, 0, origin.z + dz)
+			if not npc.world.is_inside(column):
+				continue
+			var top := _surface_y(column)
+			if top < 0:
+				continue
+			for depth in range(0, 4):
+				var y := top - depth
+				if y < 0:
+					continue
+				var cell := Vector3i(column.x, y, column.z)
+				var resource := _classify(npc.world.get_block(cell))
+				if resource == "":
+					continue
+				var entry: Dictionary = found.get(resource, {
+					"resource": resource, "count": 0, "nearest": [], "distance": INF,
+				})
+				entry.count = int(entry.count) + 1
+				var distance := Vector2(cell.x - origin.x, cell.z - origin.z).length()
+				if distance < float(entry.distance):
+					entry.distance = distance
+					entry.nearest = _coords(cell)
+				found[resource] = entry
+	var result: Array = []
+	for entry: Dictionary in found.values():
+		var distance := float(entry.distance)
+		result.append({
+			"resource": String(entry.resource),
+			"count": int(entry.count),
+			"nearest": entry.nearest,
+			"distance": snappedf(distance, 0.1),
+		})
+	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a.distance) < float(b.distance))
+	return result.slice(0, MAX_RESOURCES)
+
+func _surface_y(column: Vector3i) -> int:
+	var chunk: Chunk = npc.world.chunks.get(WorldConfig.world_to_chunk(column))
+	if chunk == null:
+		return -1
+	var local := WorldConfig.local_from_world(column)
+	for y in range(chunk.get_max_non_air_y(), -1, -1):
+		if chunk.get_block(Vector3i(local.x, y, local.z)) != Blocks.AIR:
+			return y
+	return -1
+
+func _classify(block: int) -> String:
+	match block:
+		Blocks.WOOD:
+			return "wood"
+		Blocks.STONE, Blocks.LOOSE_STONE:
+			return "stone"
+		Blocks.BUSH:
+			return "food"
+		Blocks.SPRING:
+			return "water"
+	return ""
+
+func _coords(cell: Vector3i) -> Array:
+	return [cell.x, cell.y, cell.z]
