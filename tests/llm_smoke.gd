@@ -49,7 +49,10 @@ func _mock_gather() -> void:
 	if target.is_empty():
 		_tf.check(false, "a reachable trunk exists for the end-to-end gather test")
 		return
-	_place_ada(target.stand)
+	var start_cell := _find_approach(target.stand, target.cell)
+	_place_ada(start_cell)
+	_clear_competing_wood(start_cell, target.cell)
+	var start_position := _ada.get_world_position()
 	_manager.set_controller_mode("vlg_1", "llm")
 	var controller := _ada.controller as LlmVillagerController
 	controller._needs_decision = true
@@ -69,7 +72,12 @@ func _mock_gather() -> void:
 	_tf.check(frames < 900, "Ada completed the mock gather task in bounded time")
 	_tf.equal(_ada.tasks.last_result.get("status", ""), "completed", "the real task executor reports completion")
 	_tf.check(_ada.survival.inventory.count("log") > before, "harvesting credited Ada's real inventory")
-	_tf.check(_ada.get_world_position().distance_to(VoxelNavigation.center_of(target.stand)) < 2.0, "Ada navigated through actual voxel terrain")
+	print("  info Ada gather start=%s final=%s task=%s" % [
+		str(start_position), str(_ada.get_world_position()), JSON.stringify(_ada.tasks.last_result),
+	])
+	_tf.check(start_position.distance_to(VoxelNavigation.center_of(target.stand)) >= 2.0, "Ada starts away from the resource")
+	_tf.check(_ada.get_world_position().distance_to(start_position) >= 1.0, "Ada walked through actual voxel terrain")
+	_tf.check(_ada.get_world_position().distance_to(VoxelNavigation.center_of(target.stand)) < 2.0, "Ada reached the interaction position")
 	var observation := String(_manager.llm.state_for("vlg_1").observation)
 	_tf.check(observation.contains("\"status\":\"completed\""), "the next observation includes the task outcome")
 
@@ -85,8 +93,10 @@ func _mock_chat() -> void:
 	_manager.llm.min_decision_interval = 0.0
 	_manager.llm.scheduler.requests_per_minute = 60
 	_manager.llm.scheduler.tokens_per_minute = 500000
-	_place_ada(target.stand)
-	var player_spot := _safe_near(target.stand)
+	var start_cell := _find_approach(target.stand, target.cell)
+	_place_ada(start_cell)
+	_clear_competing_wood(start_cell, target.cell)
+	var player_spot := _safe_near(_ada.get_cell())
 	if player_spot == Vector3.ZERO:
 		player_spot = VoxelNavigation.center_of(target.stand)
 	_player.apply_saved_transform(player_spot, [0.0, 0.0])
@@ -195,6 +205,43 @@ func _find_harvest_site() -> Dictionary:
 						if HarvestAction.can_reach(_world, eye, cell):
 							return {"cell": cell, "stand": stand}
 	return {}
+
+## Removes the test area's competing trunks without rebuilding chunk meshes, so
+## ResourceSearch must choose the intended tree and Ada has to walk to it.
+func _clear_competing_wood(start_cell: Vector3i, target_cell: Vector3i) -> void:
+	for dx in range(-7, 8):
+		for dz in range(-7, 8):
+			var column := Vector3i(start_cell.x + dx, 0, start_cell.z + dz)
+			if absi(column.x - target_cell.x) <= 1 and absi(column.z - target_cell.z) <= 1:
+				continue
+			var chunk: Chunk = _world.chunks.get(WorldConfig.world_to_chunk(column))
+			if chunk == null:
+				continue
+			var local := WorldConfig.local_from_world(column)
+			for y in range(1, 45):
+				if chunk.get_block(Vector3i(local.x, y, local.z)) == Blocks.WOOD:
+					chunk.set_block(Vector3i(local.x, y, local.z), Blocks.AIR)
+
+func _find_approach(stand: Vector3i, resource: Vector3i) -> Vector3i:
+	for radius in range(5, 8):
+		for dx in range(-radius, radius + 1):
+			for dz in range(-radius, radius + 1):
+				if maxi(absi(dx), absi(dz)) != radius:
+					continue
+				var candidate := Vector3i(stand.x + dx, stand.y, stand.z + dz)
+				var snapped := VoxelNavigation.snap_to_walkable(_world, candidate, 2, 3)
+				if not bool(snapped.ok):
+					continue
+				var cell: Vector3i = snapped.cell
+				if cell == stand:
+					continue
+				var eye := VoxelNavigation.center_of(cell) + Vector3.UP * 1.35
+				if HarvestAction.can_reach(_world, eye, resource):
+					continue
+				var route := VoxelNavigation.find_path(_world, cell, stand, 800)
+				if bool(route.ok) and not (route.path as Array).is_empty():
+					return cell
+	return stand
 
 func _place_ada(cell: Vector3i) -> void:
 	_ada.global_position = VoxelNavigation.center_of(cell)
