@@ -22,7 +22,7 @@ The windowed form exercises the Compatibility renderer and graphical scene asser
 godot --path . --resolution 1280x720 --windowed --script res://tests/run_tests.gd
 ```
 
-`tests/run_tests.gd` calls the unit suites, then `tests/smoke_test.gd` instantiates the main scene. The smoke path invokes survival, HUD, inventory, gameplay, communication and bed scene checks. Communication coverage includes player chat focus/submission/cancellation, input isolation, cooldowns, activity-feed delivery, bubble creation and expiry, distance hiding and actor removal. `tests/run_social.gd` runs the focused social suite. `tests/test_milestone43.gd` pins generation hashes and checks resource reachability and save compatibility. These script names are historical filenames; their checks remain part of the current suite.
+`tests/run_tests.gd` calls the unit suites, then `tests/smoke_test.gd` instantiates the main scene. For the optional LLM layer, `godot --headless --path . --script res://tests/run_llm.gd` runs the focused unit and mock-provider scene suites without real API calls. Provider setup and manual verification are documented in the [LLM integration guide](LLM_INTEGRATION.md). The smoke path invokes survival, HUD, inventory, gameplay, communication and bed scene checks. Communication coverage includes player chat focus/submission/cancellation, input isolation, cooldowns, activity-feed delivery, bubble creation and expiry, distance hiding and actor removal. `tests/run_social.gd` runs the focused social suite. `tests/test_milestone43.gd` pins generation hashes and checks resource reachability and save compatibility. These script names are historical filenames; their checks remain part of the current suite.
 
 ## Debug and benchmark scripts
 
@@ -40,7 +40,7 @@ The `fly [on|off]` developer command enables collision-preserving free flight. W
 | `godot --path . --resolution 1280x720 --script res://tests/bench_survival.gd` | Windowed gameplay frame sample |
 | `godot --path . --resolution 1280x720 --script res://tests/communication_capture.gd` | Windowed sleep, Zzz, speech-bubble and chat captures plus frame timing |
 
-`tests/world_diagnostics.gd` accepts `-- SEED PRESET VERSION` for one case. Other manual helpers include `bench_terrain_variety.gd`, `polish_capture.gd`, `terrain_capture.gd` and `communication_capture.gd`. The capture scripts write images under `.godot/`. Benchmarks are measurements, not pass/fail gates. See [performance notes](PERFORMANCE.md) for recorded hardware and results.
+`tests/run_llm.gd` runs the focused LLM suite: provider parsing/redaction, observation restrictions, personalities, decision validation, scheduling, controller switching, stale responses, speech gating, save/load, offline fallback and mock gather/chat integration. It uses no network. `tests/world_diagnostics.gd` accepts `-- SEED PRESET VERSION` for one case. Other manual helpers include `bench_terrain_variety.gd`, `polish_capture.gd`, `terrain_capture.gd` and `communication_capture.gd`. The capture scripts write images under `.godot/`. Benchmarks are measurements, not pass/fail gates. See [performance notes](PERFORMANCE.md) for recorded hardware and results.
 
 ## Project layout
 
@@ -52,6 +52,7 @@ The `fly [on|off]` developer command enables collision-preserving free flight. W
 | `scripts/player/`, `scripts/building/` | Movement, viewmodel and placement |
 | `scripts/survival/` | Inventory, recipes, needs and harvesting |
 | `scripts/npc/`, `scripts/social/` | NPC tasks, controllers, navigation, events and perception |
+| `scripts/llm/` | Optional external-model providers, observations, decisions, scheduling and controller |
 | `scripts/ui/`, `scripts/dev/` | Gameplay UI and console |
 | `tests/` | Automated suites, smoke checks, diagnostics and benchmarks |
 

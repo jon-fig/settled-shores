@@ -8,7 +8,7 @@ Villagers have deterministic controllers and local execution. A controller choos
 
 ## Controller boundary
 
-`VillageController` provides a small stocking routine and inherited seeded wandering. `NpcController` is the controller interface. A future controller can call `request_task()` with a structured dictionary and inspect the result, but the executor still validates the action and performs world changes. No external model, generated dialogue or API connection is implemented.
+`VillageController` provides a small stocking routine and inherited seeded wandering. `NpcController` is the controller interface. Any controller can call `request_task()` with a structured dictionary and inspect the result, but the executor still validates the action and performs world changes. `LlmVillagerController` is optional and off by default; it asks the LLM service for a high-level intention and applies it through the same executor.
 
 | Request | Arguments |
 | --- | --- |
@@ -18,6 +18,14 @@ Villagers have deterministic controllers and local execution. A controller choos
 | `eat`, `drink`, `rest` | No arguments |
 
 Only one task runs at a time and at most one ordinary job is suspended for a critical need. Requests return a pending acknowledgement or a failure reason. Terminal results include the action, status and, for gathering, committed quantity. A task has 90 seconds of active time and two target retries. Cancellation returns the units already collected. Resuming a job revalidates route, resource, equipment and inventory. Saved checkpoints retain committed progress and time budget; transient search and animation state restart after load.
+
+## Optional LLM controller
+
+`NpcManager.llm` owns a disabled `LlmVillagerService`. The console commands `npc_controller ID llm|local`, `npc_llm_info ID`, `npc_llm_pause`, `npc_llm_resume` and `npc_llm_stats`, plus Pause → AI settings, switch one villager independently. Switching preserves identity, appearance, position, inventory, needs, active work and session memory. A pending response belongs to the old controller generation and is discarded. Loading a save returns everyone to deterministic control and starts no requests.
+
+Observations include the actor's own needs, activity, inventory and equipment, nearby villagers, surface resources within eight blocks, nearby beds, received speech, recent outcomes and bounded remembered resource locations. Other inventories, underground resources and unrestricted world data are excluded. The existing eight-block hearing radius and perception inbox remain the only speech delivery path. Explicitly addressed speech is prioritised; undirected villager chatter does not start a decision, which prevents uncontrolled model-to-model conversation loops. A conversation may receive at most two replies from the same listener, with a 30 second per-speaker cooldown.
+
+The shared scheduler allows one request at a time and enforces 12 requests and 12,000 tokens per minute by default, a configurable output reserve of 256 tokens and an optional session budget. Provider-reported usage is tracked separately from local estimates. Requests are event-driven, not per-frame: initial idle, task completion, directed speech, blocking and at most one idle reconsideration per configured interval (15 seconds by default). Any failure falls back to the deterministic controller. See the [LLM integration guide](LLM_INTEGRATION.md).
 
 ## Navigation and resource discovery
 
@@ -45,7 +53,7 @@ Needs latch below 35 and release at 65. A reserve at 12 or below can interrupt o
 
 ## Limits
 
-Wandering candidates are accepted only when bounded navigation finds routes both to the candidate and back to the villager's origin. This filters one-way ledges and drops during ordinary wandering. Resource and bed searches use fixed budgets, so distant, disconnected or enclosed sites may fail. A physically enclosed villager may need a terrain edit. Bed preference grants no ownership. Hearing and bubble visibility use distance without wall occlusion. Speech bubbles are presentation only: they are capped, nearby-only and not an off-screen conversation indicator. Social history, inboxes, conversations and bubbles reset on reload. Future AI decisions can use these structured observations while Godot remains responsible for execution and validation.
+Wandering candidates are accepted only when bounded navigation finds routes both to the candidate and back to the villager's origin. This filters one-way ledges and drops during ordinary wandering. Resource and bed searches use fixed budgets, so distant, disconnected or enclosed sites may fail. A physically enclosed villager may need a terrain edit. Bed preference grants no ownership. Hearing and bubble visibility use distance without wall occlusion. Speech bubbles are presentation only: they are capped, nearby-only and not an off-screen conversation indicator. Social history, inboxes, conversations and bubbles reset on reload. LLM controller assignment and model memory are session state; AI provider/model/budget preferences are machine settings. Live Groq/NVIDIA compatibility is not covered by automated tests, which use the mock provider. External decisions use structured observations while Godot remains responsible for execution and validation.
 
 The eight authored looks live in `scripts/npc/villager_appearance.gd`, keyed by `vlg_1` through `vlg_8`. Add a look by combining a hairstyle, optional facial hair, collar and waist or shoulder accessories with independent skin, hair, fabric, leather and metal colors. Build and height multipliers adjust the visual proportions around the shared pivots. `humanoid_geometry.gd` batches each pivot's geometry into one mesh and uses one shared vertex-color material. Open and closed eye meshes share the head pivot and switch on the existing sleep signal. Unlisted IDs use the same geometry with colors from their saved appearance.
 

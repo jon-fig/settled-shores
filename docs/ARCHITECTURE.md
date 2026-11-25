@@ -14,6 +14,7 @@ Authoritative voxel data drives rendering, collision, navigation, harvesting and
 | Player movement, harvesting and building | `scripts/player/player.gd`, `scripts/building/building_tool.gd` |
 | Needs, inventory and recipes | `scripts/survival/` |
 | Villager manager, executor, navigation and routines | `scripts/npc/` |
+| Optional LLM providers, observations, decisions and scheduling | `scripts/llm/` |
 | Speech, perception, conversations and bubble presentation | `scripts/social/` |
 | HUD, inventory, dialogue and menu | `scripts/ui/` |
 | Save validation and file writes | `scripts/world/save_manager.gd` |
@@ -56,9 +57,17 @@ Current save format 4 stores the player's ordered slots and selected hotbar inde
 
 `SocialPipeline` validates speaker identity, text, targets and cooldowns before publishing a speech event on `WorldEventBus`. Player chat, scripted villager dialogue and future controllers share this single path. `SpeechBubbleLayer` consumes published speech events for camera-facing world-space bubbles; the activity feed consumes the same events for its persistent text history. Neither presentation layer can change a task, move an actor or execute a command. Bubbles are pooled, bounded to eight active speakers, follow their live actor and hide beyond 20 blocks. Player speech is delivered to villagers inside the normal hearing radius, and each actor's bounded `PerceptionInbox` remains the controller-facing perception window.
 
+## Optional external AI
+
+`LlmVillagerService` is owned by `NpcManager` and starts disabled. All villagers therefore remain deterministic after every spawn and every save load. A player can switch one villager at a time from the console or Pause → AI settings. The controller asks the service for a decision; the service builds a bounded semantic observation, dispatches a single OpenAI-compatible request through an asynchronous `HTTPRequest`, validates the returned JSON and stores the intention. The controller applies it on an unpaused gameplay tick through `VillagerTasks` or `SocialPipeline`, so A* navigation, harvesting, crafting, inventory transactions, speech and survival priorities remain authoritative.
+
+Groq and NVIDIA NIM share the request, response, error and redaction implementation. Only the endpoint and credential variable differ. A deterministic mock provider covers automated tests and never uses HTTP. Credentials come from `GROQ_API_KEY` or `NVIDIA_API_KEY`, with an optional per-user `user://llm.cfg`; they are never written to settings, saves, inspector history or console output.
+
+`LlmScheduler` enforces one in-flight request globally, request/token-per-minute budgets, an optional session budget, request timeouts and bounded retries. `LlmObservationBuilder` exposes only the actor's own inventory, nearby villagers, surface resources in a small radius, perceived speech and bounded memory. Controller generations, actor registration and world identity reject stale responses after switching, removal, reload or regeneration. Disabled AI, missing credentials, timeouts, malformed output and provider errors fall back to deterministic behavior. See the [LLM integration guide](LLM_INTEGRATION.md).
+
 ## Boundaries and debugging
 
-The developer console is a player UI with a registry of explicit, validated commands. It calls ordinary gameplay APIs and cannot execute arbitrary scripts. NPC controllers receive structured task requests and results through `VillagerTasks`; movement, collision, inventory and world edits remain engine controlled. The social system can deliver observations without automatically changing work. This boundary supports future alternative controllers without any present external model integration.
+The developer console is a player UI with a registry of explicit, validated commands. It calls ordinary gameplay APIs and cannot execute arbitrary scripts. NPC controllers receive structured task requests and results through `VillagerTasks`; movement, collision, inventory and world edits remain engine controlled. The social system can deliver observations without automatically changing work. Alternative deterministic or external controllers use this same boundary and cannot bypass world validation.
 
 `EditProfiler` records mesh, collision, vegetation and pickup costs. `WorldDiagnostics` reads authoritative chunks to report terrain and accessibility without changing them. Tests exercise generation versions, save compatibility, navigation, player physics, HUD, interactions, NPC work and social behavior. The [development guide](DEVELOPMENT.md) lists commands. Historical measurements and bottlenecks live in [performance notes](PERFORMANCE.md).
 

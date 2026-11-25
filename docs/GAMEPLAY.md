@@ -8,6 +8,8 @@ Choose Small (4×4 chunks), Medium (6×6) or Large (8×8), optionally set a seed
 
 In Pause → Settings, Medium adds a moving cloud layer, moon and stars, gentle vegetation sway, contact shading in block corners, and a light distance haze. High increases fog density and shadow range. Low uses the basic sky and baseline lighting. Switch fog, clouds, vegetation sway, voxel AO or directional shadows individually on Medium and High. Low remembers these choices for the next time you switch back. AO changes update one visible chunk per frame. Preferences carry over between sessions.
 
+Pause → **AI settings** optionally enables external-model control for individual villagers. Choose Groq or NVIDIA NIM, enter a model identifier, enable external requests and select villagers. Credentials are supplied outside the game with `GROQ_API_KEY` or `NVIDIA_API_KEY`; the page reports only whether a key is present. Villagers remain deterministic until selected, and the game is fully playable with AI disabled or offline. See the [LLM integration guide](LLM_INTEGRATION.md) for setup, limits and manual testing.
+
 ## Controls
 
 | Input | Action |
@@ -48,7 +50,7 @@ Craft a **Bed** from four planks and two sticks. Select it in the hotbar and rig
 
 Villagers show a short world-space speech bubble above their head when they speak in dialogue. Bubbles face the camera, fade after a readable duration and hide when the speaker is more than 20 blocks away. Sleeping villagers in beds show a small animated `Zzz`; grounded rest does not. The activity feed on the right remains the persistent textual record.
 
-Press **T** during normal play to open chat. The input line takes focus, normal editing keys work, **Enter** sends and **Esc** cancels. Messages are limited to 200 characters and a one-second sending cooldown prevents accidental spam. Sent text is published through the same communication pipeline as villager speech, appears in the activity feed as `Player: "..."`, and is available to nearby villagers. Because the player is currently first-person without a visible body, a compact `You: ...` confirmation appears above the hotbar while the underlying player bubble sits out of view behind the camera. Villagers do not generate automatic replies.
+Press **T** during normal play to open chat. The input line takes focus, normal editing keys work, **Enter** sends and **Esc** cancels. Messages are limited to 200 characters and a one-second sending cooldown prevents accidental spam. Sent text is published through the same communication pipeline as villager speech, appears in the activity feed as `Player: "..."`, and is available to nearby villagers. Because the player is currently first-person without a visible body, a compact `You: ...` confirmation appears above the hotbar while the underlying player bubble sits out of view behind the camera. Deterministic villagers do not generate automatic replies. A villager explicitly switched to the optional LLM controller may reply and then perform a validated activity, within the same hearing radius and one-second player cooldown.
 
 ## Building and interaction
 
@@ -84,6 +86,10 @@ Press backtick. Enter submits a command, Up and Down browse command history, and
 | `npc_debug on\|off` | Toggle navigation diagnostics |
 | `npc_visit ID` | Teleport near an existing villager |
 | `npc_spawn` | Spawn a villager near the player |
+| `npc_controller ID llm\|local` | Switch one villager's decision controller |
+| `npc_llm_info ID` | Inspect the latest LLM observation, decision, validation and usage |
+| `npc_llm_pause` / `npc_llm_resume` | Stop or resume new external AI requests |
+| `npc_llm_stats` | Show request, token and queue statistics |
 | `visuals on\|off` | Toggle the procedural sky and sun disk |
 | `save` / `load` | Save / reload the world |
 | `clear` | Clear console output |
@@ -92,8 +98,8 @@ The console also accepts a leading slash for command names. Teleports validate b
 
 ## Saves and settings
 
-World data lives at `user://saves/world_save.json`, with a `.bak` previous-save copy. The loader regenerates unedited terrain using the saved seed and generation version, then applies edited chunks and restores player and villager state. Save format 4 includes ordered player slots, pickups, needs, tasks and placed beds with orientation. Bed reservations and social event history are rebuilt or cleared on reload. Older save formats remain supported. Machine preferences such as display mode, V-Sync and HUD visibility live in `user://settings.cfg`.
+World data lives at `user://saves/world_save.json`, with a `.bak` previous-save copy. The loader regenerates unedited terrain using the saved seed and generation version, then applies edited chunks and restores player and villager state. Save format 4 includes ordered player slots, pickups, needs, tasks and placed beds with orientation. Bed reservations and social event history are rebuilt or cleared on reload. Older save formats remain supported. Machine preferences such as display mode, V-Sync, HUD visibility and AI provider/model/budget settings live in `user://settings.cfg`. Credentials do not. Controller assignments and model memory are session state: loading a save returns every villager to deterministic control and starts no external requests.
 
 ## Limitations
 
-The map is finite and has one save slot. Water is static. The shelter is the only structure template. Distant or enclosed resources may be beyond a villager’s search budget, and physically enclosed villagers may require a terrain edit. Bed search is bounded; a villager can use grounded rest, at half the bed recovery rate, when a reachable bed is unavailable. Speech, bubble presentation and perception records are session state; speech bubbles show at most a small nearby set and are not an off-screen conversation indicator. Hearing and bubble visibility use distance without wall occlusion. The player has no third-person body model yet, so their own bubble is not normally visible in first person.
+The map is finite and has one save slot. Water is static. The shelter is the only structure template. Distant or enclosed resources may be beyond a villager’s search budget, and physically enclosed villagers may require a terrain edit. Bed search is bounded; a villager can use grounded rest, at half the bed recovery rate, when a reachable bed is unavailable. Speech, bubble presentation and perception records are session state; speech bubbles show at most a small nearby set and are not an off-screen conversation indicator. Hearing and bubble visibility use distance without wall occlusion. The player has no third-person body model yet, so their own bubble is not normally visible in first person. External AI is optional and automated checks use a mock provider; live Groq and NVIDIA NIM compatibility requires manual configuration and testing. LLM perception scans surface resources in a small radius and does not expose hidden terrain.
