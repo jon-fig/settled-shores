@@ -114,6 +114,10 @@ func _speak(actor_id: String, text: Variant, target_id: String, dialogue_turn: b
 		var directed_at_me := target_id != "" and listener.npc_id == target_id
 		if listener.inbox.deliver(event, now, directed_at_me):
 			heard_by.append(listener.npc_id)
+			# A controller may react to what it actually perceived. Deterministic
+			# controllers have no such hook, so existing behavior is unchanged.
+			if listener.controller != null and listener.controller.has_method("on_perception_event"):
+				listener.controller.on_perception_event(listener, event.duplicate(true), directed_at_me)
 	return {"ok": true, "error": "", "event": event.duplicate(true), "heard_by": heard_by}
 
 ## Explicit integration point for a future planner. Reception alone never calls

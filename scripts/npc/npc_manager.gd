@@ -26,6 +26,8 @@ var npcs: Array[Villager] = []
 ## Structured session event stream and deterministic speech/perception layer.
 var events := WorldEventBus.new()
 var social := SocialPipeline.new()
+## Optional external-AI decision layer. Every villager starts deterministic.
+var llm: LlmVillagerService = null
 var debug_enabled := false
 var max_npcs := DEFAULT_MAX_NPCS
 
@@ -40,6 +42,11 @@ func setup(p_world: VoxelWorld, p_player: Player = null) -> void:
 		return
 	events.setup(world.clock)
 	social.setup(self, events, world.clock)
+	if llm == null:
+		llm = LlmVillagerService.new()
+		llm.name = "LlmService"
+		add_child(llm)
+	llm.setup(self)
 	if world.block_changed.is_connected(_on_block_changed):
 		world.block_changed.disconnect(_on_block_changed)
 	world.block_changed.connect(_on_block_changed)
@@ -111,6 +118,8 @@ func _spawn_entry(entry: Dictionary, near_position: Vector3) -> Villager:
 		name_value = "Villager"
 	var appearance := NpcDefinition.sanitize_appearance(entry.get("appearance", {}))
 	var seed_value := absi(hash(NpcDefinition.seed_id(npc_id))) ^ int(world.world_seed)
+	if llm != null:
+		llm.forget_actor(npc_id)
 
 	var villager: Villager = VILLAGER_SCENE.instantiate()
 	villager.name = "Villager_" + npc_id
@@ -217,6 +226,8 @@ func remove_npc(npc_id: String) -> bool:
 	var villager := get_by_id(npc_id)
 	if villager == null:
 		return false
+	if llm != null:
+		llm.forget_actor(npc_id)
 	social.forget_actor(npc_id)
 	npcs.erase(villager)
 	if villager.is_inside_tree():
@@ -234,6 +245,8 @@ func clear_npcs() -> void:
 		social.clock = world.clock
 	events.clear()
 	social.reset()
+	if llm != null:
+		llm.reset_session()
 	for villager: Villager in npcs:
 		if not is_instance_valid(villager):
 			continue
@@ -278,9 +291,26 @@ func get_social_context(actor_id: String) -> Dictionary:
 
 func _on_villager_task_started(task: Dictionary, villager: Villager) -> void:
 	social.publish_task_started(villager, task)
+	if llm != null:
+		llm.on_task_started(villager, task)
 
 func _on_villager_task_finished(result: Dictionary, villager: Villager) -> void:
 	social.publish_task_finished(villager, result)
+	if llm != null:
+		llm.on_task_finished(villager, result)
+
+## Exposed to the console and the pause-menu AI page.
+func set_controller_mode(npc_id: String, mode: String) -> Dictionary:
+	var villager := get_by_id(npc_id)
+	if villager == null:
+		return {"ok": false, "error": "Unknown villager ID. Use npcs to list IDs."}
+	if llm == null:
+		return {"ok": false, "error": "The LLM service is unavailable."}
+	return llm.set_controller_mode(villager, mode)
+
+func apply_ai_settings(settings: GameSettings) -> void:
+	if llm != null:
+		llm.apply_settings(settings)
 
 func _on_villager_sleeping_changed(sleeping: bool, villager: Villager) -> void:
 	if villager == null or not is_instance_valid(villager):
