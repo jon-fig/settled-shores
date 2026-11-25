@@ -11,8 +11,8 @@ func run(tf: TestFramework) -> void:
 	var defaults := GameSettings.new(path, legacy)
 	tf.equal(defaults.load_settings(), "", "missing settings file uses defaults")
 	tf.equal(defaults.display_mode, "windowed", "default display is windowed")
-	tf.equal(defaults.resolution, "1280x720", "default window resolution is 720p")
-	tf.equal(defaults.resolution_size(), Vector2i(1280, 720), "default resolution has the expected size")
+	tf.equal(defaults.internal_resolution, "native", "default internal resolution is native")
+	tf.equal(defaults.internal_resolution_size(), Vector2i.ZERO, "native internal resolution has no fixed size")
 	tf.equal(defaults.graphics_preset, "medium", "Medium graphics is the default")
 	tf.check(defaults.shadows_enabled, "directional shadows default on")
 	tf.check(defaults.vsync_enabled, "V-Sync defaults on")
@@ -24,16 +24,32 @@ func run(tf: TestFramework) -> void:
 		tf.check(defaults.effects[key], key + " defaults on")
 		defaults.effects[key] = false
 	tf.equal(defaults.set_display_mode("borderless"), "", "display preference saves")
-	tf.equal(defaults.set_resolution("1920x1080"), "", "Full HD resolution saves")
-	tf.equal(defaults.resolution_size(), Vector2i(1920, 1080), "Full HD resolution has the expected size")
-	tf.check(defaults.set_resolution("2560x1440") != "", "resolutions above Full HD are rejected")
-	tf.equal(defaults.resolution, "1920x1080", "rejected resolution keeps the prior value")
+	tf.equal(defaults.set_internal_resolution("1920x1080"), "", "Full HD internal resolution saves")
+	tf.equal(defaults.internal_resolution_size(), Vector2i(1920, 1080), "Full HD internal resolution has the expected size")
+	tf.check(defaults.set_internal_resolution("2560x1440") != "", "internal resolutions above Full HD are rejected")
+	tf.equal(defaults.internal_resolution, "1920x1080", "rejected internal resolution keeps the prior value")
 	var max_size := Vector2i.ZERO
-	for key: String in DisplaySettings.RESOLUTION_ORDER:
-		var size: Vector2i = DisplaySettings.RESOLUTIONS[key]
+	for key: String in DisplaySettings.INTERNAL_RESOLUTION_ORDER:
+		if key == DisplaySettings.DEFAULT_INTERNAL_RESOLUTION:
+			continue
+		var size: Vector2i = DisplaySettings.INTERNAL_RESOLUTIONS[key]
 		max_size.x = maxi(max_size.x, size.x)
 		max_size.y = maxi(max_size.y, size.y)
-	tf.equal(max_size, Vector2i(1920, 1080), "resolution presets are capped at Full HD")
+	tf.equal(max_size, Vector2i(1920, 1080), "internal resolution presets are capped at Full HD")
+	tf.check(
+		is_equal_approx(DisplaySettings.internal_resolution_scale("1920x1080", Vector2i(1366, 768)), 1920.0 / 1366.0),
+		"Full HD internal rendering scales above a borderless 1366x768 window"
+	)
+	tf.check(
+		is_equal_approx(DisplaySettings.internal_resolution_scale("1280x720", Vector2i(1920, 1080)), 2.0 / 3.0),
+		"720p internal rendering scales below a 1080p window"
+	)
+	tf.check(
+		is_equal_approx(DisplaySettings.internal_resolution_scale("native", Vector2i(1366, 768)), 1.0),
+		"native internal rendering does not scale the 3D buffer"
+	)
+	tf.equal(DisplaySettings.internal_resolution_label("1920x1080"), "1920 × 1080", "internal resolution label is readable")
+	tf.equal(DisplaySettings.internal_resolution_label("native"), "Native (window size)", "native internal resolution is labeled clearly")
 	tf.equal(defaults.set_vsync(false), "", "V-Sync preference saves")
 	tf.equal(defaults.set_fps_limit(60), "", "FPS cap preference saves")
 	tf.equal(defaults.set_hud_visible(false), "", "HUD visibility preference saves")
@@ -54,7 +70,7 @@ func run(tf: TestFramework) -> void:
 	# Malformed values must not break startup; they fall back to defaults.
 	var malformed := ConfigFile.new()
 	malformed.set_value("settings", "display_mode", "nonsense")
-	malformed.set_value("settings", "resolution", "2560x1440")
+	malformed.set_value("settings", "internal_resolution", "2560x1440")
 	malformed.set_value("settings", "vsync", "yes")
 	malformed.set_value("settings", "fps_limit", -3)
 	malformed.set_value("settings", "hud_visible", 1)
@@ -65,7 +81,7 @@ func run(tf: TestFramework) -> void:
 	var fallback := GameSettings.new(path, legacy)
 	tf.equal(fallback.load_settings(), "", "malformed values are tolerated")
 	tf.equal(fallback.display_mode, "windowed", "bad display value falls back")
-	tf.equal(fallback.resolution, "1280x720", "unsupported resolution falls back")
+	tf.equal(fallback.internal_resolution, "native", "unsupported internal resolution falls back")
 	tf.check(fallback.vsync_enabled, "bad V-Sync value falls back")
 	tf.equal(fallback.fps_limit, 0, "bad FPS cap falls back")
 	tf.check(fallback.hud_visible, "bad HUD visibility falls back")

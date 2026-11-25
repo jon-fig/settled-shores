@@ -2,7 +2,7 @@ class_name GameSettings
 extends RefCounted
 ## Machine-level preferences, stored separately from any world save.
 ##
-## Display mode, window resolution, V-Sync, FPS cap, graphics and HUD visibility belong to the player's
+## Display mode, internal resolution, V-Sync, FPS cap, graphics and HUD visibility belong to the player's
 ## machine, not to an individual world. The file is intentionally tolerant:
 ## missing or malformed keys fall back to the previous defaults, and an older
 ## `user://display.cfg` is read once when no display mode exists yet.
@@ -16,7 +16,7 @@ const DEFAULT_GRAPHICS := "medium"
 var preference_path: String
 var legacy_display_path: String
 var display_mode := "windowed"
-var resolution := DisplaySettings.DEFAULT_RESOLUTION
+var internal_resolution := DisplaySettings.DEFAULT_INTERNAL_RESOLUTION
 var vsync_enabled := true
 var fps_limit := 0
 var hud_visible := true
@@ -45,7 +45,7 @@ func _init(path := PATH, legacy_path := LEGACY_DISPLAY_PATH) -> void:
 ## file, which simply keeps defaults) or a human-readable error.
 func load_settings() -> String:
 	display_mode = "windowed"
-	resolution = DisplaySettings.DEFAULT_RESOLUTION
+	internal_resolution = DisplaySettings.DEFAULT_INTERNAL_RESOLUTION
 	vsync_enabled = true
 	fps_limit = 0
 	hud_visible = true
@@ -73,9 +73,9 @@ func load_settings() -> String:
 		if typeof(value) == TYPE_STRING and DisplaySettings.MODES.has(value):
 			display_mode = String(value)
 			has_display = true
-		var resolution_value: Variant = config.get_value(SECTION, "resolution", resolution)
-		if resolution_value is String and DisplaySettings.RESOLUTIONS.has(resolution_value):
-			resolution = String(resolution_value)
+		var internal_resolution_value: Variant = config.get_value(SECTION, "internal_resolution", internal_resolution)
+		if internal_resolution_value is String and DisplaySettings.INTERNAL_RESOLUTIONS.has(internal_resolution_value):
+			internal_resolution = String(internal_resolution_value)
 		var vsync: Variant = config.get_value(SECTION, "vsync", vsync_enabled)
 		if typeof(vsync) == TYPE_BOOL:
 			vsync_enabled = bool(vsync)
@@ -130,7 +130,7 @@ func load_settings() -> String:
 func save_settings() -> String:
 	var config := ConfigFile.new()
 	config.set_value(SECTION, "display_mode", display_mode)
-	config.set_value(SECTION, "resolution", resolution)
+	config.set_value(SECTION, "internal_resolution", internal_resolution)
 	config.set_value(SECTION, "vsync", vsync_enabled)
 	config.set_value(SECTION, "fps_limit", fps_limit)
 	config.set_value(SECTION, "hud_visible", hud_visible)
@@ -157,14 +157,17 @@ func set_display_mode(mode: String) -> String:
 	display_mode = mode
 	return save_settings()
 
-func set_resolution(key: String) -> String:
-	if not DisplaySettings.RESOLUTIONS.has(key):
-		return "Unknown window resolution."
-	resolution = key
+func set_internal_resolution(key: String) -> String:
+	if not DisplaySettings.INTERNAL_RESOLUTIONS.has(key):
+		return "Unknown internal resolution."
+	internal_resolution = key
 	return save_settings()
 
-func resolution_size() -> Vector2i:
-	return DisplaySettings.RESOLUTIONS.get(resolution, DisplaySettings.RESOLUTIONS[DisplaySettings.DEFAULT_RESOLUTION])
+func internal_resolution_size() -> Vector2i:
+	return DisplaySettings.INTERNAL_RESOLUTIONS.get(
+		internal_resolution,
+		DisplaySettings.INTERNAL_RESOLUTIONS[DisplaySettings.DEFAULT_INTERNAL_RESOLUTION]
+	)
 
 func set_vsync(enabled: bool) -> String:
 	vsync_enabled = enabled
@@ -229,7 +232,7 @@ func set_ai_budget(key: String, value: int) -> String:
 			return "Unknown AI budget setting."
 	return save_settings()
 
-## Applies engine-level preferences. Display mode and window resolution are
+## Applies engine-level preferences. Display mode and internal resolution are
 ## applied by DisplaySettings because it owns the window transitions.
 func apply_engine_preferences() -> void:
 	Engine.max_fps = fps_limit
@@ -241,7 +244,7 @@ func apply_engine_preferences() -> void:
 func as_dictionary() -> Dictionary:
 	return {
 		"display_mode": display_mode,
-		"resolution": resolution,
+		"internal_resolution": internal_resolution,
 		"vsync": vsync_enabled,
 		"fps_limit": fps_limit,
 		"hud_visible": hud_visible,

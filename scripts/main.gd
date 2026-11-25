@@ -80,8 +80,10 @@ func _ready() -> void:
 	menu.new_world_requested.connect(_on_new_world_requested)
 	menu.continue_requested.connect(_on_continue_requested)
 	menu.quit_requested.connect(_on_quit_requested)
-	display.apply(get_window(), settings.display_mode, false)
-	display.apply_resolution(get_window(), settings.resolution)
+	var window := get_window()
+	window.size_changed.connect(_on_window_size_changed)
+	display.apply(window, settings.display_mode, false)
+	display.apply_internal_resolution(window, settings.internal_resolution)
 	menu.select_display(display.selected)
 	if _settings_error != "":
 		menu.show_status("Settings: %s (using defaults)." % _settings_error)
@@ -421,18 +423,13 @@ func _change_pause_preference(key: String, value: Variant) -> void:
 	match key:
 		"display_mode":
 			error = change_display(String(value))
-		"resolution":
+		"internal_resolution":
 			var resolution_key := String(value)
-			error = settings.set_resolution(resolution_key)
+			error = settings.set_internal_resolution(resolution_key)
 			if error == "":
-				if settings.display_mode != "windowed":
-					error = change_display("windowed")
-					if error == "":
-						status = "Resolution set to %s. Switched to windowed mode." % DisplaySettings.resolution_label(resolution_key)
-				else:
-					error = display.apply_resolution(get_window(), settings.resolution)
-					if error == "":
-						status = "Resolution set to %s." % DisplaySettings.resolution_label(resolution_key)
+				error = display.apply_internal_resolution(get_window(), settings.internal_resolution)
+				if error == "":
+					status = "Internal resolution set to %s." % DisplaySettings.internal_resolution_label(resolution_key)
 		"graphics_preset":
 			error = settings.set_graphics_preset(String(value))
 			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
@@ -597,11 +594,15 @@ func change_display(mode: String) -> String:
 	var error := display.apply(get_window(), mode, false)
 	menu.select_display(display.selected)
 	if error == "" and settings != null:
-		error = display.apply_resolution(get_window(), settings.resolution)
+		error = display.apply_internal_resolution(get_window(), settings.internal_resolution)
 		if error == "":
 			error = settings.set_display_mode(display.selected)
 	call_deferred("_restore_display_mouse")
 	return error
+
+func _on_window_size_changed() -> void:
+	if settings != null:
+		display.apply_internal_resolution(get_window(), settings.internal_resolution)
 
 func _restore_display_mouse() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if player != null and player.controls_active and player.mouse_captured else Input.MOUSE_MODE_VISIBLE
