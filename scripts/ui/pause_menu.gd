@@ -12,6 +12,7 @@ var _status: Label
 var _display: OptionButton
 var _graphics: OptionButton
 var _shadows: CheckButton
+var _effect_buttons := {}
 var _vsync: CheckButton
 var _fps: SpinBox
 var _hud: CheckButton
@@ -54,8 +55,12 @@ func _ready() -> void:
 		_graphics.add_item("Medium (Recommended)" if preset == "medium" else preset.capitalize())
 	_row("Graphics preset", _graphics)
 	_shadows = _toggle("Directional shadows", "shadows_enabled")
+	for key: String in GameSettings.EFFECTS:
+		_effect_buttons[key] = _toggle(GameSettings.EFFECTS[key], key)
 	_shadows.tooltip_text = "Available on Medium and High."
 	_graphics.item_selected.connect(func(index: int) -> void:
+		for button: CheckButton in _effect_buttons.values():
+			button.disabled = GameSettings.GRAPHICS_PRESETS[index] == "low"
 		_shadows.disabled = GameSettings.GRAPHICS_PRESETS[index] == "low"
 		preference_changed.emit("graphics_preset", GameSettings.GRAPHICS_PRESETS[index]))
 	_vsync = _toggle("V-Sync", "vsync")
@@ -79,6 +84,9 @@ func open(settings: GameSettings) -> void:
 	_graphics.select(GameSettings.GRAPHICS_PRESETS.find(settings.graphics_preset))
 	_shadows.disabled = settings.graphics_preset == "low"
 	_shadows.set_pressed_no_signal(settings.shadows_enabled)
+	for key: String in _effect_buttons:
+		_effect_buttons[key].disabled = settings.graphics_preset == "low"
+		_effect_buttons[key].set_pressed_no_signal(settings.effects.get(key, true))
 	_vsync.set_pressed_no_signal(settings.vsync_enabled)
 	_fps.set_value_no_signal(settings.fps_limit)
 	_hud.set_pressed_no_signal(settings.hud_visible)

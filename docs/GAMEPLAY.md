@@ -6,7 +6,7 @@ Good Blocks is a first-person voxel sandbox. See the [README](../README.md) for 
 
 Choose Small (4×4 chunks), Medium (6×6) or Large (8×8), optionally set a seed, then create a world. Continue loads the single saved world. A day lasts 20 real minutes by default. Pausing, inventory, dialogue and console input suspend simulation. F5 saves and F9 reloads. The pause menu also saves and returns to the main menu.
 
-In Pause → Settings, choose Low for the baseline look, Medium for sunlight and nearby shadows, or High for shadows at a longer distance. Directional shadows can be turned off independently on Medium and High. Changes apply immediately and carry over to later sessions.
+In Pause → Settings, Medium adds a moving cloud layer, moon and stars, gentle vegetation sway, contact shading in block corners, and a light distance haze. High increases fog density and shadow range. Low uses the basic sky and baseline lighting. Switch fog, clouds, vegetation sway, voxel AO or directional shadows individually on Medium and High. Low remembers these choices for the next time you switch back. AO changes update one visible chunk per frame. Preferences carry over between sessions.
 
 ## Controls
 

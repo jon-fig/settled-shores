@@ -32,7 +32,7 @@ Leaf blocks remain solid. On sloping ground, a canopy one block above the surfac
 
 ### Daylight and graphics
 
-`VoxelWorld.update_daylight()` reads `SimulationClock` in five-game-minute buckets and shares one solar rotation between the procedural sky disk and the scene light. The disk uses a sky-only directional node so the visual sun stays bright at dusk. The scene uses one light-only `DirectionalLight3D` with daylight energy, warmer low-angle light and cool ambient fill after dark. The same clock drives villager routines and saves. Graphics changes refresh the current lighting bucket immediately, including while the tree is paused.
+`VoxelWorld.update_daylight()` reads `SimulationClock` in one-game-minute buckets and shares one solar rotation between the procedural sky disk and the scene light. The Low preset uses a sky-only directional node for the basic solar and lunar discs. The scene uses one light-only `DirectionalLight3D` with daylight energy, warmer low-angle light and cool ambient fill after dark. The same clock drives villager routines and saves. Graphics changes refresh the current lighting bucket immediately, including while the tree is paused.
 
 Low uses the existing unshaded terrain tint and baked villager colors. Medium and High shade shared per-world materials using existing voxel face normals and flat villager normals. Both use the Compatibility directional shadow atlas at 2048 pixels. Medium uses one orthogonal map out to 26 blocks. High uses two blended splits out to 44 blocks. Shadows fade before the distance limit and turn off as the sun nears the horizon. Terrain, including voxel tree trunks and canopies, casts via existing chunk meshes. Animated villager body parts cast while eyes, small plant cutouts, loose stones, pickups, labels and tools stay out of the shadow pass. Decorative plant cards use a shared daylight tint, and first-person tool rendering keeps its existing lighting.
 
@@ -69,3 +69,11 @@ Author inventory art in transparent 64 ? 64 cells in `assets/items/family.svg`, 
 Both equipment attachments use the same cached mesh. The 0.48-unit shaft has seven sides, with the grip near its lower end. A tilted collar binds a faceted head to the shaft. The inventory, hotbar and dropped items share cached atlas regions. Each pile uses one unshaded billboard at 0.0075 world units per art pixel. Animate its sprite offset to keep its collection position fixed.
 
 Terrain uses 16 px tiles inside 32 px padded atlas cells. Keep variation broad enough to read at walking distance. Use the crossed-card vegetation atlas for blossoms and berry bushes, and a shared low-poly cluster for attached stone deposits.
+
+## Environmental presentation
+
+VoxelWorld samples SimulationClock once per displayed game minute. Sun elevation drives the sky gradient, twilight warmth, ambient light, vegetation tint, and exponential distance fog. The enhanced sky shader uses the sunlight direction for its solar disc and the opposite direction for the moon. Stars use a direction-space grid. Clouds scroll a seamless 256-pixel noise texture above the horizon. Coverage and speed are shader uniforms. The Compatibility renderer uses ordinary environment fog and the existing tonemapper.
+
+Plant cards share a world-local shader material across MultiMesh batches. Instance position sets the phase and local vertex height weights displacement. Stone deposits use their existing material. Villagers already receive the world-local vertex-color material at setup, including per-pixel light on Medium and High.
+
+ChunkMesher copies opaque occupancy into a padded chunk volume for AO. Each face corner samples the two adjacent cells and their diagonal in the plane outside the face. Two occupied sides produce maximum shading. Otherwise the three samples sum to a level from zero to three. Each level reduces brightness by 5.5 percent. Asymmetric faces choose the interpolation diagonal from opposite corner sums. Opacity changes at a chunk corner also invalidate the diagonal chunk. AO preference changes replace one render surface per frame and retain collision shapes and vegetation.

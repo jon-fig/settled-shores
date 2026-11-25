@@ -186,7 +186,7 @@ func _create_session() -> bool:
 
 	world = WORLD_SCENE.instantiate()
 	add_child(world)
-	world.apply_graphics(settings.graphics_preset, settings.shadows_enabled)
+	world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
 
 	player = PLAYER_SCENE.instantiate()
 	add_child(player)
@@ -348,10 +348,14 @@ func _change_pause_preference(key: String, value: Variant) -> void:
 			error = change_display(String(value))
 		"graphics_preset":
 			error = settings.set_graphics_preset(String(value))
-			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled)
+			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
+		"ao", "fog", "clouds", "wind":
+			settings.effects[key] = bool(value)
+			error = settings.save_settings()
+			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
 		"shadows_enabled":
 			error = settings.set_shadows_enabled(bool(value))
-			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled)
+			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
 		"vsync":
 			error = settings.set_vsync(bool(value))
 			settings.apply_engine_preferences()
