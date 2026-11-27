@@ -18,6 +18,7 @@ const CHUNK_SIZE := WorldConfig.CHUNK_SIZE
 const WORLD_HEIGHT := WorldConfig.WORLD_HEIGHT
 
 var world_seed: int = 0
+var biome_environment: Dictionary = {}
 var generation_version: int = WorldGenerator.GENERATION_VERSION
 var chunks_x: int = WorldConfig.DEFAULT_CHUNKS_X
 var chunks_z: int = WorldConfig.DEFAULT_CHUNKS_Z
@@ -307,6 +308,7 @@ func generate(
 			chunks[chunk_pos] = Chunk.new(chunk_pos)
 
 	spawn_position = WorldGenerator.generate(chunks, world_seed, chunks_x, chunks_z, generation_version)
+	biome_environment = WorldGenerator.last_environment.duplicate(true)
 
 	# Terrain generation is not a player edit: chunks start unmodified so saves
 	# only contain real edits.

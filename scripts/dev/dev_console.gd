@@ -201,6 +201,7 @@ func _register_commands() -> void:
 	registry.register("vsync", "vsync on|off", "Enable or disable V-Sync", 1, 1, _cmd_vsync)
 	registry.register("fps_limit", "fps_limit N", "Set the FPS cap (0 = uncapped)", 1, 1, _cmd_fps_limit)
 	registry.register("chunks", "chunks", "Show chunk count and world size", 0, 0, _cmd_chunks)
+	registry.register("biome_map", "biome_map", "Export the cached generation map to user://biome_map.svg", 0, 0, _cmd_biome_map)
 	registry.register("seed", "seed", "Show the world seed", 0, 0, _cmd_seed)
 	registry.register("edit_stats", "edit_stats", "Show recent block-edit timings", 0, 0, _cmd_edit_stats)
 	registry.register("viewmodel", "viewmodel on|off", "Show or hide the first-person arm", 1, 1, _cmd_viewmodel)
@@ -730,3 +731,12 @@ func _build() -> void:
 	_input_line.text_submitted.connect(_on_submitted)
 	_input_line.gui_input.connect(_on_input_gui_input)
 	column.add_child(_input_line)
+
+func _cmd_biome_map(_args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	var error: Error = preload("res://scripts/world/biome_map.gd").export_svg(world.biome_environment, world.spawn_position, "user://biome_map.svg")
+	if error != OK:
+		return "Map unavailable: %s (requires generation version 5)" % error_string(error)
+	return "Generation map: " + ProjectSettings.globalize_path("user://biome_map.svg")

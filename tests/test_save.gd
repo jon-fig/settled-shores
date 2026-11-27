@@ -40,7 +40,7 @@ func run(tf: TestFramework) -> void:
 		if chunk.modified:
 			modified_count += 1
 	var payload := world.to_save_data(Vector3(4.5, 41.0, 4.5), Vector2(0.5, -0.2))
-	tf.equal(payload.generation_version, 4, "new saves record the terrain generation version")
+	tf.equal(payload.generation_version, WorldGenerator.GENERATION_VERSION, "new saves record the terrain generation version")
 	tf.equal(SaveManager.write_payload(payload, path), "", "save file written")
 	tf.check(FileAccess.file_exists(path), "save file exists on disk")
 	tf.equal((payload["chunks"] as Dictionary).size(), modified_count, "only modified chunks are stored")

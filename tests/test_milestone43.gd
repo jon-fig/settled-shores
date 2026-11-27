@@ -149,7 +149,7 @@ func _navigation(tf: TestFramework) -> void:
 
 func _save_versions(tf: TestFramework) -> void:
 	tf.begin_suite("Milestone 4.3 generation-version save compatibility")
-	for version in [1, 2, 3]:
+	for version in [1, 2, 3, 4, 5]:
 		var world := _data_world(2026, "small", version, 2, 2)
 		var edit := Vector3i(4, 40, 4)
 		world.set_block(edit, Blocks.COBBLESTONE)

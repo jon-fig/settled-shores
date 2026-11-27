@@ -4,8 +4,8 @@ extends RefCounted
 ##
 ## Fills a fixed grid of chunks from a seed: gentle hills, dirt under grass,
 ## stone deeper down, sparse trees in three deterministic shapes, low decorative
-## vegetation and a flat spawn plateau kept clear for the village. No caves,
-## fluids or biomes yet.
+## vegetation and a flat spawn plateau kept clear for the village.
+## Version 5 adds continuous climate biomes; versions 1–4 retain legacy behavior.
 ##
 ## Every placement decision comes from a position+seed hash (never from engine
 ## RNG state), so the same seed and world dimensions always produce the same
@@ -31,12 +31,15 @@ const SPAWN_CLEAR_RADIUS := 9.0
 ## Trunks are kept at least this far apart (Chebyshev) so neighbouring canopies
 ## cannot merge into sealed one-block gaps.
 const MIN_TREE_SPACING := 5
-const GENERATION_VERSION := 4
+const GENERATION_VERSION := 5
+const Climate = preload("res://scripts/world/biome_climate.gd")
 
 ## Optional phase timings for the diagnostics/benchmark scripts. Off by default
 ## so ordinary generation pays only a handful of clock reads.
 static var profile_enabled := false
 static var last_profile: Dictionary = {}
+const WATER_LEVEL := 19
+static var last_environment: Dictionary = {}
 
 ## Tree shapes, chosen deterministically per tree.
 const TREE_OAK := 0
@@ -72,6 +75,9 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	ridges.fractal_type = FastNoiseLite.FRACTAL_FBM
 	ridges.fractal_octaves = 2
 
+	var climate := Climate.new(world_seed)
+	var biomes := PackedByteArray()
+	biomes.resize(width * depth)
 	var heights := PackedInt32Array()
 	heights.resize(width * depth)
 	var started_us := Time.get_ticks_usec()
@@ -80,11 +86,19 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	for z in range(depth):
 		for x in range(width):
 			var height := _height_at(noise, x, z, center_x, center_z)
-			if version >= 3:
+			if version >= 3 and version < 5:
 				var broad_height := float(BASE_HEIGHT) + broad.get_noise_2d(x, z) * 10.5 + noise.get_noise_2d(x, z) * 3.0 + absf(ridges.get_noise_2d(x, z)) * RIDGE_HEIGHT
 				var distance := Vector2(float(x) - center_x, float(z) - center_z).length()
 				var flatten := 1.0 - clampf((distance - FLAT_RADIUS) / FLAT_BLEND, 0.0, 1.0)
 				height = clampi(roundi(lerpf(broad_height, SPAWN_LEVEL, flatten)), 6, WorldConfig.WORLD_HEIGHT - 12)
+			if version >= 5:
+				var environment: Vector3 = climate.sample(x, z)
+				biomes[z * width + x] = Climate.classify(environment)
+				var distance := Vector2(x - center_x, z - center_z).length()
+				var blend := smoothstep(FLAT_RADIUS, FLAT_RADIUS + FLAT_BLEND, distance)
+				var parameters: Vector2 = Climate.terrain_parameters(environment)
+				var elevation := 13.0 + environment.z * 15.0 + parameters.x + noise.get_noise_2d(x, z) * parameters.y
+				height = clampi(roundi(lerpf(SPAWN_LEVEL, elevation, blend)), 6, WorldConfig.WORLD_HEIGHT - 12)
 			heights[z * width + x] = height
 	var now_us := Time.get_ticks_usec()
 	var timings := {"heightmap_us": now_us - phase_us}
@@ -93,6 +107,12 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	for z in range(depth):
 		for x in range(width):
 			_fill_column(chunks, x, z, heights[z * width + x])
+			if version >= 5 and Vector2(x - center_x, z - center_z).length() > FLAT_RADIUS + FLAT_BLEND:
+				var definition: Dictionary = Climate.DEFINITIONS[biomes[z * width + x]]
+				var top := heights[z * width + x]
+				_set_block(chunks, x, top, z, int(definition.surface))
+				for y in range(top - 3, top):
+					_set_block(chunks, x, y, z, int(definition.subsurface))
 	now_us = Time.get_ticks_usec()
 	timings["columns_us"] = now_us - phase_us
 	phase_us = now_us
@@ -103,12 +123,14 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	timings["rocks_us"] = now_us - phase_us
 	phase_us = now_us
 	var water_columns := {}
-	if version >= 3:
+	if version >= 5:
+		_place_biome_water(chunks, heights, biomes, width, depth, center_x, center_z, water_columns)
+	elif version >= 3:
 		_place_water_features(chunks, heights, width, depth, center_x, center_z, world_seed, water_columns)
 	now_us = Time.get_ticks_usec()
 	timings["water_us"] = now_us - phase_us
 	phase_us = now_us
-	var tree_timing := _plant_trees(chunks, heights, width, depth, center_x, center_z, world_seed, version)
+	var tree_timing := _plant_trees(chunks, heights, width, depth, center_x, center_z, world_seed, version, biomes)
 	now_us = Time.get_ticks_usec()
 	timings["trees_us"] = now_us - phase_us
 	timings["trees_plant_us"] = tree_timing["plant_us"]
@@ -119,6 +141,17 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 		_scatter_vegetation(chunks, heights, width, depth, center_x, center_z, world_seed, water_columns)
 	else:
 		_scatter_vegetation_legacy(chunks, heights, width, depth, center_x, center_z, world_seed)
+	if version >= 5:
+		for z in range(depth):
+			for x in range(width):
+				var top := heights[z * width + x]
+				var definition: Dictionary = Climate.DEFINITIONS[biomes[z * width + x]]
+				if Vector2(x - center_x, z - center_z).length() <= SPAWN_CLEAR_RADIUS:
+					continue
+				if _get_block(chunks, x, top + 1, z) == Blocks.AIR and not water_columns.has(Vector2i(x, z)) and _hash01(x, z, world_seed + 6521) < float(definition.plant_chance):
+					_set_block(chunks, x, top + 1, z, int(definition.plant))
+				if _get_block(chunks, x, top + 1, z) == Blocks.AIR and _hash01(x, z, world_seed + 6527) < float(definition.stone_chance):
+					_set_block(chunks, x, top + 1, z, Blocks.LOOSE_STONE)
 	if version >= 4:
 		_place_deposits(chunks, heights, width, depth, world_seed)
 	now_us = Time.get_ticks_usec()
@@ -128,11 +161,46 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	timings["chunks_x"] = chunks_x
 	timings["chunks_z"] = chunks_z
 	last_profile = timings
+	last_environment = {"seed": world_seed, "version": version, "width": width, "depth": depth, "biomes": biomes, "heights": heights, "water": water_columns.duplicate()}
 
 	var spawn_x := width / 2
 	var spawn_z := depth / 2
 	var spawn_height := heights[spawn_z * width + spawn_x]
 	return Vector3(float(spawn_x) + 0.5, float(spawn_height) + 1.0, float(spawn_z) + 0.5)
+
+## Fill connected low ground without excavating cliffs. Water remains the existing
+## solid spring block, so actors walk on its surface rather than falling in pits.
+static func _place_biome_water(chunks: Dictionary, heights: PackedInt32Array, biomes: PackedByteArray, width: int, depth: int, cx: float, cz: float, water: Dictionary) -> void:
+	var eligible := {}
+	for z in range(depth):
+		for x in range(width):
+			var index := z * width + x
+			if Vector2(x - cx, z - cz).length() <= FLAT_RADIUS + FLAT_BLEND + 2.0:
+				continue
+			if not bool(Climate.DEFINITIONS[biomes[index]].water) or heights[index] >= WATER_LEVEL:
+				continue
+			eligible[Vector2i(x, z)] = true
+	for cell: Vector2i in eligible:
+		var neighbors := 0
+		for dir: Vector2i in DIRS_4:
+			if eligible.has(cell + dir):
+				neighbors += 1
+		if neighbors < 2:
+			continue
+		var top := heights[cell.y * width + cell.x]
+		var bed := int(Climate.DEFINITIONS[biomes[cell.y * width + cell.x]].shore)
+		_set_block(chunks, cell.x, top, cell.y, bed)
+		for y in range(top + 1, WATER_LEVEL + 1):
+			_set_block(chunks, cell.x, y, cell.y, Blocks.SPRING)
+		water[cell] = WATER_LEVEL
+	for cell: Vector2i in water:
+		for dir: Vector2i in DIRS_4:
+			var shore := cell + dir
+			if shore.x < 0 or shore.y < 0 or shore.x >= width or shore.y >= depth or water.has(shore):
+				continue
+			var top := heights[shore.y * width + shore.x]
+			if top <= WATER_LEVEL + 1:
+				_set_block(chunks, shore.x, top, shore.y, int(Climate.DEFINITIONS[biomes[shore.y * width + shore.x]].shore))
 
 ## Seed a small exposed seam near spawn, then scatter clusters on outcrops.
 static func _place_deposits(chunks: Dictionary, heights: PackedInt32Array, width: int, depth: int, seed: int) -> void:
@@ -279,7 +347,8 @@ static func _plant_trees(
 	center_x: float,
 	center_z: float,
 	world_seed: int,
-	version: int
+	version: int,
+	biomes := PackedByteArray()
 ) -> Dictionary:
 	var planted: Array[Vector2i] = []
 	var volumes: Array[AABB] = []
@@ -287,7 +356,10 @@ static func _plant_trees(
 
 	for z in range(MIN_TREE_MARGIN, depth - MIN_TREE_MARGIN):
 		for x in range(MIN_TREE_MARGIN, width - MIN_TREE_MARGIN):
-			if _hash01(x, z, world_seed) > WorldConfig.TREE_CHANCE:
+			var tree_chance := WorldConfig.TREE_CHANCE
+			if version >= 5:
+				tree_chance = float(Climate.DEFINITIONS[biomes[z * width + x]].trees)
+			if _hash01(x, z, world_seed) > tree_chance:
 				continue
 			var distance := Vector2(float(x) - center_x, float(z) - center_z).length()
 			if distance < FLAT_RADIUS + 3.0:
@@ -298,11 +370,15 @@ static func _plant_trees(
 				continue
 
 			var base_y: int = heights[z * width + x]
-			if version >= 3 and _get_block(chunks, x, base_y, z) != Blocks.GRASS:
+			if version >= 3 and _get_block(chunks, x, base_y, z) not in ([Blocks.GRASS, Blocks.SNOW, Blocks.MUD] if version >= 5 else [Blocks.GRASS]):
+				continue
+			if version >= 5 and _get_block(chunks, x, base_y + 1, z) != Blocks.AIR:
 				continue
 			# Height of the ground where the trunk stands; canopies may overhang
 			# steeper neighbours, which the sealing pass below handles.
 			var variant := int(_hash01(x + 101, z + 211, world_seed) * 3.0)
+			if version >= 5 and bool(Climate.DEFINITIONS[biomes[z * width + x]].conifer):
+				variant = TREE_TALL
 			var trunk_height := 4 + int(_hash01(x + 17, z + 31, world_seed) * 3.0)
 			match variant:
 				TREE_TALL:
@@ -312,7 +388,7 @@ static func _plant_trees(
 			if base_y + trunk_height + 5 >= WorldConfig.WORLD_HEIGHT:
 				continue
 
-			_place_tree(chunks, x, base_y, z, trunk_height, variant)
+			_place_tree(chunks, x, base_y, z, trunk_height, variant, version >= 5)
 			planted.append(Vector2i(x, z))
 			volumes.append(_tree_volume(x, base_y, z, trunk_height))
 
@@ -396,7 +472,8 @@ static func _place_tree(
 	base_y: int,
 	z: int,
 	trunk_height: int,
-	variant: int
+	variant: int,
+	safe_branches := false
 ) -> void:
 	for i in range(trunk_height):
 		_set_block(chunks, x, base_y + 1 + i, z, Blocks.WOOD)
@@ -414,6 +491,8 @@ static func _place_tree(
 	for index in range(branch_count):
 		var dir: Vector2i = DIRS_4[int(_hash01(x + index * 7, z + index * 11, 101) * 4.0) % 4]
 		var branch_y := top - 2 + (index % 2)
+		if safe_branches:
+			continue
 		_set_block(chunks, x + dir.x, branch_y, z + dir.y, Blocks.WOOD, true)
 		_set_block(chunks, x + dir.x * 2, branch_y, z + dir.y * 2, Blocks.WOOD, true)
 
@@ -591,7 +670,7 @@ static func _scatter_vegetation(
 				continue
 			var local_x := x % WorldConfig.CHUNK_SIZE
 			var local_z := z % WorldConfig.CHUNK_SIZE
-			if int(chunk.blocks[top * 256 + local_z * WorldConfig.CHUNK_SIZE + local_x]) != Blocks.GRASS:
+			if int(chunk.blocks[top * 256 + local_z * WorldConfig.CHUNK_SIZE + local_x]) not in [Blocks.GRASS, Blocks.MUD]:
 				continue
 			if int(chunk.blocks[y * 256 + local_z * WorldConfig.CHUNK_SIZE + local_x]) != Blocks.AIR:
 				continue

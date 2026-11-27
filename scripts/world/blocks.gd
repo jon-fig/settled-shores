@@ -28,6 +28,8 @@ const CRAFTING_TABLE := 14
 const SAND := 15
 const GRAVEL := 16
 const LOOSE_STONE := 17
+const SNOW := 18
+const MUD := 19
 
 ## Block ids the player can select in the hotbar, in hotbar order.
 const PLACEABLE := [GRASS, DIRT, STONE, WOOD, LEAVES, PLANKS, COBBLESTONE, SAND, GRAVEL]
@@ -61,12 +63,15 @@ static func face_uv_rect(id: int, normal: Vector3i, alternate := false) -> Rect2
 			tile = Tile.TABLE_SIDE
 			if normal.y != 0:
 				tile = Tile.TABLE_TOP if normal.y > 0 else Tile.BOARDS
+		SNOW: tile = Tile.STONE
 		SAND: tile = Tile.DIRT
 		GRAVEL: tile = Tile.STONE
 	var origin := Vector2(tile % 4, floori(tile / 4.0)) * 32.0 + Vector2(8, 8)
 	return Rect2(origin / 128.0, Vector2.ONE * (16.0 / 128.0))
 
 const DEFINITIONS := {
+	SNOW: {"id": SNOW, "name": "Snow", "solid": true, "opaque": true, "placeable": false, "color": Color(0.94, 0.97, 1.0)},
+	MUD: {"id": MUD, "name": "Mud", "solid": true, "opaque": true, "placeable": false, "color": Color(0.32, 0.27, 0.19)},
 	LOOSE_STONE: {"id": LOOSE_STONE, "name": "Loose stone", "solid": false, "opaque": false, "placeable": false, "decoration": true, "color": Color.GRAY},
 	CRAFTING_TABLE: {
 		"id": CRAFTING_TABLE, "name": "Crafting Table", "solid": true, "opaque": true,

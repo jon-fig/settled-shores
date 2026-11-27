@@ -78,6 +78,7 @@ The suite includes data tests and scene smoke tests. A focused LLM suite with mo
 | Guide | Contents |
 | --- | --- |
 | [Gameplay](docs/GAMEPLAY.md) | Controls, survival, crafting, building, saves and console reference |
+| [Biomes](docs/BIOMES.md) | Version 5 climate, terrain, water, debug map and compatibility |
 | [Architecture](docs/ARCHITECTURE.md) | System responsibilities, world data, rendering, simulation and persistence |
 | [NPC system](docs/NPC_SYSTEM.md) | Controllers, navigation, tasks, needs, routines and social events |
 | [LLM integration](docs/LLM_INTEGRATION.md) | Optional model providers, configuration, perception, actions, scheduling and manual testing |
