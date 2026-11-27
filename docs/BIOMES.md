@@ -26,8 +26,8 @@ as dirt; snow can be cleared without introducing another inventory resource.
 Water fills eligible low ground up to generator constant `WATER_LEVEL` (19),
 excluding the spawn clearing, desert and highlands. Candidates need at least two
 eligible neighbors. Sand/mud beds and banks follow terrain. No excavation occurs;
-water depths vary with the bed. Water remains the existing solid SPRING voxel,
-so hydration and movement semantics remain unchanged. This is not fluid simulation.
+water depths vary with the bed. Water retains the existing SPRING source ID, now non-solid with separate rendering
+and bounded dynamic flow. See [water system](WATER_SYSTEM.md).
 The village spring is still created by the existing gameplay setup.
 
 Open the developer console and run `biome_map` to export `user://biome_map.svg`.
@@ -49,8 +49,7 @@ Terrain offsets and roughness use ordered soft climate masks with a 0.12 transit
 half-width. Highlands/ desert/ wetlands/ forest/ plains respectively use offsets
 2/0/-1/0.5/0 and roughness 3/1.5/1/2.5/1.2. Definitions also configure supplemental
 loose-stone probabilities 0.07/0.005/0.01/0.03/0.02 and shoreline materials.
-Existing guaranteed starting deposits remain available. Vegetation uses existing assets rather than new reeds/cacti. Snow reuses the
-stone atlas tile with a pale tint and needs visual review. Climate map colors are
+Existing guaranteed starting deposits remain available. Vegetation uses existing assets rather than new reeds/cacti. Snow uses a dedicated procedural pale blue/white tile. Climate map colors are
 not dynamic sky/fog palettes. These are remaining milestone limitations.
 
 No FPS measurements or graphical gameplay validation have been performed. Water

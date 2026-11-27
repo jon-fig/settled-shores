@@ -103,3 +103,11 @@ World data lives at `user://saves/world_save.json`, with a `.bak` previous-save 
 ## Limitations
 
 The map is finite and has one save slot. Water is static. The shelter is the only structure template. Distant or enclosed resources may be beyond a villager’s search budget, and physically enclosed villagers may require a terrain edit. Bed search is bounded; a villager can use grounded rest, at half the bed recovery rate, when a reachable bed is unavailable. Speech, bubble presentation and perception records are session state; speech bubbles show at most a small nearby set and are not an off-screen conversation indicator. Hearing and bubble visibility use distance without wall occlusion. The player has no third-person body model yet, so their own bubble is not normally visible in first person. External AI is optional and automated checks use a mock provider; live Groq and NVIDIA NIM compatibility requires manual configuration and testing. LLM perception scans surface resources in a small radius and does not expose hidden terrain.
+
+## Water
+
+Water is non-solid. Swim with Space to ascend and Ctrl to descend; holding Space
+against a shoreline assists exit. Submerging the camera applies an underwater
+tint. There is no oxygen limit. Villagers use dry banks for source-water access.
+Developer commands `water_info`, `water_stats` and `water_source X Y Z [remove]`
+support controlled tests; see [water system](WATER_SYSTEM.md).
