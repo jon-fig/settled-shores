@@ -77,7 +77,9 @@ func _mock_gather() -> void:
 	])
 	_tf.check(start_position.distance_to(VoxelNavigation.center_of(target.stand)) >= 2.0, "Ada starts away from the resource")
 	_tf.check(_ada.get_world_position().distance_to(start_position) >= 1.0, "Ada walked through actual voxel terrain")
-	_tf.check(_ada.get_world_position().distance_to(VoxelNavigation.center_of(target.stand)) < 2.0, "Ada reached the interaction position")
+	# Resource search can choose another valid face of the same tree on biome slopes.
+	var executed_stand: Vector3i = _ada.tasks.last_result.get("diagnostics", {}).get("stand", target.stand)
+	_tf.check(_ada.get_world_position().distance_to(VoxelNavigation.center_of(executed_stand)) < 2.0, "Ada reached the executor-selected interaction position")
 	var observation := String(_manager.llm.state_for("vlg_1").observation)
 	_tf.check(observation.contains("\"status\":\"completed\""), "the next observation includes the task outcome")
 

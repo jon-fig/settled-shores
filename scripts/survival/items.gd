@@ -24,6 +24,8 @@ const DEFINITIONS := {
 }
 
 const HARVEST := {
+	Blocks.MUD: {"item": "dirt", "seconds": 0.45},
+	Blocks.SNOW: {"seconds": 0.3},
 	Blocks.WOOD: {"item": "log", "seconds": 1.8, "tool": "axe"},
 	Blocks.STONE: {"item": "stone", "seconds": 1.4, "tool": "pickaxe", "required": true},
 	Blocks.LOOSE_STONE: {"item": "stone", "quantity": 3, "seconds": 0.7},
