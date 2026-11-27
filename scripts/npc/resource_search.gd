@@ -51,7 +51,7 @@ func _surface_step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionar
 			if material == block and not skip.has(cell) and not world.placed_resources.has(cell):
 				candidates += 1
 				resource_probes += 1
-				for dir in VoxelNavigation.DIRS_4:
+				for dir in _interaction_directions(block):
 					var side := cell + Vector3i(dir.x, 0, dir.y)
 					for dy in [1, 0, -1, 2]:
 						var stand := side + Vector3i.UP * int(dy)
@@ -100,9 +100,9 @@ func step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionary:
 		var stand := _queue[_next]
 		_next += 1
 		var eye := VoxelNavigation.center_of(stand) + Vector3.UP * 1.35
-		for dir: Vector2i in VoxelNavigation.DIRS_4:
+		for dir: Vector2i in _interaction_directions(block):
 			var side := stand + Vector3i(dir.x, 0, dir.y)
-			for dy: int in [0, 1, -1, 2]:
+			for dy: int in [0, 1, -1, 2, -2]:
 				var target := side + Vector3i.UP * dy
 				if world.get_block(target) == block and not skip.has(target) and not world.placed_resources.has(target):
 					candidates += 1
@@ -129,3 +129,10 @@ func diagnostics() -> Dictionary:
 		"cells": _next, "columns": _columns, "budget_exhausted": _truncated or _probe_truncated or _probes >= MAX_PATH_PROBES,
 		"last_rejection": last_rejection,
 	}
+
+static func _interaction_directions(block: int) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	for distance in range(1, 4 if block == Blocks.SPRING else 2):
+		for dir: Vector2i in VoxelNavigation.DIRS_4:
+			result.append(dir * distance)
+	return result

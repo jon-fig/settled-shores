@@ -59,6 +59,31 @@ var _prep_total := 0
 var _prep_revision := 0
 var _preparing := false
 
+var water := WaterSimulation.new()
+
+func _physics_process(delta: float) -> void:
+	if not _preparing and not simulation_paused:
+		water.advance(delta)
+
+func contains_water(point: Vector3) -> bool:
+	var cell := Vector3i(floori(point.x), floori(point.y), floori(point.z))
+	var id := get_block(cell)
+	return Blocks.is_water(id) and point.y < float(cell.y) + WaterMesh.height(id)
+
+func _init() -> void:
+	water.configure(get_block, is_inside, _apply_water_edits)
+
+func _apply_water_edits(edits: Array) -> void:
+	# One protected cell must not reject an entire independent flow batch.
+	var allowed: Array = []
+	for edit: Dictionary in edits:
+		var cell: Vector3i = edit.position
+		if drops.has(cell) or beds.footprint.has(cell) or beds.footprint.has(cell - Vector3i.UP) or beds.footprint.has(cell + Vector3i.UP):
+			continue
+		allowed.append(edit)
+	if not allowed.is_empty():
+		set_blocks(allowed)
+
 func _ready() -> void:
 	_ensure_environment()
 
@@ -400,6 +425,7 @@ func _take_drop(cell: Vector3i, remaining: int) -> bool:
 	return true
 
 func clear() -> void:
+	water.clear()
 	_ao_revision += 1
 	beds.clear()
 	for node: Node in drops.values():
@@ -580,6 +606,7 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 	# Decoration <-> air transitions never affect the cube mesh or collision
 	# (both skip decorations), so picking a flower only rebuilds vegetation.
 	var vegetation_dirty: Dictionary = {}
+	var water_dirty: Dictionary = {}
 	for change: Dictionary in changed:
 		var local: Vector3i = change["local"]
 		var previous: int = change["previous"]
@@ -590,8 +617,19 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 			vegetation_dirty[chunk_pos] = true
 		if (previous == Blocks.AIR or Blocks.is_decoration(previous)) and (block == Blocks.AIR or Blocks.is_decoration(block)):
 			continue
+		if (previous == Blocks.AIR or Blocks.is_water(previous)) and (block == Blocks.AIR or Blocks.is_water(block)):
+			water_dirty[chunk_pos] = true
+			if local.x == 0:
+				_add_if_loaded(water_dirty, chunk_pos + Vector2i.LEFT)
+			if local.x == CHUNK_SIZE - 1:
+				_add_if_loaded(water_dirty, chunk_pos + Vector2i.RIGHT)
+			if local.z == 0:
+				_add_if_loaded(water_dirty, chunk_pos + Vector2i.UP)
+			if local.z == CHUNK_SIZE - 1:
+				_add_if_loaded(water_dirty, chunk_pos + Vector2i.DOWN)
+			continue
 		dirty[chunk_pos] = true
-		if Blocks.is_opaque(previous) == Blocks.is_opaque(block):
+		if Blocks.is_opaque(previous) == Blocks.is_opaque(block) and not Blocks.is_water(previous) and not Blocks.is_water(block):
 			continue
 		if _ao and local.x in [0, CHUNK_SIZE-1] and local.z in [0, CHUNK_SIZE-1]:
 			_add_if_loaded(dirty, chunk_pos + Vector2i(-1 if local.x == 0 else 1, -1 if local.z == 0 else 1))
@@ -622,12 +660,16 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 		if dirty.has(chunk_pos):
 			continue
 		vegetation_us += _rebuild_vegetation(chunk_pos)
+	for chunk_pos: Vector2i in water_dirty:
+		if not dirty.has(chunk_pos) and chunk_nodes.has(chunk_pos):
+			chunk_nodes[chunk_pos].water_instance.mesh = WaterMesh.build(chunks, chunk_pos)
 	edit_profiler.record(
 		Time.get_ticks_usec() - edit_started_us, mesh_us, collision_us, mesh_chunks,
 		vegetation_us, mesh_build_us, mesh_assign_us
 	)
 
 	for position: Vector3i in changed_positions:
+		water.changed(position)
 		block_changed.emit(position, get_block(position))
 	return true
 
@@ -686,6 +728,7 @@ func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false) -> Diction
 			"mesh_build_us": 0, "mesh_assign_us": 0,
 		}
 	var started_us := Time.get_ticks_usec()
+	node.water_instance.mesh = WaterMesh.build(chunks, chunk_pos)
 	var geometry := ChunkMesher.build_chunk_geometry(chunks, chunk_pos, false, _ao)
 	var mesh_build_us := Time.get_ticks_usec() - started_us
 	var timings := node.set_geometry(geometry["mesh"], _material, geometry["faces"])
@@ -1016,7 +1059,12 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 				if raw[i] != chunk.blocks[i] and Items.HARVEST.get(int(raw[i]), {}).has("item"):
 					var local := Vector3i(i % CHUNK_SIZE, i / (CHUNK_SIZE * CHUNK_SIZE), (i / CHUNK_SIZE) % CHUNK_SIZE)
 					protected_cells[WorldConfig.chunk_origin(chunk_pos) + local] = true
+		var generated := chunk.blocks.duplicate()
 		chunk.replace_all(loaded[chunk_pos])
+		for i in range(chunk.blocks.size()):
+			if Blocks.is_water(chunk.blocks[i]) or generated[i] != chunk.blocks[i]:
+				var local := Vector3i(i % CHUNK_SIZE, i / (CHUNK_SIZE * CHUNK_SIZE), (i / CHUNK_SIZE) % CHUNK_SIZE)
+				water.changed(WorldConfig.chunk_origin(chunk_pos) + local)
 
 	for location: Vector3i in saved_drops:
 		spawn_drop(location, saved_drops[location][0], saved_drops[location][1])

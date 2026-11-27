@@ -18,7 +18,7 @@ static func can_reach(world: VoxelWorld, eye: Vector3, target: Vector3i, reach :
 		return false
 	var corner := Vector3(target)
 	var nearest := eye.clamp(corner + Vector3.ONE * 0.01, corner + Vector3.ONE * 0.99)
-	for point: Vector3 in [nearest, corner + Vector3.ONE * 0.5]:
+	for point: Vector3 in [nearest, corner + Vector3.ONE * 0.5, corner + Vector3(0.5, 0.99, 0.5)]:
 		var offset := point - eye
 		if offset.length_squared() <= reach * reach and world.raycast_blocks(eye, offset, reach, true).get("position") == target:
 			return true

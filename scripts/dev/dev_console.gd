@@ -201,6 +201,9 @@ func _register_commands() -> void:
 	registry.register("vsync", "vsync on|off", "Enable or disable V-Sync", 1, 1, _cmd_vsync)
 	registry.register("fps_limit", "fps_limit N", "Set the FPS cap (0 = uncapped)", 1, 1, _cmd_fps_limit)
 	registry.register("chunks", "chunks", "Show chunk count and world size", 0, 0, _cmd_chunks)
+	registry.register("water_info", "water_info", "Water at player feet", 0, 0, _cmd_water_info)
+	registry.register("water_stats", "water_stats", "Water queue workload", 0, 0, _cmd_water_stats)
+	registry.register("water_source", "water_source X Y Z [remove]", "Create or remove a source", 3, 4, _cmd_water_source)
 	registry.register("biome_map", "biome_map", "Export the cached generation map to user://biome_map.svg", 0, 0, _cmd_biome_map)
 	registry.register("seed", "seed", "Show the world seed", 0, 0, _cmd_seed)
 	registry.register("edit_stats", "edit_stats", "Show recent block-edit timings", 0, 0, _cmd_edit_stats)
@@ -740,3 +743,30 @@ func _cmd_biome_map(_args: PackedStringArray) -> String:
 	if error != OK:
 		return "Map unavailable: %s (requires generation version 5)" % error_string(error)
 	return "Generation map: " + ProjectSettings.globalize_path("user://biome_map.svg")
+
+func _cmd_water_info(_args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	var player := _player()
+	var cell := Vector3i(floori(player.global_position.x), floori(player.global_position.y), floori(player.global_position.z))
+	var id := world.get_block(cell)
+	return "Water=%s source=%s level=%d swimming=%s submerged=%s" % [Blocks.is_water(id), id == Blocks.SPRING, Blocks.water_level(id), player.swimming, player.head_submerged]
+
+func _cmd_water_stats(_args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	return "Pending=%d processed=%d budget=%d interval=%.2fs" % [world.water.pending.size(), world.water.processed, world.water.budget, world.water.interval]
+
+func _cmd_water_source(args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	for i in range(3):
+		if not args[i].is_valid_int():
+			return "Coordinates must be integers."
+	if args.size() == 4 and args[3] != "remove":
+		return "Use water_source X Y Z [remove]."
+	var cell := Vector3i(int(args[0]), int(args[1]), int(args[2]))
+	return "Water updated." if world.set_block(cell, Blocks.AIR if args.size() == 4 else Blocks.SPRING) else "No change; check bounds and occupied cells."

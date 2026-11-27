@@ -181,7 +181,7 @@ static func _resource_access(world: VoxelWorld, candidates: Dictionary) -> Dicti
 		entry["nearest_distance"] = sqrt(_horizontal_distance_squared(list[0], spawn))
 		var checked := 0
 		for target: Vector3i in list:
-			if checked >= 24:
+			if checked >= 24 and key != "spring":
 				break
 			checked += 1
 			var stand := _find_reachable_stand(world, target, reachable)
@@ -199,14 +199,15 @@ static func _resource_access(world: VoxelWorld, candidates: Dictionary) -> Dicti
 	return result
 
 static func _find_reachable_stand(world: VoxelWorld, target: Vector3i, reachable: Dictionary) -> Vector3i:
-	for dir: Vector2i in VoxelNavigation.DIRS_4:
-		for dy: int in [0, 1, -1, 2]:
-			var stand := target - Vector3i(dir.x, 0, dir.y) + Vector3i(0, -dy, 0)
-			if not reachable.has(stand):
-				continue
-			var eye := VoxelNavigation.center_of(stand) + Vector3.UP * 1.35
-			if HarvestAction.can_reach(world, eye, target):
-				return stand
+	for distance in range(1, 4):
+		for dir: Vector2i in VoxelNavigation.DIRS_4:
+			for dy: int in [0, 1, -1, 2, -2]:
+				var stand := target - Vector3i(dir.x, 0, dir.y) * distance + Vector3i(0, -dy, 0)
+				if not reachable.has(stand):
+					continue
+				var eye := VoxelNavigation.center_of(stand) + Vector3.UP * 1.35
+				if HarvestAction.can_reach(world, eye, target):
+					return stand
 	return Vector3i(-1, -1, -1)
 
 static func _horizontal_distance_squared(cell: Vector3i, spawn: Vector3) -> float:

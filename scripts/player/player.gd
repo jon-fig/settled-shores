@@ -39,11 +39,24 @@ var survival_mode := true
 ## survival_mode so normal survival state and inventory remain intact.
 var terrain_placement_mode := false
 var flying := false
+var swimming := false
+var head_submerged := false
+@export var swim_speed := 3.0
+@export var swim_vertical_speed := 3.5
+var _water_tint: ColorRect
 var resting_on_ground := false
 var sleeping_bed := BedSites.NONE
 
 func _ready() -> void:
 	InputActions.setup()
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	_water_tint = ColorRect.new()
+	_water_tint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_water_tint.color = Color(0.02, 0.23, 0.32, 0.30)
+	_water_tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_water_tint.visible = false
+	layer.add_child(_water_tint)
 	viewmodel = Viewmodel.new()
 	viewmodel.name = "Viewmodel"
 	camera.add_child(viewmodel)
@@ -198,6 +211,10 @@ func _look(relative: Vector2) -> void:
 	camera.rotation.x = _pitch
 
 func _physics_process(delta: float) -> void:
+	if world != null:
+		swimming = world.contains_water(global_position + Vector3.UP * (0.65 if swimming else 0.85))
+		head_submerged = world.contains_water(camera.global_position)
+		_water_tint.visible = head_submerged
 	if not is_controlling():
 		velocity = Vector3.ZERO
 		return
@@ -212,6 +229,11 @@ func _physics_process(delta: float) -> void:
 	if flying:
 		var vertical := float(Input.is_action_pressed("jump")) - float(Input.is_action_pressed("crouch"))
 		velocity.y = vertical * WALK_SPEED
+	elif swimming:
+		var vertical := float(Input.is_action_pressed("jump")) - float(Input.is_action_pressed("crouch"))
+		velocity.y = move_toward(velocity.y, vertical * swim_vertical_speed + 0.4, 12.0 * delta)
+		if vertical > 0.0 and is_on_wall():
+			velocity.y = JUMP_VELOCITY
 	else:
 		update_posture(Input.is_action_pressed("crouch"), delta)
 		if is_on_floor():
@@ -230,6 +252,8 @@ func _physics_process(delta: float) -> void:
 	var speed := SPRINT_SPEED if sprinting else WALK_SPEED
 	if crouched:
 		speed = CROUCH_SPEED
+	if swimming and not flying:
+		speed = swim_speed
 	velocity.x = direction.x * speed
 	velocity.z = direction.z * speed
 	move_and_slide()
