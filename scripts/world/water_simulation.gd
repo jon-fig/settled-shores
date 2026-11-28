@@ -1,6 +1,23 @@
 class_name WaterSimulation
 extends RefCounted
 ## Queue-driven cellular simulation. Callbacks keep this independent of rendering.
+##
+## Rules (deliberately simple; there is no pressure or volume model):
+##   - `SPRING` cells are stationary sources and are never changed.
+##   - A cell with water above it receives that water's level, so falls and
+##     excavated cavities beneath a lake or stream fill instead of staying dry.
+##     The level is copied, not raised to full: treating any overhead water as a
+##     full column turned a one-block-deep sheet into an endless flood.
+##   - Otherwise a cell takes the highest horizontal neighbour's level minus one,
+##     which makes flowing water spread downhill and recede when its supply is
+##     removed.
+##   - Horizontal spreading does not require solid ground under the receiving
+##     cell: water must be able to run over a ledge and fall into a lower basin.
+##     The receiving cell is only reachable if a water neighbour feeds it, and a
+##     cell that gains water with open air below immediately feeds the cell
+##     below, so a spread cell is never left floating.
+##   - Work stops as soon as the queue is empty, and every write enqueues its
+##     neighbours, so the simulation settles on its own.
 const SIDES := [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]
 const NEIGHBORS := [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.UP, Vector3i.DOWN, Vector3i.FORWARD, Vector3i.BACK]
 var budget := 128
@@ -26,22 +43,32 @@ func clear() -> void:
 	_elapsed = 0.0
 
 func enqueue(cell: Vector3i) -> void:
-	if not inside.call(cell) or pending.has(cell):
+	if pending.has(cell) or not inside.call(cell):
 		return
 	pending[cell] = true
 	_queue.append(cell)
 
+## Queues a changed cell and its six neighbours. Generated lake beds are not
+## touched at runtime, so only real edits enter the queue.
 func changed(cell: Vector3i) -> void:
 	enqueue(cell)
 	for offset: Vector3i in NEIGHBORS:
 		enqueue(cell + offset)
 
-func advance(delta: float) -> void:
+## Number of cells waiting for a tick. Reports the real backlog for profiling.
+func pending_count() -> int:
+	return pending.size()
+
+## Advances the tick clock. Returns true when a tick actually ran, so callers
+## can profile the simulation without measuring idle frames.
+func advance(delta: float) -> bool:
 	_elapsed += delta
 	if _elapsed < interval:
-		return
-	_elapsed = 0.0
+		return false
+	# Keep the remainder so the tick rate does not drift below 1/interval.
+	_elapsed = fmod(_elapsed, interval)
 	tick()
+	return true
 
 func tick() -> void:
 	processed = 0
@@ -55,14 +82,17 @@ func tick() -> void:
 		if current == Blocks.SPRING or (current != Blocks.AIR and not Blocks.is_flowing_water(current)):
 			continue
 		var level := 0
-		if Blocks.is_water(int(read.call(cell + Vector3i.UP))):
-			level = 8
+		var above := int(read.call(cell + Vector3i.UP))
+		if Blocks.is_water(above):
+			# Falling water carries the level of the water above it, so excavated
+			# space below an existing lake or stream fills instead of being
+			# skipped without flattening the whole surface to level 8.
+			level = Blocks.water_level(above)
 		else:
 			for side: Vector3i in SIDES:
-				var neighbor := cell + side
-				var below := neighbor + Vector3i.DOWN
-				if not inside.call(below) or Blocks.is_solid(int(read.call(below))):
-					level = maxi(level, Blocks.water_level(int(read.call(neighbor))) - 1)
+				var neighbor := int(read.call(cell + side))
+				if Blocks.is_water(neighbor):
+					level = maxi(level, Blocks.water_level(neighbor) - 1)
 		var desired := Blocks.flowing_water_id(level)
 		if desired != current:
 			edits.append({"position": cell, "block": desired})
