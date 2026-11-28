@@ -10,6 +10,8 @@ const NECK_HEIGHT := 1.135
 const STEP_LENGTH := 0.55
 const WORK_PERIOD := 0.36
 const GESTURE_TIME := 0.70
+## Seconds to blend between the walk cycle and the swim cycle.
+const SWIM_BLEND := 0.22
 
 var _parts: Array[MeshInstance3D] = []
 var _world_material: Material
@@ -25,6 +27,9 @@ var _name_label := Label3D.new()
 var _sleep_indicator := Label3D.new()
 var _stride := 0.0
 var _phase := 0.0
+## Swim pose blend and stroke clock. Exposed for diagnostics and tests.
+var _swim_weight := 0.0
+var _swim_phase := 0.0
 var _idle_time := 0.0
 var _work_time := 0.0
 var _gesture := ""
@@ -153,7 +158,7 @@ func blend_sleep_pose(delta: float, pose: Transform3D, active: bool) -> void:
 	_name_label.visible = _sleep_weight < 0.5
 	_shadow.visible = _sleep_weight < 0.1
 
-func animate(delta: float, moving: bool, speed: float, activity := "", look_pitch := 0.0, grounded := true) -> void:
+func animate(delta: float, moving: bool, speed: float, activity := "", look_pitch := 0.0, grounded := true, swimming := false) -> void:
 	_idle_time += delta
 	if _sleep_indicator.visible:
 		# A restrained pulse keeps the billboard above the reclining head without
@@ -241,6 +246,38 @@ func animate(delta: float, moving: bool, speed: float, activity := "", look_pitc
 				_arm_left.rotation.x = 0.24
 				_arm_right.rotation.x = 0.24
 				_head.rotation.x = -0.16
+	# Swimming: blend towards a prone stroke pose driven by movement, and back to
+	# the walk cycle on exit. The previous version jumped straight to a fixed
+	# lean-back pose on a timer, which read as a static, incorrect stance.
+	_swim_weight = move_toward(_swim_weight, 1.0 if swimming else 0.0, delta / SWIM_BLEND)
+	if _swim_weight > 0.001:
+		var pace := clampf(speed / 1.8, 0.0, 1.0)
+		var tread := 1.0 - pace
+		_swim_phase = fmod(_swim_phase + delta * (2.6 + pace * 3.4), TAU)
+		var stroke := sin(_swim_phase)
+		var kick := sin(_swim_phase * 2.0)
+		var weight := smoothstep(0.0, 1.0, _swim_weight)
+		_torso.position.y = lerpf(_torso.position.y, 0.74, weight)
+		_head.position.y = lerpf(_head.position.y, NECK_HEIGHT - 0.06, weight)
+		_arm_left.position.y = lerpf(_arm_left.position.y, SHOULDER_HEIGHT - 0.06, weight)
+		_arm_right.position.y = lerpf(_arm_right.position.y, SHOULDER_HEIGHT - 0.06, weight)
+		# Negative pitch leans the torso forward (the model faces -Z).
+		_torso.rotation = _torso.rotation.lerp(
+			Vector3(-0.55 + 0.40 * tread, -stroke * 0.06, 0.0), weight)
+		_head.rotation = _head.rotation.lerp(Vector3(0.30 - 0.30 * tread, 0.0, 0.0), weight)
+		# Legs trail behind the body at different phases of the flutter kick.
+		_leg_left.rotation = _leg_left.rotation.lerp(
+			Vector3(-0.85 + kick * 0.30 + tread * 0.55, 0.0, -0.05), weight)
+		_leg_right.rotation = _leg_right.rotation.lerp(
+			Vector3(-0.85 - kick * 0.30 + tread * 0.55, 0.0, 0.05), weight)
+		# Alternating over-arm strokes; treading water sweeps them out sideways.
+		var stroke_left := 0.85 + stroke * 1.30 * pace + 0.10 * tread
+		var stroke_right := 0.85 - stroke * 1.30 * pace + 0.10 * tread
+		_arm_left.rotation = _arm_left.rotation.lerp(
+			Vector3(stroke_left, -0.10, -0.34 - 0.60 * tread), weight)
+		_arm_right.rotation = _arm_right.rotation.lerp(
+			Vector3(stroke_right, 0.10, 0.34 + 0.60 * tread), weight)
+		_shadow.visible = false
 	var rise := (float(_look.get("height", 1.0)) - 1.0) * 0.6
 	_head.position.y += rise
 	_arm_left.position.y += rise * 0.6

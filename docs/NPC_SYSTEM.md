@@ -29,13 +29,36 @@ The shared scheduler allows one request at a time and enforces 12 requests and 1
 
 ## Navigation and resource discovery
 
-`VoxelNavigation` runs bounded grid A* over authoritative voxel cells, independent of rendered chunk meshes. It allows four cardinal moves, one-block step-ups and drops of up to three blocks. A normal query expands at most 1,500 nodes. World edits invalidate affected paths, and a motion watchdog permits bounded replanning before reporting a blocked route.
+`VoxelNavigation` runs bounded grid A* over authoritative voxel cells, independent of rendered chunk meshes. It allows four cardinal moves, one-block step-ups and drops of up to three blocks, plus weighted water surface nodes: the passable cell above the topmost water block. Land costs 1.0, one- or two-deep water 1.5 and deeper water 3.0, with small entry and exit surcharges. Interaction positions still require real standing cells, so villagers finish gathering and hydration on dry ground. A normal query expands at most 1,500 nodes. World edits invalidate affected paths, and a motion watchdog permits bounded replanning before reporting a blocked route.
+
+`Villager` executes those routes with buoyancy instead of gravity while in water, swims at 1.8 m/s, hops onto a one-block bank to exit, and resumes walking on the next land cell. No separate swimming tool or LLM instruction is required. Terrain edits that remove the crossing invalidate the route and trigger the existing bounded replan or a blocked result, rather than sinking or walking on water.
+
+Swimming is a **deep-water** state. Each physics tick the villager measures
+`VoxelNavigation.water_depth()` at its feet and sets `swimming` only when the
+water is two or more blocks deep, so a one-block puddle is waded with the normal
+walk cycle instead of switching to a swim pose. `swim_depth` is exposed for
+`npc_info` and tests.
+
+`VillagerModel` blends an original prone stroke in and out with
+`SWIM_BLEND` (0.22 per second of blend). While swimming the torso pitches
+forward, the arms alternate a forward reach and a pull, and the legs kick; the
+stroke speed follows movement speed. A swimmer that stops moving treads water
+with a slow scull instead of freezing, and the pose blends back to walking on
+leaving the water. The contact shadow is hidden while swimming. No animation
+clip is used: the transforms are procedural, so there is no state machine to
+desynchronise.
+
+`water_phase3_smoke.gd` verifies a full route: a villager on dry land is given a
+destination across a three-block-deep channel, walks to the water, enters it
+voluntarily, crosses while the swim pose blends in and animates, climbs the far
+bank, finishes at the goal at land height, stops swimming, blends back to
+walking, and then replans when a block is placed across its return route.
 
 `ResourceSearch` explores at most 900 reachable standing cells, 12 per tick. It also scans up to 64 loaded surface columns per tick in an outward spiral of radius 32, tests accessible adjacent work sites and can probe eight routes at 256 nodes each. A search is tied to its starting cell and restarts from the villager's new cell if it moves. Harvesting checks reach, line of sight, tools, ownership and capacity at the work site. Diagnostic results distinguish `SEARCH_BUDGET_EXHAUSTED`, inaccessible candidates, missing interaction positions and other search failures, and include origin, resource, candidates, explored cells, resource probes, path probes, and the last rejection. Equipment, changed targets and blocked routes have separate result details. `npc_info ID` shows the last task result and search diagnostics.
 
 ## Survival and daily routine
 
-Needs latch below 35 and release at 65. A reserve at 12 or below can interrupt ordinary work. Moderate needs wait for work. A failed need action backs off for 30 seconds. Critical hunger can harvest berries during a meal task, and drinking can refill an empty flask at reachable water. Grounded rest needs floor contact and recovers 6 energy per simulated hour, completing at 80 energy.
+Needs latch below 35 and release at 65. A reserve at 12 or below can interrupt ordinary work. Moderate needs wait for work. A failed need action backs off for 30 seconds. Critical hunger can harvest berries during a meal task, and drinking can refill an empty flask at reachable source or flowing water, including a bank across a swimmable lake. Grounded rest needs floor contact and recovers 6 energy per simulated hour, completing at 80 energy.
 
 `DailyRoutine` offsets phase boundaries by up to 30 minutes per actor using a stable ID hash. Morning and daytime leave idle villagers available for ordinary activity. Evening favors rest at 50 energy or below; night favors it at 72 or below. Urgent survival needs can interrupt the routine, including critical thirst or hunger during bed sleep. Time of day does not cancel an active job.
 
@@ -53,7 +76,7 @@ Needs latch below 35 and release at 65. A reserve at 12 or below can interrupt o
 
 ## Limits
 
-Wandering candidates are accepted only when bounded navigation finds routes both to the candidate and back to the villager's origin. This filters one-way ledges and drops during ordinary wandering. Resource and bed searches use fixed budgets, so distant, disconnected or enclosed sites may fail. A physically enclosed villager may need a terrain edit. Bed preference grants no ownership. Hearing and bubble visibility use distance without wall occlusion. Speech bubbles are presentation only: they are capped, nearby-only and not an off-screen conversation indicator. Social history, inboxes, conversations and bubbles reset on reload. LLM controller assignment and model memory are session state; AI provider/model/budget preferences are machine settings. Live Groq/NVIDIA compatibility is not covered by automated tests, which use the mock provider. External decisions use structured observations while Godot remains responsible for execution and validation.
+Wandering candidates are accepted only when bounded navigation finds routes both to the candidate and back to the villager's origin. This filters one-way ledges and drops during ordinary wandering. Resource and bed searches use fixed budgets, so distant, disconnected or enclosed sites may fail. A physically enclosed villager may need a terrain edit. Swimming is surface-only: there is no diving, underwater gathering, oxygen or drowning, and villagers do not operate boats. A swimmer that cannot find a shoreline exit reports a blocked route instead of circling indefinitely. Bed preference grants no ownership. Hearing and bubble visibility use distance without wall occlusion. Speech bubbles are presentation only: they are capped, nearby-only and not an off-screen conversation indicator. Social history, inboxes, conversations and bubbles reset on reload. LLM controller assignment and model memory are session state; AI provider/model/budget preferences are machine settings. Live Groq/NVIDIA compatibility is not covered by automated tests, which use the mock provider. External decisions use structured observations while Godot remains responsible for execution and validation.
 
 The eight authored looks live in `scripts/npc/villager_appearance.gd`, keyed by `vlg_1` through `vlg_8`. Add a look by combining a hairstyle, optional facial hair, collar and waist or shoulder accessories with independent skin, hair, fabric, leather and metal colors. Build and height multipliers adjust the visual proportions around the shared pivots. `humanoid_geometry.gd` batches each pivot's geometry into one mesh and uses one shared vertex-color material. Open and closed eye meshes share the head pivot and switch on the existing sleep signal. Unlisted IDs use the same geometry with colors from their saved appearance.
 

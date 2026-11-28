@@ -18,7 +18,7 @@ static func can_reach(world: VoxelWorld, eye: Vector3, target: Vector3i, reach :
 		return false
 	var corner := Vector3(target)
 	var nearest := eye.clamp(corner + Vector3.ONE * 0.01, corner + Vector3.ONE * 0.99)
-	for point: Vector3 in [nearest, corner + Vector3.ONE * 0.5]:
+	for point: Vector3 in [nearest, corner + Vector3.ONE * 0.5, corner + Vector3(0.5, 0.99, 0.5)]:
 		var offset := point - eye
 		if offset.length_squared() <= reach * reach and world.raycast_blocks(eye, offset, reach, true).get("position") == target:
 			return true
@@ -85,7 +85,9 @@ static func refill(world: VoxelWorld, bag: Inventory, eye: Vector3, debit_slot :
 		for z in range(source.z - 3, source.z + 4):
 			for x in range(source.x - 3, source.x + 4):
 				var cell := Vector3i(x, y, z)
-				if world.get_block(cell) == Blocks.SPRING and can_reach(world, eye, cell):
+				# Both stationary sources and every flowing level are valid hydration
+				# targets; refilling never removes the water cell.
+				if Blocks.is_water(world.get_block(cell)) and can_reach(world, eye, cell):
 					found = true
 					break
 			if found:
@@ -93,5 +95,5 @@ static func refill(world: VoxelWorld, bag: Inventory, eye: Vector3, debit_slot :
 		if found:
 			break
 	if not found:
-		return "Stand beside a reachable water source to refill."
+		return "Stand beside reachable water to refill."
 	return bag.exchange({"empty_flask": 1}, {"water": 1}, debit_slot)

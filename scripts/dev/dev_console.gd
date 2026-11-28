@@ -201,9 +201,15 @@ func _register_commands() -> void:
 	registry.register("vsync", "vsync on|off", "Enable or disable V-Sync", 1, 1, _cmd_vsync)
 	registry.register("fps_limit", "fps_limit N", "Set the FPS cap (0 = uncapped)", 1, 1, _cmd_fps_limit)
 	registry.register("chunks", "chunks", "Show chunk count and world size", 0, 0, _cmd_chunks)
+	registry.register("water_info", "water_info", "Water at player feet", 0, 0, _cmd_water_info)
+	registry.register("water_stats", "water_stats", "Water queue workload", 0, 0, _cmd_water_stats)
+	registry.register("water_source", "water_source X Y Z [remove]", "Create or remove a source", 3, 4, _cmd_water_source)
+	registry.register("water_cell", "water_cell X Y Z", "Inspect one water cell", 3, 3, _cmd_water_cell)
+	registry.register("boats", "boats", "List placed boats and occupancy", 0, 0, _cmd_boats)
 	registry.register("biome_map", "biome_map", "Export the cached generation map to user://biome_map.svg", 0, 0, _cmd_biome_map)
 	registry.register("seed", "seed", "Show the world seed", 0, 0, _cmd_seed)
 	registry.register("edit_stats", "edit_stats", "Show recent block-edit timings", 0, 0, _cmd_edit_stats)
+	registry.register("profile", "profile [on|off|reset|report]", "Control the opt-in main-thread performance profiler", 0, 1, _cmd_profile)
 	registry.register("viewmodel", "viewmodel on|off", "Show or hide the first-person arm", 1, 1, _cmd_viewmodel)
 	registry.register("npcs", "npcs", "List active villagers and their states", 0, 0, _cmd_npcs)
 	registry.register("npc_info", "npc_info ID", "Inspect one villager (e.g. vlg_1)", 1, 1, _cmd_npc_info)
@@ -740,3 +746,93 @@ func _cmd_biome_map(_args: PackedStringArray) -> String:
 	if error != OK:
 		return "Map unavailable: %s (requires generation version 5)" % error_string(error)
 	return "Generation map: " + ProjectSettings.globalize_path("user://biome_map.svg")
+
+func _cmd_water_info(_args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	var player := _player()
+	var cell := Vector3i(floori(player.global_position.x), floori(player.global_position.y), floori(player.global_position.z))
+	var id := world.get_block(cell)
+	return "Water=%s source=%s level=%d swimming=%s submerged=%s" % [Blocks.is_water(id), id == Blocks.SPRING, Blocks.water_level(id), player.swimming, player.head_submerged]
+
+func _cmd_water_stats(_args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	var mesh := world.water_mesh_stats()
+	return "Pending=%d processed=%d budget=%d interval=%.2fs water_chunks=%d water_triangles=%d" % [
+		world.water.pending.size(), world.water.processed, world.water.budget, world.water.interval,
+		int(mesh["chunks"]), int(mesh["triangles"]),
+	]
+
+## Enables, inspects or clears the world's aggregated profiling counters. The
+## report lists per-section averages, worst cases, live queue gauges and a
+## bounded log of frames or operations above the spike threshold.
+func _cmd_profile(args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	var action := "report"
+	if not args.is_empty():
+		action = String(args[0]).to_lower()
+	match action:
+		"on":
+			world.profiler.set_enabled(true)
+			return "Profiling on (spike threshold %.1f ms). Use `profile` to read the report." % PerfProfiler.SPIKE_MS
+		"off":
+			var text := world.profiler.report()
+			world.profiler.set_enabled(false)
+			return text + "\nProfiling off."
+		"reset":
+			var was_enabled := world.profiler.enabled
+			world.profiler.reset()
+			return "Profiling counters cleared." if was_enabled else "Profiling counters cleared (profiling is off)."
+		"report", "":
+			return world.profiler.report()
+		_:
+			return "Error: usage: profile [on|off|reset|report]"
+
+func _cmd_water_cell(args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	for i in range(3):
+		if not args[i].is_valid_int():
+			return "Coordinates must be integers."
+	var cell := Vector3i(int(args[0]), int(args[1]), int(args[2]))
+	var id := world.get_block(cell)
+	if not world.is_inside(cell):
+		return "Cell is outside the world."
+	return "Cell %s block=%d %s water=%s level=%d surface=%.3f" % [
+		str(cell), id, Blocks.get_display_name(id), Blocks.is_water(id),
+		Blocks.water_level(id), float(cell.y) + WaterMesh.height(id) if Blocks.is_water(id) else 0.0,
+	]
+
+func _cmd_boats(_args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	if world.boats.is_empty():
+		return "No boats are placed."
+	var lines: Array[String] = ["Boats (%d):" % world.boats.size()]
+	for boat: Boat in world.boats:
+		if not is_instance_valid(boat):
+			continue
+		lines.append("  %s pos=(%.1f, %.1f, %.1f) heading=%.2f occupied=%s" % [
+			boat.boat_id, boat.global_position.x, boat.global_position.y, boat.global_position.z,
+			boat.heading, str(boat.occupied_by != null),
+		])
+	return "\n".join(lines)
+
+func _cmd_water_source(args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	for i in range(3):
+		if not args[i].is_valid_int():
+			return "Coordinates must be integers."
+	if args.size() == 4 and args[3] != "remove":
+		return "Use water_source X Y Z [remove]."
+	var cell := Vector3i(int(args[0]), int(args[1]), int(args[2]))
+	return "Water updated." if world.set_block(cell, Blocks.AIR if args.size() == 4 else Blocks.SPRING) else "No change; check bounds and occupied cells."

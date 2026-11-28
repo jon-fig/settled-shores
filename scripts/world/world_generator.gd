@@ -5,7 +5,11 @@ extends RefCounted
 ## Fills a fixed grid of chunks from a seed: gentle hills, dirt under grass,
 ## stone deeper down, sparse trees in three deterministic shapes, low decorative
 ## vegetation and a flat spawn plateau kept clear for the village.
-## Version 5 adds continuous climate biomes; versions 1–4 retain legacy behavior.
+## Version 5 adds continuous climate biomes; version 6 settles generated
+## lakes into their connected basins, supports lake edges with retaining banks
+## and adds narrow sandy shores; version 7 keeps the same lake seeds but fills
+## each basin to its natural spill elevation and carves a shallow bed instead of
+## building banks. Versions 1–6 retain their original behavior.
 ##
 ## Every placement decision comes from a position+seed hash (never from engine
 ## RNG state), so the same seed and world dimensions always produce the same
@@ -31,7 +35,15 @@ const SPAWN_CLEAR_RADIUS := 9.0
 ## Trunks are kept at least this far apart (Chebyshev) so neighbouring canopies
 ## cannot merge into sealed one-block gaps.
 const MIN_TREE_SPACING := 5
-const GENERATION_VERSION := 5
+const GENERATION_VERSION := 7
+## Versions 6 and 7: how far generated lake water may settle into connected
+## eligible low ground, and the width of the deterministic sandy shore band.
+const SETTLE_STEPS := 3
+const SHORE_BAND := 2
+## Version 7 only: the tallest containment a generated lake may build above its
+## natural spill elevation, and the height of each graded bank step.
+const LAKE_MAX_BANK := 3
+const LAKE_BANK_STEP := 1
 const Climate = preload("res://scripts/world/biome_climate.gd")
 
 ## Optional phase timings for the diagnostics/benchmark scripts. Off by default
@@ -123,12 +135,21 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	timings["rocks_us"] = now_us - phase_us
 	phase_us = now_us
 	var water_columns := {}
-	if version >= 5:
+	if version >= 7:
+		_place_biome_water_natural(chunks, heights, biomes, width, depth, center_x, center_z, water_columns)
+	elif version >= 6:
+		_place_biome_water_settled(chunks, heights, biomes, width, depth, center_x, center_z, water_columns)
+	elif version >= 5:
 		_place_biome_water(chunks, heights, biomes, width, depth, center_x, center_z, water_columns)
 	elif version >= 3:
 		_place_water_features(chunks, heights, width, depth, center_x, center_z, world_seed, water_columns)
 	now_us = Time.get_ticks_usec()
 	timings["water_us"] = now_us - phase_us
+	phase_us = now_us
+	if version >= 6:
+		_apply_shorelines(chunks, biomes, width, depth, center_x, center_z, world_seed, water_columns)
+	now_us = Time.get_ticks_usec()
+	timings["shore_us"] = now_us - phase_us
 	phase_us = now_us
 	var tree_timing := _plant_trees(chunks, heights, width, depth, center_x, center_z, world_seed, version, biomes)
 	now_us = Time.get_ticks_usec()
@@ -201,6 +222,271 @@ static func _place_biome_water(chunks: Dictionary, heights: PackedInt32Array, bi
 			var top := heights[shore.y * width + shore.x]
 			if top <= WATER_LEVEL + 1:
 				_set_block(chunks, shore.x, top, shore.y, int(Climate.DEFINITIONS[biomes[shore.y * width + shore.x]].shore))
+
+## Version 6 generation: keep the version 5 lake seeds, settle connected
+## eligible low ground into the same basin, then retain every lake edge with
+## solid bank material so no water column hangs above open air. This fixes the
+## abrupt vertical water walls reported on seed 4242 without a global flood.
+static func _place_biome_water_settled(chunks: Dictionary, heights: PackedInt32Array, biomes: PackedByteArray, width: int, depth: int, cx: float, cz: float, water: Dictionary) -> void:
+	var eligible := {}
+	var seeds: Array[Vector2i] = []
+	for z in range(depth):
+		for x in range(width):
+			var index := z * width + x
+			if Vector2(float(x) - cx, float(z) - cz).length() <= FLAT_RADIUS + FLAT_BLEND + 2.0:
+				continue
+			if not bool(Climate.DEFINITIONS[biomes[index]].water) or heights[index] >= WATER_LEVEL:
+				continue
+			var cell := Vector2i(x, z)
+			eligible[cell] = true
+	for cell: Vector2i in eligible:
+		var neighbors := 0
+		for dir: Vector2i in DIRS_4:
+			if eligible.has(cell + dir):
+				neighbors += 1
+		if neighbors >= 2:
+			seeds.append(cell)
+
+	# Bounded breadth-first settling: only cells reachable from an original lake
+	# seed within SETTLE_STEPS, so a small pond cannot creep across a whole
+	# biome. Every filled cell already satisfies the per-biome water rule.
+	var reached := {}
+	var frontier := seeds.duplicate()
+	for _step in range(SETTLE_STEPS):
+		var next: Array[Vector2i] = []
+		for cell: Vector2i in frontier:
+			for dir: Vector2i in DIRS_4:
+				var side := cell + dir
+				if not eligible.has(side) or reached.has(side) or water.has(side):
+					continue
+				reached[side] = true
+				next.append(side)
+		frontier = next
+	for cell: Vector2i in reached:
+		if not water.has(cell):
+			water[cell] = WATER_LEVEL
+	for cell: Vector2i in seeds:
+		if not water.has(cell):
+			water[cell] = WATER_LEVEL
+	for cell: Vector2i in water:
+		_fill_water_column(chunks, heights, biomes, cell, width)
+
+	_support_water_edges(chunks, heights, biomes, width, depth, cx, cz, water)
+
+## Version 7 generation: keep the version 6 lake seeds and bounded settling,
+## but place the water surface at the basin's natural spill elevation — the
+## lowest terrain top touching the basin — allowing at most
+## [constant LAKE_MAX_BANK] blocks of containment above it. The bank is built in
+## two graded steps, and a second ring is raised a further step outward, so the
+## sheer seven-block dams of version 6 cannot occur. Because the surface is
+## within a known distance of every rim column, the lip is short by
+## construction and no water can hang above open air.
+static func _place_biome_water_natural(chunks: Dictionary, heights: PackedInt32Array, biomes: PackedByteArray, width: int, depth: int, cx: float, cz: float, water: Dictionary) -> void:
+	var eligible := {}
+	var seeds: Array[Vector2i] = []
+	for z in range(depth):
+		for x in range(width):
+			var index := z * width + x
+			if Vector2(float(x) - cx, float(z) - cz).length() <= FLAT_RADIUS + FLAT_BLEND + 2.0:
+				continue
+			if not bool(Climate.DEFINITIONS[biomes[index]].water) or heights[index] >= WATER_LEVEL:
+				continue
+			var cell := Vector2i(x, z)
+			eligible[cell] = true
+	for cell: Vector2i in eligible:
+		var neighbors := 0
+		for dir: Vector2i in DIRS_4:
+			if eligible.has(cell + dir):
+				neighbors += 1
+		if neighbors >= 2:
+			seeds.append(cell)
+
+	# The basin is the whole connected eligible low ground, not a fixed number of
+	# steps from a seed. Version 6 truncated the low ground after SETTLE_STEPS and
+	# then walled the cut edge, which is what produced the artificial dams: the
+	# farmost cells it left out were the same flat plain at the same height, not a
+	# real rim. Flooding the connected area means the rim is genuine terrain.
+	var basin := {}
+	var flood_queue: Array[Vector2i] = []
+	for cell: Vector2i in seeds:
+		if basin.has(cell):
+			continue
+		basin[cell] = true
+		flood_queue.append(cell)
+	var flood_head := 0
+	while flood_head < flood_queue.size():
+		var cell: Vector2i = flood_queue[flood_head]
+		flood_head += 1
+		for dir: Vector2i in DIRS_4:
+			var side := cell + dir
+			if not eligible.has(side) or basin.has(side):
+				continue
+			basin[side] = true
+			flood_queue.append(side)
+
+	# Fill each connected basin independently so one region's low rim cannot
+	# drain an unrelated lake elsewhere.
+	var visited := {}
+	for start: Vector2i in basin:
+		if visited.has(start):
+			continue
+		var region: Array[Vector2i] = []
+		var queue: Array[Vector2i] = [start]
+		visited[start] = true
+		var head := 0
+		while head < queue.size():
+			var cell: Vector2i = queue[head]
+			head += 1
+			region.append(cell)
+			for dir: Vector2i in DIRS_4:
+				var side := cell + dir
+				if not basin.has(side) or visited.has(side):
+					continue
+				visited[side] = true
+				queue.append(side)
+		_fill_natural_basin(chunks, heights, biomes, width, depth, region, water)
+
+## Fills one connected basin up to its spill elevation. Returns the number of
+## water columns created (0 when the basin cannot hold water).
+static func _fill_natural_basin(chunks: Dictionary, heights: PackedInt32Array, biomes: PackedByteArray, width: int, depth: int, region: Array[Vector2i], water: Dictionary) -> int:
+	var members := {}
+	var min_bed := WorldConfig.WORLD_HEIGHT
+	for cell: Vector2i in region:
+		members[cell] = true
+		min_bed = mini(min_bed, heights[cell.y * width + cell.x])
+	if region.size() < 3:
+		return 0
+
+	var rim := WorldConfig.WORLD_HEIGHT
+	for cell: Vector2i in region:
+		for dir: Vector2i in DIRS_4:
+			var side := cell + dir
+			if side.x < 0 or side.y < 0 or side.x >= width or side.y >= depth:
+				continue
+			if members.has(side):
+				continue
+			rim = mini(rim, _surface_y(chunks, side.x, side.y))
+	# Never above sea level and never more than LAKE_MAX_BANK above the spill
+	# point: that bound is what keeps every retaining bank short.
+	var surface := mini(mini(rim + LAKE_MAX_BANK, WATER_LEVEL), WorldConfig.WORLD_HEIGHT - 2)
+	if surface <= min_bed:
+		return 0
+
+	var filled := 0
+	for cell: Vector2i in region:
+		var top := heights[cell.y * width + cell.x]
+		if top >= surface:
+			continue
+		var definition: Dictionary = Climate.DEFINITIONS[biomes[cell.y * width + cell.x]]
+		_set_block(chunks, cell.x, top, cell.y, int(definition.shore))
+		for y in range(top + 1, surface + 1):
+			_set_block(chunks, cell.x, y, cell.y, Blocks.SPRING)
+		water[cell] = surface
+		filled += 1
+
+	if filled == 0:
+		return 0
+	# Containment, in two graded steps instead of one sheer face: the first ring
+	# reaches the water line, then one outer ring follows a step behind it.
+	var banked := {}
+	for cell: Vector2i in region:
+		for dir: Vector2i in DIRS_4:
+			var side := cell + dir
+			if members.has(side) or side.x < 0 or side.y < 0 or side.x >= width or side.y >= depth:
+				continue
+			var top := _surface_y(chunks, side.x, side.y)
+			if top < 0 or top >= surface:
+				continue
+			var material: int = int(Climate.DEFINITIONS[biomes[side.y * width + side.x]].shore)
+			for y in range(top + 1, surface + 1):
+				_set_block(chunks, side.x, y, side.y, material)
+			banked[side] = true
+	for cell: Vector2i in banked.keys():
+		for dir: Vector2i in DIRS_4:
+			var side := cell + dir
+			if members.has(side) or banked.has(side) or side.x < 0 or side.y < 0 or side.x >= width or side.y >= depth:
+				continue
+			var top := _surface_y(chunks, side.x, side.y)
+			var target := surface - LAKE_BANK_STEP
+			if top < 0 or top >= target:
+				continue
+			var material: int = int(Climate.DEFINITIONS[biomes[side.y * width + side.x]].shore)
+			for y in range(top + 1, target + 1):
+				_set_block(chunks, side.x, y, side.y, material)
+	return filled
+
+## Carves one lake column to the current water level using its biome bed.
+static func _fill_water_column(chunks: Dictionary, heights: PackedInt32Array, biomes: PackedByteArray, cell: Vector2i, width: int) -> void:
+	var top := heights[cell.y * width + cell.x]
+	var definition: Dictionary = Climate.DEFINITIONS[biomes[cell.y * width + cell.x]]
+	_set_block(chunks, cell.x, top, cell.y, int(definition.shore))
+	for y in range(top + 1, WATER_LEVEL + 1):
+		_set_block(chunks, cell.x, y, cell.y, Blocks.SPRING)
+
+## Fills the column between each lake edge and the water base with the local
+## biome bank material. This is what removes unsupported vertical water faces
+## against lower desert, plains or spawn-blend terrain.
+static func _support_water_edges(chunks: Dictionary, heights: PackedInt32Array, biomes: PackedByteArray, width: int, depth: int, cx: float, cz: float, water: Dictionary) -> void:
+	for cell: Vector2i in water.keys():
+		for dir: Vector2i in DIRS_4:
+			var side := cell + dir
+			if side.x < 0 or side.y < 0 or side.x >= width or side.y >= depth or water.has(side):
+				continue
+			if Vector2(float(side.x) - cx, float(side.y) - cz).length() <= SPAWN_CLEAR_RADIUS:
+				continue
+			var top := _column_top(chunks, side.x, side.y)
+			if top >= WATER_LEVEL:
+				continue
+			var definition: Dictionary = Climate.DEFINITIONS[biomes[side.y * width + side.x]]
+			var material: int = int(definition.shore)
+			for y in range(top + 1, WATER_LEVEL + 1):
+				_set_block(chunks, side.x, y, side.y, material)
+
+## Highest non-air cell in a generated column, or -1 for an empty column.
+static func _column_top(chunks: Dictionary, x: int, z: int) -> int:
+	for y in range(WorldConfig.WORLD_HEIGHT - 1, -1, -1):
+		if _get_block(chunks, x, y, z) != Blocks.AIR:
+			return y
+	return -1
+
+## Deterministic, narrow sandy shore band. Only low banks in plains and
+## temperate forest are converted; wetlands keep mud, deserts are already
+## sandy and snowy highlands keep their snow and gravel banks.
+static func _apply_shorelines(chunks: Dictionary, biomes: PackedByteArray, width: int, depth: int, cx: float, cz: float, world_seed: int, water: Dictionary) -> void:
+	for cell: Vector2i in water:
+		for dz in range(-SHORE_BAND, SHORE_BAND + 1):
+			for dx in range(-SHORE_BAND, SHORE_BAND + 1):
+				var side := Vector2i(cell.x + dx, cell.y + dz)
+				if (dx == 0 and dz == 0) or water.has(side):
+					continue
+				if side.x < 0 or side.y < 0 or side.x >= width or side.y >= depth:
+					continue
+				if Vector2(float(side.x) - cx, float(side.y) - cz).length() <= SPAWN_CLEAR_RADIUS:
+					continue
+				var definition: Dictionary = Climate.DEFINITIONS[biomes[side.y * width + side.x]]
+				if String(definition.id) not in ["plains", "temperate_forest"]:
+					continue
+				var y := _surface_y(chunks, side.x, side.y)
+				if y < 0 or y > WATER_LEVEL:
+					continue
+				if _get_block(chunks, side.x, y, side.y) not in [Blocks.GRASS, Blocks.DIRT]:
+					continue
+				var distance := maxi(absi(dx), absi(dz))
+				var chance := 0.72 if distance == 1 else 0.34
+				if _hash01(side.x, side.y, world_seed + 7717) > chance:
+					continue
+				_set_block(chunks, side.x, y, side.y, Blocks.SAND)
+				if _hash01(side.x + 5, side.y + 11, world_seed + 7723) < 0.35:
+					_set_block(chunks, side.x, y - 1, side.y, Blocks.SAND)
+
+## Highest ground block, ignoring canopies and decorative plants.
+static func _surface_y(chunks: Dictionary, x: int, z: int) -> int:
+	for y in range(WorldConfig.WORLD_HEIGHT - 1, -1, -1):
+		var id := _get_block(chunks, x, y, z)
+		if id == Blocks.AIR or id == Blocks.LEAVES or id == Blocks.WOOD or Blocks.is_decoration(id):
+			continue
+		return y
+	return -1
 
 ## Seed a small exposed seam near spawn, then scatter clusters on outcrops.
 static func _place_deposits(chunks: Dictionary, heights: PackedInt32Array, width: int, depth: int, seed: int) -> void:

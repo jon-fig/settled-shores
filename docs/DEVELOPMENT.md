@@ -24,6 +24,21 @@ godot --path . --resolution 1280x720 --windowed --script res://tests/run_tests.g
 
 `tests/run_tests.gd` calls the unit suites, then `tests/smoke_test.gd` instantiates the main scene. For the optional LLM layer, `godot --headless --path . --script res://tests/run_llm.gd` runs the focused unit and mock-provider scene suites without real API calls. Provider setup and manual verification are documented in the [LLM integration guide](LLM_INTEGRATION.md). The smoke path invokes survival, HUD, inventory, gameplay, communication and bed scene checks. Communication coverage includes player chat focus/submission/cancellation, input isolation, cooldowns, activity-feed delivery, bubble creation and expiry, distance hiding and actor removal. `tests/run_social.gd` runs the focused social suite. `tests/test_milestone43.gd` pins generation hashes and checks resource reachability and save compatibility. These script names are historical filenames; their checks remain part of the current suite.
 
+## Continuous integration
+
+GitHub Actions runs the same complete headless suite in `.github/workflows/headless-tests.yml`. The workflow runs on pull requests targeting `main` (including fork pull requests), pushes to `main`, and manual `workflow_dispatch`. Pushes to feature branches do not run it; open or update a pull request instead.
+
+CI pins the standard Godot **4.7.2** Linux x86_64 build, downloads it from the official `godotengine/godot-builds` release, verifies its SHA-512 checksum and prints the version. It then runs the documented import and suite commands with explicit timeouts. No GPU, display server, external AI provider or repository secret is needed; the suite uses deterministic controllers and the mock LLM provider.
+
+```text
+godot --headless --path . --import
+godot --headless --path . --script res://tests/run_tests.gd
+```
+
+A nonzero Godot exit, a missing or non-passing test summary, a script/parse error in the test log, or an import error fails the job. The full logs are printed and also uploaded as the `godot-headless-logs` artifact for 14 days. The workflow check is named **Headless tests**. To make it required, a maintainer can add a branch protection rule or ruleset for `main` and select that check after it has appeared in a pull request run. Repository settings are not changed by the workflow.
+
+The automated job covers data and scene smoke tests. Windowed renderer checks, graphical captures, interactive gameplay checks and hardware-specific benchmarks remain manual; see the commands below. A focus-only run of the LLM suite is also available but is not a separate CI job because the complete suite already exercises its mock-provider paths.
+
 ## Debug and benchmark scripts
 
 The in-game console opens with backtick. `help` lists registered commands, `npc_info ID` shows task and routine context, `sleep [ID]` shows sleep phase/recovery/simulated hours, `speech` lists recent speech and active bubbles, and `say TEXT...` publishes a player test line. `npc_visit ID` moves to a villager, and `edit_stats` reports recent edit costs. The complete command reference is in [gameplay](GAMEPLAY.md#developer-console).

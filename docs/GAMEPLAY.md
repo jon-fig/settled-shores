@@ -19,8 +19,8 @@ Pause → **AI settings** optionally enables external-model control for individu
 | I | Inventory, crafting, supplies and grounded rest |
 | 1–8 / wheel | Select one of eight hotbar slots |
 | Hold left click | Harvest aimed voxel or bed in survival |
-| Right click | Use selected food or flask, refill a flask, or place a selected item |
-| E | Sleep in an aimed bed, wake, talk to a nearby villager or close dialogue |
+| Right click | Use selected food or flask, refill a flask, fill/pour a bucket, or place a selected item |
+| E | Sleep in an aimed bed, wake, talk to a nearby villager, or handle a boat: board, stand up, sit down, step off |
 | T | Open player chat; Enter sends and Esc cancels |
 | Esc | Wake, close inventory, dialogue or chat, or pause |
 | B / R | Toggle creative structure preview / rotate it |
@@ -42,7 +42,7 @@ Hold left click on a visible block to work until it breaks. Punch trunks for log
 
 ## Inventory and crafting
 
-The player bag has 24 real slots. Slots 0–7 form the hotbar. The inventory supports picking up, merging, swapping, splitting and transferring stacks with mouse or keyboard. Shift-click moves between the hotbar and backpack. Direct recipe crafting shows ingredients, missing quantities and batch output, and commits an atomic inventory exchange. The plank recipe yields four from one log, and sticks yield four from two planks. Stone axes and pickaxes each cost three stone and two sticks. Villagers gather logs, craft planks and sticks, and collect exposed stone clusters to make their first pickaxe. Generation version 4 adds these clusters to new worlds. Depletion is saved as a block edit. Legacy crafting tables remain loadable but do not unlock recipes.
+The player bag has 24 real slots. Slots 0–7 form the hotbar. The inventory supports picking up, merging, swapping, splitting and transferring stacks with mouse or keyboard. Shift-click moves between the hotbar and backpack. Direct recipe crafting shows ingredients, missing quantities and batch output, and commits an atomic inventory exchange. The plank recipe yields four from one log, and sticks yield four from two planks. Stone axes and pickaxes each cost three stone and two sticks. An empty bucket costs three planks; a wooden boat costs five planks. Villagers gather logs, craft planks and sticks, and collect exposed stone clusters to make their first pickaxe. Generation version 4 adds these clusters to new worlds. Depletion is saved as a block edit. Legacy crafting tables remain loadable but do not unlock recipes.
 
 Craft a **Bed** from four planks and two sticks. Select it in the hotbar and right-click a solid floor. Both cells of the bed need support, clear headroom and room around actors. Aim at a nearby bed and press **E** to sleep. The screen darkens and energy recovers over simulated world time at about 12 points per in-game hour, so substantial recovery takes 5–8 hours. Changing simulation speed changes real sleeping time consistently. The player wakes automatically at full energy or immediately with **E** or **Esc**; removing the bed also wakes them safely. Hold left click to remove the bed, then collect its single pickup. A villager may already have reserved a shared bed.
 
@@ -77,6 +77,7 @@ Press backtick. Enter submits a command, Up and Down browse command history, and
 | `fps_limit N` | Set FPS cap; 0 uncaps it |
 | `chunks` / `seed` | Show world dimensions / seed |
 | `edit_stats` | Show recent edit timings |
+| `profile on\|off\|reset\|report` | Enable, disable, reset or print the performance profiler (off by default) |
 | `viewmodel on\|off` | Toggle the held model |
 | `npcs` | List active villagers and IDs |
 | `npc_info ID` | Inspect position, path, task, needs, routine and bed state |
@@ -102,4 +103,43 @@ World data lives at `user://saves/world_save.json`, with a `.bak` previous-save 
 
 ## Limitations
 
-The map is finite and has one save slot. Water is static. The shelter is the only structure template. Distant or enclosed resources may be beyond a villager’s search budget, and physically enclosed villagers may require a terrain edit. Bed search is bounded; a villager can use grounded rest, at half the bed recovery rate, when a reachable bed is unavailable. Speech, bubble presentation and perception records are session state; speech bubbles show at most a small nearby set and are not an off-screen conversation indicator. Hearing and bubble visibility use distance without wall occlusion. The player has no third-person body model yet, so their own bubble is not normally visible in first person. External AI is optional and automated checks use a mock provider; live Groq and NVIDIA NIM compatibility requires manual configuration and testing. LLM perception scans surface resources in a small radius and does not expose hidden terrain.
+The map is finite and has one save slot. Water flows in bounded local updates and placed or removed water persists; there are no currents or tides. The shelter is the only structure template. Distant or enclosed resources may be beyond a villager’s search budget, and physically enclosed villagers may require a terrain edit. Bed search is bounded; a villager can use grounded rest, at half the bed recovery rate, when a reachable bed is unavailable. Speech, bubble presentation and perception records are session state; speech bubbles show at most a small nearby set and are not an off-screen conversation indicator. Hearing and bubble visibility use distance without wall occlusion. The player has no third-person body model yet, so their own bubble is not normally visible in first person. External AI is optional and automated checks use a mock provider; live Groq and NVIDIA NIM compatibility requires manual configuration and testing. LLM perception scans surface resources in a small radius and does not expose hidden terrain.
+
+## Water
+
+Water is non-solid. Swim with Space to ascend and Ctrl to descend; holding Space
+against a shoreline assists exit. Submerging the camera applies an underwater
+tint. There is no oxygen limit. Refill flasks beside any reachable source or
+flowing water. Villagers can wade and swim across suitable water and use dry
+banks for hydration. Flowing water spreads over ledges into lower ground and
+drains when its source is removed, so digging beside a lake is safe: the water
+seeks its own level and settles.
+
+### Boats
+
+Select the wooden boat item and right-click supported open water to place one.
+Walk close and press **E** to board; you sit at the oars with **W/S** to row and
+**A/D** to steer. One key covers the rest of the interaction, and the HUD label
+says which one it is:
+
+- Seated, **E** stands you up on the deck.
+- Standing aboard, **E** while aiming at the boat sits you back down.
+- Standing aboard, **E** aimed elsewhere steps you off onto the nearest safe
+  ground, or into the water when the banks are blocked.
+
+You can walk around the deck while standing. The boat keeps floating whether or
+not anyone is in it, and it stays floating after you step off. A boat over
+removed water is stranded rather than sunk, and can still be recovered by holding
+left click on it when unoccupied. Saving while seated or standing aboard restores
+that state, and the boat is never duplicated by a reload.
+
+An empty bucket fills from a full source with right click and pours a source
+onto a clear reachable cell. Flowing water refills flasks but cannot fill a
+bucket. A boat is placed on open water with right click; **W/S** row, **A/D**
+steer and **E** steps off. Press **E** while aiming at an unoccupied boat to
+board it. Hold left click on a boat to recover it as an item. Placed boats and
+both bucket states survive saves.
+
+Developer commands `water_info`, `water_stats`, `water_cell X Y Z`,
+`water_source X Y Z [remove]` and `boats` support controlled tests; see [water
+system](WATER_SYSTEM.md).

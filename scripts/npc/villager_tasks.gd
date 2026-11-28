@@ -348,7 +348,11 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 				_retry(npc, "Route blocked.")
 				return
 		_phase = "approaching"
-	if npc.world.get_block(_target) != block or npc.world.placed_resources.has(_target):
+	var target_block := npc.world.get_block(_target)
+	if not (Blocks.is_water(target_block) if block == Blocks.SPRING else target_block == block):
+		_retry(npc, "Target unavailable.")
+		return
+	if npc.world.placed_resources.has(_target):
 		_retry(npc, "Target unavailable.")
 		return
 	if _phase == "approaching":

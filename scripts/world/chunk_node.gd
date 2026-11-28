@@ -8,6 +8,7 @@ extends Node3D
 ## calls and no collision bodies.
 
 var chunk_pos: Vector2i
+var water_instance: MeshInstance3D
 var mesh_instance: MeshInstance3D
 var static_body: StaticBody3D
 var collision_shape: CollisionShape3D
@@ -17,6 +18,14 @@ var _vegetation_nodes: Dictionary = {}
 func _init(p_chunk_pos: Vector2i = Vector2i.ZERO) -> void:
 	chunk_pos = p_chunk_pos
 	name = "Chunk_%d_%d" % [chunk_pos.x, chunk_pos.y]
+
+	water_instance = MeshInstance3D.new()
+	water_instance.name = "Water"
+	var water_material := ShaderMaterial.new()
+	water_material.shader = preload("res://scripts/world/water.gdshader")
+	water_instance.material_override = water_material
+	water_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(water_instance)
 
 	mesh_instance = MeshInstance3D.new()
 	mesh_instance.name = "Mesh"
@@ -80,6 +89,7 @@ func get_vegetation_node(block_id: int) -> MultiMeshInstance3D:
 	return _vegetation_nodes.get(block_id)
 
 func clear_geometry() -> void:
+	water_instance.mesh = null
 	mesh_instance.mesh = null
 	collision_shape.shape = null
 	for node: MultiMeshInstance3D in _vegetation_nodes.values():

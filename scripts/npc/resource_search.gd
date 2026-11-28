@@ -48,10 +48,10 @@ func _surface_step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionar
 		for y in range(chunk.get_max_non_air_y(), -1, -1):
 			cell.y = y
 			var material := int(chunk.blocks[y * layer_size + column_index])
-			if material == block and not skip.has(cell) and not world.placed_resources.has(cell):
+			if _matches(material, block) and not skip.has(cell) and not world.placed_resources.has(cell):
 				candidates += 1
 				resource_probes += 1
-				for dir in VoxelNavigation.DIRS_4:
+				for dir in _interaction_directions(block):
 					var side := cell + Vector3i(dir.x, 0, dir.y)
 					for dy in [1, 0, -1, 2]:
 						var stand := side + Vector3i.UP * int(dy)
@@ -100,11 +100,11 @@ func step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionary:
 		var stand := _queue[_next]
 		_next += 1
 		var eye := VoxelNavigation.center_of(stand) + Vector3.UP * 1.35
-		for dir: Vector2i in VoxelNavigation.DIRS_4:
+		for dir: Vector2i in _interaction_directions(block):
 			var side := stand + Vector3i(dir.x, 0, dir.y)
-			for dy: int in [0, 1, -1, 2]:
+			for dy: int in [0, 1, -1, 2, -2]:
 				var target := side + Vector3i.UP * dy
-				if world.get_block(target) == block and not skip.has(target) and not world.placed_resources.has(target):
+				if _matches(world.get_block(target), block) and not skip.has(target) and not world.placed_resources.has(target):
 					candidates += 1
 					resource_probes += 1
 					if HarvestAction.can_reach(world, eye, target):
@@ -129,3 +129,15 @@ func diagnostics() -> Dictionary:
 		"cells": _next, "columns": _columns, "budget_exhausted": _truncated or _probe_truncated or _probes >= MAX_PATH_PROBES,
 		"last_rejection": last_rejection,
 	}
+
+## A spring search also accepts every flowing level, so villagers can drink from
+## shallow flowing water as well as full sources.
+static func _matches(material: int, wanted: int) -> bool:
+	return Blocks.is_water(material) if wanted == Blocks.SPRING else material == wanted
+
+static func _interaction_directions(block: int) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	for distance in range(1, 4 if block == Blocks.SPRING else 2):
+		for dir: Vector2i in VoxelNavigation.DIRS_4:
+			result.append(dir * distance)
+	return result

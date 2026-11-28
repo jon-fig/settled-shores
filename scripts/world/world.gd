@@ -44,6 +44,9 @@ var villager_material := StandardMaterial3D.new()
 var edit_profiler := EditProfiler.new()
 var clock := SimulationClock.new()
 var beds := BedSites.new()
+## Placed player boats. Boats move, so they are a small list rather than cells.
+var boats: Array[Boat] = []
+var _next_boat_id := 1
 var simulation_paused := false
 ## Resource blocks explicitly placed by a builder are excluded from NPC jobs.
 ## Player-built harvestable cells. True means placed for free in creative.
@@ -58,6 +61,157 @@ var _prep_index := 0
 var _prep_total := 0
 var _prep_revision := 0
 var _preparing := false
+
+## Opt-in main-thread timings (`profile on` in the developer console). Declared
+## before `water` so it exists when the simulation is configured.
+var profiler := PerfProfiler.new()
+
+var water := WaterSimulation.new()
+
+func _physics_process(delta: float) -> void:
+	if not _preparing and not simulation_paused:
+		if profiler.enabled:
+			var started := Time.get_ticks_usec()
+			var ticked := water.advance(delta)
+			if ticked:
+				profiler.record("water_tick", Time.get_ticks_usec() - started)
+				profiler.add_count("water_cells", water.processed)
+			profiler.set_gauge("water_pending", water.pending_count())
+		else:
+			water.advance(delta)
+
+func contains_water(point: Vector3) -> bool:
+	var cell := Vector3i(floori(point.x), floori(point.y), floori(point.z))
+	var id := get_block(cell)
+	return Blocks.is_water(id) and point.y < float(cell.y) + WaterMesh.height(id)
+
+## Surface height of the water block under a point, or -INF when dry.
+func water_surface(point: Vector3) -> float:
+	var cell := Vector3i(floori(point.x), floori(point.y), floori(point.z))
+	for probe in range(0, 4):
+		var search := cell - Vector3i(0, probe, 0)
+		var id := get_block(search)
+		if Blocks.is_water(id):
+			return float(search.y) + WaterMesh.height(id)
+		if Blocks.is_solid(id):
+			return -INF
+	return -INF
+
+# ---------------------------------------------------------------------------
+# Boats
+# ---------------------------------------------------------------------------
+
+## Places a boat item into a validated water cell. Returns false without
+## changing anything when the placement is invalid.
+func place_boat(cell: Vector3i, heading: float) -> bool:
+	var check := Boat.can_place_at(self, cell)
+	if not check["ok"]:
+		return false
+	var water_cell := cell + Vector3i.DOWN
+	var surface := float(water_cell.y) + WaterMesh.height(get_block(water_cell))
+	var origin := Vector3(float(cell.x) + 0.5, surface - Boat.DRAFT, float(cell.z) + 0.5)
+	return spawn_boat_at(origin, heading, "") != null
+
+func spawn_boat_at(origin: Vector3, heading: float, boat_id := "") -> Boat:
+	if not is_inside(Vector3i(floori(origin.x), floori(origin.y), floori(origin.z))):
+		return null
+	var id := boat_id.strip_edges()
+	if id == "" or get_boat(id) != null:
+		id = _allocate_boat_id()
+	var boat := Boat.new()
+	boat.setup(self, id)
+	add_child(boat)
+	boat.position = origin
+	boat.heading = heading
+	boat.rotation.y = heading
+	boats.append(boat)
+	return boat
+
+func _allocate_boat_id() -> String:
+	while get_boat("boat_%d" % _next_boat_id) != null:
+		_next_boat_id += 1
+	var id := "boat_%d" % _next_boat_id
+	_next_boat_id += 1
+	return id
+
+func get_boat(boat_id: String) -> Boat:
+	for boat: Boat in boats:
+		if is_instance_valid(boat) and boat.boat_id == boat_id:
+			return boat
+	return null
+
+## Nearest boat whose hull is within [param radius] horizontally of a cell.
+func boat_near(cell: Vector3i, radius: float) -> Boat:
+	var best: Boat = null
+	var best_distance := radius
+	for boat: Boat in boats:
+		if not is_instance_valid(boat):
+			continue
+		var distance := Vector2(boat.position.x - (float(cell.x) + 0.5), boat.position.z - (float(cell.z) + 0.5)).length()
+		if distance <= best_distance:
+			best_distance = distance
+			best = boat
+	return best
+
+## Boats under the aim ray, nearest first. Used by boarding and recovery.
+func aimed_boat(origin: Vector3, direction: Vector3, reach: float) -> Boat:
+	if boats.is_empty() or direction.length_squared() < 0.000001:
+		return null
+	var end := origin + direction.normalized() * reach
+	var best: Boat = null
+	var best_distance := INF
+	for boat: Boat in boats:
+		if not is_instance_valid(boat):
+			continue
+		var hit: Variant = boat.bounds().intersects_segment(origin, end)
+		if hit == null:
+			continue
+		var distance := origin.distance_to(hit)
+		if distance < best_distance:
+			best_distance = distance
+			best = boat
+	return best
+
+## Removes an unoccupied boat and leaves it as a ground item for recovery.
+## Returns false (and keeps the boat) when it is occupied or there is no room.
+func remove_boat(boat: Boat) -> bool:
+	if boat == null or not is_instance_valid(boat) or boat.occupied_by != null:
+		return false
+	var cell := Vector3i(floori(boat.position.x), floori(boat.position.y), floori(boat.position.z))
+	var landing := drop_landing(cell, "boat")
+	if not drops.has(landing) and drops.size() >= DROP_LIMIT:
+		return false
+	boats.erase(boat)
+	spawn_drop(landing, "boat")
+	if boat.is_inside_tree():
+		boat.queue_free()
+	else:
+		boat.free()
+	return true
+
+func _clear_boats() -> void:
+	for boat: Boat in boats:
+		if boat != null and is_instance_valid(boat):
+			if boat.is_inside_tree():
+				boat.queue_free()
+			else:
+				boat.free()
+	boats.clear()
+	_next_boat_id = 1
+
+func _init() -> void:
+	water.configure(get_block, is_inside, _apply_water_edits)
+
+func _apply_water_edits(edits: Array) -> void:
+	# One protected cell must not reject an entire independent flow batch.
+	var allowed: Array = []
+	for edit: Dictionary in edits:
+		var cell: Vector3i = edit.position
+		if drops.has(cell) or beds.footprint.has(cell) or beds.footprint.has(cell - Vector3i.UP) or beds.footprint.has(cell + Vector3i.UP):
+			continue
+		allowed.append(edit)
+	if not allowed.is_empty():
+		set_blocks(allowed)
 
 func _ready() -> void:
 	_ensure_environment()
@@ -400,7 +554,9 @@ func _take_drop(cell: Vector3i, remaining: int) -> bool:
 	return true
 
 func clear() -> void:
+	water.clear()
 	_ao_revision += 1
+	_clear_boats()
 	beds.clear()
 	for node: Node in drops.values():
 		_destroy_node(node)
@@ -463,6 +619,22 @@ func is_walkable(world_pos: Vector3i) -> bool:
 	if not Blocks.is_passable(get_block(world_pos)) or not Blocks.is_passable(get_block(world_pos + Vector3i.UP)):
 		return false
 	return Blocks.is_solid(get_block(world_pos + Vector3i.DOWN))
+
+## Lightweight water rendering statistics for the developer console. Counts
+## existing meshes; nothing is rebuilt or scanned per frame.
+func water_mesh_stats() -> Dictionary:
+	var chunks := 0
+	var triangles := 0
+	for chunk_pos: Vector2i in chunk_nodes:
+		var node: ChunkNode = chunk_nodes[chunk_pos]
+		if node == null or node.water_instance == null or node.water_instance.mesh == null:
+			continue
+		chunks += 1
+		var mesh: ArrayMesh = node.water_instance.mesh
+		if mesh.get_surface_count() > 0:
+			var arrays := mesh.surface_get_arrays(0)
+			triangles += (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() / 3
+	return {"chunks": chunks, "triangles": triangles}
 
 func get_world_state() -> Dictionary:
 	var modified := 0
@@ -580,6 +752,7 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 	# Decoration <-> air transitions never affect the cube mesh or collision
 	# (both skip decorations), so picking a flower only rebuilds vegetation.
 	var vegetation_dirty: Dictionary = {}
+	var water_dirty: Dictionary = {}
 	for change: Dictionary in changed:
 		var local: Vector3i = change["local"]
 		var previous: int = change["previous"]
@@ -590,8 +763,19 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 			vegetation_dirty[chunk_pos] = true
 		if (previous == Blocks.AIR or Blocks.is_decoration(previous)) and (block == Blocks.AIR or Blocks.is_decoration(block)):
 			continue
+		if (previous == Blocks.AIR or Blocks.is_water(previous)) and (block == Blocks.AIR or Blocks.is_water(block)):
+			water_dirty[chunk_pos] = true
+			if local.x == 0:
+				_add_if_loaded(water_dirty, chunk_pos + Vector2i.LEFT)
+			if local.x == CHUNK_SIZE - 1:
+				_add_if_loaded(water_dirty, chunk_pos + Vector2i.RIGHT)
+			if local.z == 0:
+				_add_if_loaded(water_dirty, chunk_pos + Vector2i.UP)
+			if local.z == CHUNK_SIZE - 1:
+				_add_if_loaded(water_dirty, chunk_pos + Vector2i.DOWN)
+			continue
 		dirty[chunk_pos] = true
-		if Blocks.is_opaque(previous) == Blocks.is_opaque(block):
+		if Blocks.is_opaque(previous) == Blocks.is_opaque(block) and not Blocks.is_water(previous) and not Blocks.is_water(block):
 			continue
 		if _ao and local.x in [0, CHUNK_SIZE-1] and local.z in [0, CHUNK_SIZE-1]:
 			_add_if_loaded(dirty, chunk_pos + Vector2i(-1 if local.x == 0 else 1, -1 if local.z == 0 else 1))
@@ -622,12 +806,20 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 		if dirty.has(chunk_pos):
 			continue
 		vegetation_us += _rebuild_vegetation(chunk_pos)
+	for chunk_pos: Vector2i in water_dirty:
+		if not dirty.has(chunk_pos) and chunk_nodes.has(chunk_pos):
+			chunk_nodes[chunk_pos].water_instance.mesh = WaterMesh.build(chunks, chunk_pos)
+	var edit_elapsed_us := Time.get_ticks_usec() - edit_started_us
 	edit_profiler.record(
-		Time.get_ticks_usec() - edit_started_us, mesh_us, collision_us, mesh_chunks,
+		edit_elapsed_us, mesh_us, collision_us, mesh_chunks,
 		vegetation_us, mesh_build_us, mesh_assign_us
 	)
+	if profiler.enabled:
+		profiler.record("edit", edit_elapsed_us)
+		profiler.set_gauge("dirty_chunks", dirty.size() + water_dirty.size())
 
 	for position: Vector3i in changed_positions:
+		water.changed(position)
 		block_changed.emit(position, get_block(position))
 	return true
 
@@ -686,9 +878,16 @@ func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false) -> Diction
 			"mesh_build_us": 0, "mesh_assign_us": 0,
 		}
 	var started_us := Time.get_ticks_usec()
+	node.water_instance.mesh = WaterMesh.build(chunks, chunk_pos)
+	var water_us := Time.get_ticks_usec() - started_us
 	var geometry := ChunkMesher.build_chunk_geometry(chunks, chunk_pos, false, _ao)
 	var mesh_build_us := Time.get_ticks_usec() - started_us
 	var timings := node.set_geometry(geometry["mesh"], _material, geometry["faces"])
+	if profiler.enabled:
+		profiler.record("water_mesh", water_us)
+		profiler.record("terrain_mesh", maxi(0, mesh_build_us - water_us))
+		profiler.record("collision", int(timings["collision_us"]))
+		profiler.record("chunk_rebuild", Time.get_ticks_usec() - started_us)
 	var mesh_assign_us := int(timings["mesh_us"])
 	timings["mesh_us"] = mesh_build_us + mesh_assign_us
 	timings["mesh_build_us"] = mesh_build_us
@@ -737,10 +936,14 @@ func step_preparation(budget_ms := 4.0) -> Dictionary:
 		return _preparation_state()
 	var budget_us := maxi(0, int(maxf(0.0, budget_ms) * 1000.0))
 	var started := Time.get_ticks_usec()
+	var chunk_started := 0
 	while _prep_index < _prep_total:
 		var chunk_pos: Vector2i = _prep_queue[_prep_index]
 		_prep_index += 1
+		chunk_started = Time.get_ticks_usec()
 		_rebuild_chunk(chunk_pos, true)
+		if profiler.enabled:
+			profiler.record("preparation", Time.get_ticks_usec() - chunk_started)
 		if Time.get_ticks_usec() - started >= budget_us:
 			break
 	if _prep_index >= _prep_total:
@@ -946,6 +1149,10 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 			paid_resources.append(coords)
 	if not paid_resources.is_empty():
 		payload.paid_resources = paid_resources
+	payload.boats = []
+	for boat: Boat in boats:
+		if is_instance_valid(boat):
+			payload.boats.append(boat.to_save_entry())
 	return payload
 
 ## Validates the payload first, so a rejected save never mutates the world.
@@ -1016,10 +1223,24 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 				if raw[i] != chunk.blocks[i] and Items.HARVEST.get(int(raw[i]), {}).has("item"):
 					var local := Vector3i(i % CHUNK_SIZE, i / (CHUNK_SIZE * CHUNK_SIZE), (i / CHUNK_SIZE) % CHUNK_SIZE)
 					protected_cells[WorldConfig.chunk_origin(chunk_pos) + local] = true
+		var generated := chunk.blocks.duplicate()
 		chunk.replace_all(loaded[chunk_pos])
+		for i in range(chunk.blocks.size()):
+			if Blocks.is_water(chunk.blocks[i]) or generated[i] != chunk.blocks[i]:
+				var local := Vector3i(i % CHUNK_SIZE, i / (CHUNK_SIZE * CHUNK_SIZE), (i / CHUNK_SIZE) % CHUNK_SIZE)
+				water.changed(WorldConfig.chunk_origin(chunk_pos) + local)
 
 	for location: Vector3i in saved_drops:
 		spawn_drop(location, saved_drops[location][0], saved_drops[location][1])
+	_clear_boats()
+	for entry: Variant in payload.get("boats", []):
+		if not entry is Dictionary:
+			continue
+		var values: Array = entry.get("position", [])
+		if values.size() != 3:
+			continue
+		var origin := Vector3(float(values[0]), float(values[1]), float(values[2]))
+		spawn_boat_at(origin, float(entry.get("heading", 0.0)), String(entry.get("id", "")))
 	for row: Array in payload.get("beds", []):
 		beds.place(self, Vector3i(row[0], row[1], row[2]), int(row[3]))
 	placed_resources = protected_cells

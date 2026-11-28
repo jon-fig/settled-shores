@@ -27,6 +27,59 @@ The 4.2 headless benchmark measured full generation plus initial mesh and collis
 
 For a 4×4 seed-2026 world, the later meshing sample found 19,132 visible quads, 137.52 ms mesh construction, 20.50 ms collision construction and 185.1 ms incremental preparation, with a 16.93 ms longest preparation step. An earlier 4×4 sample measured 17,468 quads, 117–365 ms mesh creation and 25–33 ms collision. After resource warm-up, incremental preparation of 16 chunks took 169 ms wall time with a 10.7 ms median and 15.9 ms longest step; an unwarmed first step reached 92.7 ms. These are separate samples and fixtures. The [meshing investigation](MESHING.md) records the greedy-meshing experiment and decision.
 
+## Phase 2 water generation and meshing
+
+A headless phase-2 sample on the development Linux host (Godot 4.7.2, no rendered frame) generated a 4×4 Small seed-4242 version-6 world five times. Median total generation was 404.24 ms (402.14–408.57 ms), of which the water phase was 29.93 ms (29.35–30.80 ms). Building the water mesh for all 16 chunks from the generated data took 145.67 ms median (144.01–148.55 ms) and produced 2,146 triangles. These are CPU data/mesh measurements, not frame times, and the windowed 5.2 sample above remains the latest graphical result. Water mesh construction is synchronous per affected chunk on edits; the simulation's 128-cell tick budget does not bound mesh milliseconds. The complete automated suite after phase 2 reported 1,881 checks and zero failures. No new GPU, VRAM or long-session frame benchmark was run.
+
+## Phase 3 profiling and water meshing
+
+Phase 3 adds `scripts/world/perf_profiler.gd`, an opt-in profiler that is off by
+default. When enabled it aggregates, per section, a sample count, total, average
+and worst sample, keeps named gauges (pending water cells, dirty chunks) and
+appends any operation slower than `SPIKE_MS` (8 ms) to a bounded spike log. The
+developer console command is `profile on`, `profile off`, `profile reset` and
+`profile report`; nothing is printed per frame. Recorded sections are
+`water_tick`, `water_mesh`, `terrain_mesh`, `collision`, `chunk_rebuild`, `edit`,
+`preparation`, `pathfinding` and `boat`.
+
+Headless samples below use a Small 4×4 seed-4242 version-7 world on the
+development Linux host (Godot 4.7.2, no rendered frame). They are CPU
+measurements of data and mesh construction, not frame times, and nothing here
+was measured on the owner's Windows/GTX 750 Ti machine.
+
+| Workload | Measurement |
+| --- | --- |
+| Edit beside a lake, 48 single-block edits | `edit` average 8.94–9.26 ms, worst 36.25 ms |
+| Chunk rebuild during those edits, 10 samples | average 19.09–19.88 ms, worst 23.59 ms |
+| Terrain mesh, 10 samples | average 12.22–12.98 ms, worst 15.44 ms |
+| Water mesh, 10 samples | average 4.20–4.39 ms, worst 7.66 ms |
+| Collision mesh, 10 samples | average 2.46–2.62 ms, worst 3.38 ms |
+| 311-cell water wave (six removed lake cells) | 12 ticks, 105 ms total, 8.7 ms per tick |
+
+The edit path is the confirmed bottleneck: an interior edit that touches one
+chunk costs roughly 9 ms on average and up to 36 ms, and the terrain mesh build
+dominates that cost. Chunk rebuilds at ~20 ms are the worst single operation
+recorded; a border edit that rebuilds two chunks approaches 40 ms. The water wave
+spends most of its 8.7 ms per tick in the batched water write and the water-mesh
+rebuild it triggers, not in the per-cell rule (which is a handful of dictionary
+reads); the 128-cell cap bounds cells per tick, not milliseconds.
+
+Two corrections were made from this evidence. `WaterMesh` was rewritten with
+static face tables, direct index arithmetic and cached neighbour chunk arrays,
+and `Chunk.has_water()` lets a chunk with no water skip water meshing entirely.
+On one fixture (a fully water-covered 12×12 chunk with 1,152 vertices) the old
+mesher measured 4.53 ms mean and the new one 1.87 ms mean for byte-identical
+vertices, a 2.4× reduction in that specific build. Chunks without water now skip
+water meshing altogether, which removes work that previously ran for every
+rebuilt chunk in a world where most chunks are dry. No other optimisation was
+claimed.
+
+No attempt was made to thread mesh construction or to defer nonessential
+rebuilds. Godot's main-thread mesh and physics-server calls are the constraint,
+and the phase 3 scope did not include an asynchronous rebuild pipeline. The
+remaining known cost is therefore synchronous terrain mesh building on edits,
+including edits made while water is flowing.
+
 ## Editing and navigation
 
 The Milestone 4.3 headless edit profiler measured 12.7–16.1 ms for interior edits, including 9.2–11.0 ms mesh build and 3.3–5.0 ms collision. Border edits across two chunks took 22.9–24.3 ms, with 16.9–18.1 ms mesh build and 5.8–6.2 ms collision. Decoration-only edits rebuilt vegetation in 0.9–1.1 ms. Pickups measured 0.1–0.3 ms. Earlier runs reported wider edit ranges of 12–26 ms interior and 22–83 ms border, illustrating local variance. Mesh and collision changes remain synchronous on terrain edits.
