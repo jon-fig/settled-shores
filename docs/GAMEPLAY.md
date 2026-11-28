@@ -19,8 +19,8 @@ Pause → **AI settings** optionally enables external-model control for individu
 | I | Inventory, crafting, supplies and grounded rest |
 | 1–8 / wheel | Select one of eight hotbar slots |
 | Hold left click | Harvest aimed voxel or bed in survival |
-| Right click | Use selected food or flask, refill a flask, or place a selected item |
-| E | Sleep in an aimed bed, wake, talk to a nearby villager or close dialogue |
+| Right click | Use selected food or flask, refill a flask, fill/pour a bucket, or place a selected item |
+| E | Sleep in an aimed bed, board or leave a boat, wake, talk to a nearby villager or close dialogue |
 | T | Open player chat; Enter sends and Esc cancels |
 | Esc | Wake, close inventory, dialogue or chat, or pause |
 | B / R | Toggle creative structure preview / rotate it |
@@ -42,7 +42,7 @@ Hold left click on a visible block to work until it breaks. Punch trunks for log
 
 ## Inventory and crafting
 
-The player bag has 24 real slots. Slots 0–7 form the hotbar. The inventory supports picking up, merging, swapping, splitting and transferring stacks with mouse or keyboard. Shift-click moves between the hotbar and backpack. Direct recipe crafting shows ingredients, missing quantities and batch output, and commits an atomic inventory exchange. The plank recipe yields four from one log, and sticks yield four from two planks. Stone axes and pickaxes each cost three stone and two sticks. Villagers gather logs, craft planks and sticks, and collect exposed stone clusters to make their first pickaxe. Generation version 4 adds these clusters to new worlds. Depletion is saved as a block edit. Legacy crafting tables remain loadable but do not unlock recipes.
+The player bag has 24 real slots. Slots 0–7 form the hotbar. The inventory supports picking up, merging, swapping, splitting and transferring stacks with mouse or keyboard. Shift-click moves between the hotbar and backpack. Direct recipe crafting shows ingredients, missing quantities and batch output, and commits an atomic inventory exchange. The plank recipe yields four from one log, and sticks yield four from two planks. Stone axes and pickaxes each cost three stone and two sticks. An empty bucket costs three planks; a wooden boat costs five planks. Villagers gather logs, craft planks and sticks, and collect exposed stone clusters to make their first pickaxe. Generation version 4 adds these clusters to new worlds. Depletion is saved as a block edit. Legacy crafting tables remain loadable but do not unlock recipes.
 
 Craft a **Bed** from four planks and two sticks. Select it in the hotbar and right-click a solid floor. Both cells of the bed need support, clear headroom and room around actors. Aim at a nearby bed and press **E** to sleep. The screen darkens and energy recovers over simulated world time at about 12 points per in-game hour, so substantial recovery takes 5–8 hours. Changing simulation speed changes real sleeping time consistently. The player wakes automatically at full energy or immediately with **E** or **Esc**; removing the bed also wakes them safely. Hold left click to remove the bed, then collect its single pickup. A villager may already have reserved a shared bed.
 
@@ -108,6 +108,17 @@ The map is finite and has one save slot. Water is static. The shelter is the onl
 
 Water is non-solid. Swim with Space to ascend and Ctrl to descend; holding Space
 against a shoreline assists exit. Submerging the camera applies an underwater
-tint. There is no oxygen limit. Villagers use dry banks for source-water access.
-Developer commands `water_info`, `water_stats` and `water_source X Y Z [remove]`
-support controlled tests; see [water system](WATER_SYSTEM.md).
+tint. There is no oxygen limit. Refill flasks beside any reachable source or
+flowing water. Villagers can wade and swim across suitable water and use dry
+banks for hydration.
+
+An empty bucket fills from a full source with right click and pours a source
+onto a clear reachable cell. Flowing water refills flasks but cannot fill a
+bucket. A boat is placed on open water with right click; **W/S** row, **A/D**
+steer and **E** steps off. Press **E** while aiming at an unoccupied boat to
+board it. Hold left click on a boat to recover it as an item. Placed boats and
+both bucket states survive saves.
+
+Developer commands `water_info`, `water_stats`, `water_cell X Y Z`,
+`water_source X Y Z [remove]` and `boats` support controlled tests; see [water
+system](WATER_SYSTEM.md).
