@@ -99,6 +99,8 @@ assistance. Asset history is recorded in the [provenance notes](docs/ASSET_PROVE
 | [NPC system](docs/NPC_SYSTEM.md) | Controllers, navigation, tasks, needs, routines and social events |
 | [LLM integration](docs/LLM_INTEGRATION.md) | Optional model providers, configuration, perception, actions, scheduling and manual testing |
 | [Development](docs/DEVELOPMENT.md) | Local workflow, tests, CI, debugging and project layout |
+| [Developer testing](docs/DEVELOPER_TESTING.md) | Spectator camera, manual NPC control, the localhost agent bridge and its CLI |
+| [Art direction](art/ART_DIRECTION.md) | Visual identity, palette, silhouette and character-reference rules |
 | [Contributing](CONTRIBUTING.md) | Branches, pull requests, checks and asset/save requirements |
 | [Asset provenance](docs/ASSET_PROVENANCE.md) | What the repository records about each committed image, and what is unresolved |
 | [Performance](docs/PERFORMANCE.md) | Benchmarks, hardware, frame times and known costs |
