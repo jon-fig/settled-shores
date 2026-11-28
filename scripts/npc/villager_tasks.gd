@@ -15,6 +15,10 @@ var critical_threshold := SurvivalState.CRITICAL_RESERVE
 var recovered_threshold := 65.0
 var current: Dictionary = {}
 var suspended: Dictionary = {}
+## True while a developer drives this villager manually. Autonomous need
+## interruptions are suspended so they cannot replace the requested action;
+## every explicitly requested action still runs through this same executor.
+var manual_control := false
 var last_result: Dictionary = {}
 var last_need_result: Dictionary = {}
 var last_rest_result: Dictionary = {}
@@ -219,6 +223,8 @@ func _retry(npc: Villager, reason: String) -> void:
 	_phase = ""
 
 func _check_needs(npc: Villager, delta: float) -> void:
+	if manual_control:
+		return
 	var candidate := ""
 	var lowest := INF
 	for key: String in SurvivalState.NEED_ACTIONS:
