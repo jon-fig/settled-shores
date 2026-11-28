@@ -1,4 +1,4 @@
-# Biome generation (version 5)
+# Biome generation (version 6)
 
 New worlds use three seeded FastNoiseLite simplex FBM fields (temperature,
 moisture, elevation), frequency 0.025, two octaves, independent XOR seed salts
@@ -24,19 +24,29 @@ existing log/leaf IDs, spacing, canopy sealing and batched rendering. Mud harves
 as dirt; snow can be cleared without introducing another inventory resource.
 
 Water fills eligible low ground up to generator constant `WATER_LEVEL` (19),
-excluding the spawn clearing, desert and highlands. Candidates need at least two
-eligible neighbors. Sand/mud beds and banks follow terrain. No excavation occurs;
-water depths vary with the bed. Water retains the existing SPRING source ID, now non-solid with separate rendering
-and bounded dynamic flow. See [water system](WATER_SYSTEM.md).
+excluding the spawn clearing, desert and highlands. Version 6 keeps the version 5
+lake seeds, settles connected eligible low ground for up to three steps, and
+builds a retaining bank of the local shore material wherever a lake meets lower
+terrain. This removes the vertical water walls seen in version 5 and never
+floods a non-water biome or the protected spawn clearing. Sand/mud beds and
+banks follow terrain. No excavation occurs; water depths vary with the bed.
+Water retains the existing SPRING source ID, now non-solid with separate
+rendering and bounded dynamic flow. See [water system](WATER_SYSTEM.md).
 The village spring is still created by the existing gameplay setup.
+
+A narrow deterministic sandy band is added to low banks in plains and temperate
+forest only. Wetlands keep mud, deserts keep their sand, snowy highlands keep
+snow and gravel, and the spawn clearing is excluded. The band is two cells wide
+with coordinate-hash variation (0.72 adjacent, 0.34 at distance two), not a
+uniform border. It is part of the same version 6 bump as the water correction.
 
 Open the developer console and run `biome_map` to export `user://biome_map.svg`.
 The returned path identifies the file. It shows cached biome regions, blue water,
 white spawn, seed and legend. It depicts generation, not subsequent player edits.
 Legacy worlds return an unavailable message. No per-frame climate sampling occurs.
 
-Save format is unchanged. Generation version 5 is recorded in new saves; old
-versions 1–4 retain their algorithm, with missing metadata defaulting to version 1.
+Save format is unchanged. Generation version 6 is recorded in new saves; versions
+1–5 retain their original algorithm, with missing metadata defaulting to version 1.
 Modified chunk bytes and actor state still use the existing save/load path.
 
 ## Validation and limits
@@ -51,6 +61,11 @@ half-width. Highlands/ desert/ wetlands/ forest/ plains respectively use offsets
 loose-stone probabilities 0.07/0.005/0.01/0.03/0.02 and shoreline materials.
 Existing guaranteed starting deposits remain available. Vegetation uses existing assets rather than new reeds/cacti. Snow uses a dedicated procedural pale blue/white tile. Climate map colors are
 not dynamic sky/fog palettes. These are remaining milestone limitations.
+
+Version 6 is validated on seeds 4242, 99, 2026 and 777 for determinism, zero
+unsupported lake edges, sandy bands only outside wetlands and snowy highlands,
+and an unchanged protected spawn. `biome_map` still exports the cached
+generation map and now reflects the version 6 shore and water correction.
 
 No FPS measurements or graphical gameplay validation have been performed. Water
 can reach finite world edges. The neighbor filter reduces isolated pools but does
