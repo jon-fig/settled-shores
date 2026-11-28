@@ -41,8 +41,10 @@ var terrain_placement_mode := false
 var flying := false
 var swimming := false
 var head_submerged := false
-## Non-null while the player is seated in a placed boat.
+## Non-null while the player is aboard a placed boat (seated or standing).
 var boat: Boat = null
+## True while aboard but on the deck instead of at the oars.
+var boat_standing := false
 @export var swim_speed := 3.0
 @export var swim_vertical_speed := 3.5
 var _water_tint: ColorRect
@@ -215,11 +217,12 @@ func _look(relative: Vector2) -> void:
 func _physics_process(delta: float) -> void:
 	if boat != null:
 		if not is_instance_valid(boat) or not is_instance_valid(world):
-			boat = null
-			$Collision.set_deferred("disabled", false)
-		else:
+			_detach_boat()
+		elif not boat_standing:
 			_drive_boat(delta)
 			return
+		# Standing aboard keeps ordinary walking so the deck body supports the
+		# capsule; only the seated state takes over movement.
 	if world != null:
 		swimming = world.contains_water(global_position + Vector3.UP * (0.65 if swimming else 0.85))
 		head_submerged = world.contains_water(camera.global_position)
@@ -280,6 +283,26 @@ func is_sleeping() -> bool:
 func is_in_boat() -> bool:
 	return boat != null and is_instance_valid(boat)
 
+## True while aboard but not rowing.
+func is_standing_in_boat() -> bool:
+	return is_in_boat() and boat_standing
+
+func _detach_boat() -> void:
+	if boat != null and is_instance_valid(boat):
+		boat.occupied_by = null
+		boat.seated = false
+	boat = null
+	boat_standing = false
+	$Collision.set_deferred("disabled", false)
+
+## Releases any boat attachment without moving the player. A world reload frees
+## every boat entity, so the player must let go before the replacement boats are
+## restored; otherwise the stale reference blocks boarding the loaded boat.
+func detach_from_boat() -> void:
+	if boat == null:
+		return
+	_detach_boat()
+
 ## Seats the player in an unoccupied boat. The capsule is disabled so the player
 ## rides the boat instead of fighting its hull with physics.
 func board_boat(target: Boat) -> String:
@@ -295,7 +318,9 @@ func board_boat(target: Boat) -> String:
 		return "Move closer to the boat."
 	wake()
 	target.occupied_by = self
+	target.seated = true
 	boat = target
+	boat_standing = false
 	resting_on_ground = false
 	building_tool.cancel_harvest()
 	building_tool.hide_target()
@@ -305,19 +330,46 @@ func board_boat(target: Boat) -> String:
 	swimming = false
 	return ""
 
+## Stops rowing and stands on the deck. The capsule comes back so the deck body
+## can support the player, which is what previously fell through the hull.
+func stand_in_boat() -> String:
+	if not is_in_boat():
+		return "You are not in a boat."
+	if boat_standing:
+		return "You are already standing."
+	boat.seated = false
+	boat.drive(0.0, 0.0, 0.0)
+	boat_standing = true
+	$Collision.set_deferred("disabled", false)
+	global_position = boat.deck_position()
+	velocity = Vector3.ZERO
+	resting_on_ground = false
+	return ""
+
+## Sits back down and resumes rowing.
+func sit_in_boat() -> String:
+	if not is_in_boat():
+		return "You are not in a boat."
+	if not boat_standing:
+		return "You are already rowing."
+	boat_standing = false
+	boat.seated = true
+	$Collision.set_deferred("disabled", true)
+	global_position = boat.seat_position()
+	velocity = Vector3.ZERO
+	resting_on_ground = false
+	return ""
+
 ## Steps out at the first safe land position, or into the water beside the boat
 ## when every bank is blocked. The boat stays afloat and is recoverable.
 func leave_boat() -> String:
 	if boat == null or not is_instance_valid(boat):
-		boat = null
-		$Collision.set_deferred("disabled", false)
+		_detach_boat()
 		return "You are not in a boat."
 	var spot := Boat.find_dismount(world, boat.global_position, boat.heading, get_body_size())
 	if not bool(spot["ok"]):
 		return String(spot["error"])
-	var current := boat
-	current.occupied_by = null
-	boat = null
+	_detach_boat()
 	$Collision.set_deferred("disabled", false)
 	global_position = spot["position"]
 	velocity = Vector3.ZERO
@@ -325,6 +377,8 @@ func leave_boat() -> String:
 	return ""
 
 func _drive_boat(delta: float) -> void:
+	if not boat.seated:
+		boat.seated = true
 	var throttle := 0.0
 	var steer := 0.0
 	if is_controlling() and not is_sleeping():

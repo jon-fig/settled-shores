@@ -159,6 +159,10 @@ static func validate_payload(payload: Dictionary) -> String:
 		var attachment: Variant = player.aboard_boat
 		if not attachment is String or (attachment != "" and not boat_ids.has(attachment)):
 			return "invalid saved boat attachment"
+	# Optional since it was added after the first boat saves; older payloads omit
+	# it and load as seated.
+	if player.has("aboard_standing") and not player.aboard_standing is bool:
+		return "invalid saved boat standing state"
 	if player.has("position") and not _valid_vector(player.position, 3):
 		return "invalid player position"
 	if player.has("look") and not _valid_vector(player.look, 2):

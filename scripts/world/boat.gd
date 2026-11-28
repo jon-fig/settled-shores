@@ -16,6 +16,17 @@ const TURN_SPEED := 1.5
 const DRAFT := 0.16
 const MIN_DEPTH := 1
 const PLACEMENT_RADIUS := 5
+## Hull proportions. Parts overlap *inside* the hull volume instead of sharing a
+## plane, so no two visible faces are coplanar and the hull cannot z-fight.
+const HULL_FLOOR := 0.18
+const RAIL_HEIGHT := 0.44
+const RAIL_WIDTH := 0.12
+const RAIL_INSET := 0.02
+const HULL_OVERLAP := 0.02
+## Walkable deck plate: top surface of the interior floor plus this clearance.
+const DECK_PLATE := 0.06
+## Top surface of the walkable interior floor.
+const DECK_TOP := HULL_FLOOR + DECK_PLATE
 
 const WOOD := Color("a56233")
 const WOOD_LIGHT := Color("d79651")
@@ -33,10 +44,18 @@ var heading := 0.0
 var throttle := 0.0
 var steer := 0.0
 
+## True while the hull is resting on a water surface.
+var floating := false
+## True while the player is seated and rowing. A boat someone is standing in is
+## still occupied, but nobody is driving it, so buoyancy has to run itself.
+var seated := false
+
 var _left_paddle: Node3D
 var _right_paddle: Node3D
 var _row_phase := 0.0
 var _paddling := 0.0
+var _deck_body: AnimatableBody3D
+var _deck_shape: CollisionShape3D
 
 func _init() -> void:
 	_build_model()
@@ -67,19 +86,35 @@ func _box(size: Vector3, at: Vector3, color: Color, parent: Node3D = self) -> Me
 	return instance
 
 func _build_model() -> void:
-	# Hull: a flat bottom, four raised rails and a lighter interior floor.
-	_box(Vector3(WIDTH, 0.18, LENGTH), Vector3(0, 0.09, 0), WOOD_DARK)
-	_box(Vector3(0.12, 0.44, LENGTH), Vector3(-WIDTH * 0.5 + 0.06, 0.31, 0), WOOD)
-	_box(Vector3(0.12, 0.44, LENGTH), Vector3(WIDTH * 0.5 - 0.06, 0.31, 0), WOOD)
-	_box(Vector3(WIDTH, 0.44, 0.12), Vector3(0, 0.31, -LENGTH * 0.5 + 0.06), WOOD_LIGHT)
-	_box(Vector3(WIDTH, 0.44, 0.12), Vector3(0, 0.31, LENGTH * 0.5 - 0.06), WOOD_LIGHT)
-	_box(Vector3(WIDTH - 0.24, 0.06, LENGTH - 0.3), Vector3(0, 0.23, 0), SEAT)
-	# Two cross seats leave a clear seating area between them.
-	_box(Vector3(WIDTH - 0.26, 0.10, 0.24), Vector3(0, SEAT_HEIGHT, -0.55), SEAT)
-	_box(Vector3(WIDTH - 0.26, 0.10, 0.24), Vector3(0, SEAT_HEIGHT, 0.55), SEAT)
+	# Hull: a flat bottom, four raised rails and a lighter interior floor. Every
+	# part is inset or sunk slightly into its neighbour, so no two boxes share a
+	# face plane. The previous layout had the rails flush with the hull sides and
+	# the end planks flush with the hull ends, which is what flickered.
+	var floor_y := HULL_FLOOR * 0.5
+	_box(Vector3(WIDTH, HULL_FLOOR, LENGTH), Vector3(0, floor_y, 0), WOOD_DARK)
+	var rail_y := HULL_FLOOR
+	var rail_x := WIDTH * 0.5 - RAIL_INSET - RAIL_WIDTH * 0.5
+	var rail_length := LENGTH - 0.26
+	_box(Vector3(RAIL_WIDTH, RAIL_HEIGHT, rail_length), Vector3(-rail_x, rail_y + RAIL_HEIGHT * 0.5 - HULL_OVERLAP, 0), WOOD)
+	_box(Vector3(RAIL_WIDTH, RAIL_HEIGHT, rail_length), Vector3(rail_x, rail_y + RAIL_HEIGHT * 0.5 - HULL_OVERLAP, 0), WOOD)
+	# The end planks are narrower than the rails' inner faces and stop short of
+	# the hull ends, so neither axis is coplanar with another part.
+	var plank_width := WIDTH - 0.30
+	var plank_depth := 0.13
+	var plank_z := LENGTH * 0.5 - plank_depth * 0.5 - 0.005
+	_box(Vector3(plank_width, RAIL_HEIGHT, plank_depth), Vector3(0, rail_y + RAIL_HEIGHT * 0.5 - HULL_OVERLAP, -plank_z), WOOD_LIGHT)
+	_box(Vector3(plank_width, RAIL_HEIGHT, plank_depth), Vector3(0, rail_y + RAIL_HEIGHT * 0.5 - HULL_OVERLAP, plank_z), WOOD_LIGHT)
+	# Interior floor and cross seats are inset from the rails and sunk into the
+	# piece below them.
+	var deck_y := HULL_FLOOR + DECK_PLATE * 0.5 - 0.01
+	_box(Vector3(WIDTH - 0.30, DECK_PLATE, LENGTH - 0.34), Vector3(0, deck_y, 0), SEAT)
+	var seat_center := SEAT_HEIGHT - 0.05
+	_box(Vector3(WIDTH - 0.34, 0.17, 0.24), Vector3(0, seat_center, -0.55), SEAT)
+	_box(Vector3(WIDTH - 0.34, 0.17, 0.24), Vector3(0, seat_center, 0.55), SEAT)
 	# Original paddles: a shaft and blade on a pivot at each gunwale.
 	_left_paddle = _paddle(Vector3(-WIDTH * 0.5 - 0.06, 0.46, 0.18), -1.0)
 	_right_paddle = _paddle(Vector3(WIDTH * 0.5 + 0.06, 0.46, 0.18), 1.0)
+	_build_deck_collision(deck_y)
 
 func _paddle(at: Vector3, side: float) -> Node3D:
 	var pivot := Node3D.new()
@@ -90,10 +125,34 @@ func _paddle(at: Vector3, side: float) -> Node3D:
 	pivot.rotation = Vector3(-0.35, 0.22 * side, 0.30 * side)
 	return pivot
 
+## Walkable deck: one kinematic box on the world collision layer so a player who
+## stands up inside the boat has a floor instead of falling through the hull.
+func _build_deck_collision(_deck_y: float) -> void:
+	_deck_body = AnimatableBody3D.new()
+	_deck_body.name = "Deck"
+	_deck_body.collision_layer = 1
+	_deck_body.collision_mask = 0
+	# Deliberately not sync_to_physics: that hands the transform to the physics
+	# server, which reset the plate to the world origin and dropped the player
+	# straight through the hull. A plain kinematic body follows the boat.
+	_deck_body.sync_to_physics = false
+	_deck_shape = CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(WIDTH - 0.30, 0.10, LENGTH - 0.34)
+	_deck_shape.shape = box
+	_deck_shape.position = Vector3(0, DECK_TOP - 0.05, 0)
+	_deck_body.add_child(_deck_shape)
+	add_child(_deck_body)
+
 ## World-space seat used by the player camera body while aboard.
 func seat_position() -> Vector3:
 	var basis := Basis(Vector3.UP, rotation.y)
 	return position + basis * Vector3(0, SEAT_HEIGHT, 0.02)
+
+## World-space standing position on the interior floor.
+func deck_position() -> Vector3:
+	var basis := Basis(Vector3.UP, rotation.y)
+	return position + basis * Vector3(0, DECK_TOP + 0.04, 0)
 
 func forward() -> Vector3:
 	return Basis(Vector3.UP, rotation.y) * Vector3(0, 0, -1)
@@ -115,6 +174,24 @@ func water_surface_at(point: Vector3) -> float:
 
 func is_floating() -> bool:
 	return water_surface_at(position + Vector3.UP * 0.5) > -INF
+
+## Keeps the hull on the local water surface. Runs for occupied and unoccupied
+## boats and independent of throttle, so a moored boat still rises and falls
+## with its water and a dismounted boat does not sink.
+func track_surface(delta: float) -> void:
+	var surface := water_surface_at(position + Vector3.UP * 0.5)
+	floating = surface > -INF
+	if not floating:
+		return
+	position.y = lerpf(position.y, surface - DRAFT, minf(1.0, maxf(0.0, delta) * 8.0))
+
+## Unoccupied boats track the surface every physics step. A boat someone is
+## standing in belongs to the player's physics instead.
+func _physics_process(delta: float) -> void:
+	if world == null or world.simulation_paused:
+		return
+	if not seated:
+		track_surface(delta)
 
 func depth_below(point: Vector3) -> int:
 	if world == null:
@@ -226,6 +303,14 @@ func _blocked(target: Vector3) -> bool:
 
 ## Advances one physics step. [param p_throttle] and [param p_steer] are -1..1.
 func drive(delta: float, p_throttle: float, p_steer: float) -> void:
+	if world != null and world.profiler.enabled:
+		var started_us := Time.get_ticks_usec()
+		_drive(delta, p_throttle, p_steer)
+		world.profiler.record("boat", Time.get_ticks_usec() - started_us)
+		return
+	_drive(delta, p_throttle, p_steer)
+
+func _drive(delta: float, p_throttle: float, p_steer: float) -> void:
 	throttle = clampf(p_throttle, -1.0, 1.0)
 	steer = clampf(p_steer, -1.0, 1.0)
 	if world == null:
@@ -240,6 +325,9 @@ func drive(delta: float, p_throttle: float, p_steer: float) -> void:
 	rotation.y = heading
 	if absf(speed) < 0.01:
 		speed = 0.0
+		# Buoyancy must keep running while the boat is stopped; the previous
+		# early return here froze the hull in mid-air.
+		track_surface(delta)
 		return
 	var step := forward() * speed * delta
 	var candidate := position + step
@@ -247,11 +335,10 @@ func drive(delta: float, p_throttle: float, p_steer: float) -> void:
 	var bow := candidate + forward() * (LENGTH * 0.42)
 	if _blocked(candidate) or _blocked(bow):
 		speed = 0.0
+		track_surface(delta)
 		return
 	position = candidate
-	var surface := water_surface_at(candidate + Vector3.UP * 0.5)
-	if surface > -INF:
-		position.y = lerpf(position.y, surface - DRAFT, minf(1.0, delta * 8.0))
+	track_surface(delta)
 
 func _process(delta: float) -> void:
 	var rowing := absf(speed) > 0.15 or absf(throttle) > 0.05

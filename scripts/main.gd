@@ -542,6 +542,7 @@ func save_world() -> String:
 		return "the world is still preparing"
 	var payload := world.to_save_data(player.global_position, player.get_look_angles(), player.survival, player.survival_mode, player.crouched)
 	payload.player.aboard_boat = player.boat.boat_id if player.is_in_boat() else ""
+	payload.player.aboard_standing = player.is_standing_in_boat()
 	if npc_manager != null:
 		payload["npcs"] = npc_manager.to_save_array()
 	var error := SaveManager.write_payload(payload, save_path)
@@ -568,6 +569,9 @@ func reload_world() -> String:
 	return ""
 
 func _restore_actors(data: Dictionary) -> void:
+	# The reload freed every boat entity; drop the stale attachment before the
+	# saved boat is boarded again.
+	player.detach_from_boat()
 	# A reload replaces NPCs and resets the event bus, so old activity IDs must
 	# not suppress the replayed session's first events.
 	_seen_activity_ids.clear()
@@ -595,6 +599,11 @@ func _restore_actors(data: Dictionary) -> void:
 			player.global_position = saved_boat.global_position
 			if player.board_boat(saved_boat) == "":
 				player.apply_saved_transform(saved_boat.seat_position(), entry.get("look", [0.0, 0.0]))
+				# A save made while standing on the deck restores that state, so a
+				# reload never leaves the player either stuck rowing or unsupported.
+				if bool(entry.get("aboard_standing", false)):
+					player.stand_in_boat()
+					player.apply_saved_transform(player.global_position, entry.get("look", [0.0, 0.0]))
 	player.building_tool.cancel_harvest()
 	hud.clear_notifications()
 	hud.bind(world, player, player.building_tool)
@@ -806,7 +815,10 @@ func _process(delta: float) -> void:
 		hud.set_interaction_prompt("")
 		return
 	if player.is_in_boat():
-		hud.set_interaction_prompt("E — Step off boat")
+		if player.is_standing_in_boat():
+			hud.set_interaction_prompt("E — Aim at the boat to row, or away from it to step off")
+		else:
+			hud.set_interaction_prompt("E — Stand up (stop rowing)")
 		return
 	var camera := player.get_camera()
 	if world.aimed_boat(camera.global_position, -camera.global_basis.z, INTERACT_RANGE) != null:
@@ -869,6 +881,21 @@ func _try_interact() -> void:
 		player.wake()
 		return
 	if player.is_in_boat():
+		# One key, three predictable outcomes: seated E stands up, a standing
+		# player looking at the boat sits back down, and looking anywhere else
+		# steps off into water or onto land.
+		if not player.is_standing_in_boat():
+			var stand_error := player.stand_in_boat()
+			if stand_error != "":
+				hud.show_message(stand_error)
+			return
+		var boat_camera := player.get_camera()
+		var aimed_again := world.aimed_boat(boat_camera.global_position, -boat_camera.global_basis.z, INTERACT_RANGE)
+		if aimed_again == player.boat:
+			var sit_error := player.sit_in_boat()
+			if sit_error != "":
+				hud.show_message(sit_error)
+			return
 		var exit_error := player.leave_boat()
 		if exit_error != "":
 			hud.show_message(exit_error)
