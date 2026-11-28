@@ -19,6 +19,30 @@ Villagers have deterministic controllers and local execution. A controller choos
 
 Only one task runs at a time and at most one ordinary job is suspended for a critical need. Requests return a pending acknowledgement or a failure reason. Terminal results include the action, status and, for gathering, committed quantity. A task has 90 seconds of active time and two target retries. Cancellation returns the units already collected. Resuming a job revalidates route, resource, equipment and inventory. Saved checkpoints retain committed progress and time budget; transient search and animation state restart after load.
 
+## Developer control
+
+`npc_control ID on` swaps one villager's controller for a `ManualController`
+that never decides, so it stops choosing destinations, work or rest on its own.
+The switch cancels any job already running through the normal executor (partial
+gathering results are still reported) and sets `VillagerTasks.manual_control`, a
+flag that suspends automatic need interruptions for that villager only — without
+it, critical hunger or thirst could silently replace the developer's order.
+Other villagers are unaffected.
+
+`npc_action ID ACTION [ARGS]` builds a request dictionary, validates it with
+`VillagerTasks.validate_request` and submits it with `Villager.request_task`, so
+navigation, harvesting, crafting, eating, drinking and resting run through the
+same mechanics, timing and failure paths as autonomous work. `npc_status ID`
+reports controller, task, path state, swimming state, needs and the last failure;
+`npc_cancel ID` cancels through the executor. `npc_control ID off` restores the
+controller object that was active before manual control, preserving its internal
+state.
+
+Manual control is session state. It is not written to a save, a reload returns
+everyone to their deterministic controller, and `NpcSpectator` follows a villager
+without altering its behavior at all. See the
+[developer testing guide](DEVELOPER_TESTING.md).
+
 ## Optional LLM controller
 
 `NpcManager.llm` owns a disabled `LlmVillagerService`. The console commands `npc_controller ID llm|local`, `npc_llm_info ID`, `npc_llm_pause`, `npc_llm_resume` and `npc_llm_stats`, plus Pause → AI settings, switch one villager independently. Switching preserves identity, appearance, position, inventory, needs, active work and session memory. A pending response belongs to the old controller generation and is discarded. Loading a save returns everyone to deterministic control and starts no requests.

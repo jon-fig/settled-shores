@@ -43,6 +43,14 @@ The automated job covers data and scene smoke tests. Windowed renderer checks, g
 
 The in-game console opens with backtick. `help` lists registered commands, `npc_info ID` shows task and routine context, `sleep [ID]` shows sleep phase/recovery/simulated hours, `speech` lists recent speech and active bubbles, and `say TEXT...` publishes a player test line. `npc_visit ID` moves to a villager, and `edit_stats` reports recent edit costs. The complete command reference is in [gameplay](GAMEPLAY.md#developer-console).
 
+Villager observation and scripting tools live in
+[developer testing](DEVELOPER_TESTING.md): `npc_list`, `npc_status`, `npc_actions`,
+`npc_action`, `npc_cancel`, `npc_control`, `spectate`, `spectate_orbit`,
+`screenshot` and `dev_bridge`. They share one implementation
+(`scripts/dev/dev_api.gd`) with a localhost JSON bridge that an external coding
+agent can drive through `cli/gb_dev.py`, so no keyboard or mouse automation is
+needed.
+
 The `fly [on|off]` developer command enables collision-preserving free flight. WASD moves horizontally, Space ascends and Ctrl descends; gravity returns when flight is disabled. `fps [on|off]` and `coords [on|off]` independently show a small upper-left FPS/XYZ display. These display toggles and flight state are temporary and are not written to world saves. Bed sleep recovers about 12 energy per simulated hour (grounded rest 6); a typical tired character sleeps for several in-game hours and wakes at full energy or on request. `day_length` changes both real sleep time and recovery consistently.
 
 | Command | Purpose |
@@ -68,7 +76,10 @@ The `fly [on|off]` developer command enables collision-preserving free flight. W
 | `scripts/survival/` | Inventory, recipes, needs and harvesting |
 | `scripts/npc/`, `scripts/social/` | NPC tasks, controllers, navigation, events and perception |
 | `scripts/llm/` | Optional external-model providers, observations, decisions, scheduling and controller |
-| `scripts/ui/`, `scripts/dev/` | Gameplay UI and console |
+| `scripts/camera/` | Reusable third-person follow camera (spectator now, player later) |
+| `scripts/ui/`, `scripts/dev/` | Gameplay UI, console, developer API, manual NPC control and localhost bridge |
+| `cli/` | Dependency-free Python client for the developer bridge |
+| `art/` | Art direction and development reference sheets (excluded from builds) |
 | `tests/` | Automated suites, smoke checks, diagnostics and benchmarks |
 
 Voxel data is authoritative for terrain, collision and navigation. New gameplay work should use existing inventory transactions and world edit APIs so failed operations cannot leave partial state. Existing save formats and generation versions have regression coverage. The [architecture guide](ARCHITECTURE.md) explains these contracts, and the [NPC guide](NPC_SYSTEM.md) describes the controller boundary.

@@ -91,11 +91,23 @@ Press backtick. Enter submits a command, Up and Down browse command history, and
 | `npc_llm_info ID` | Inspect the latest LLM observation, decision, validation and usage |
 | `npc_llm_pause` / `npc_llm_resume` | Stop or resume new external AI requests |
 | `npc_llm_stats` | Show request, token and queue statistics |
+| `npc_list` | List villagers with state, controller and manual-control flag |
+| `npc_status ID` | Show controller, task, path, needs, swim state and last failure |
+| `npc_actions` | List the actions `npc_action` accepts |
+| `npc_action ID ACTION [ARGS]` | Dispatch one validated action through the normal executor |
+| `npc_cancel ID` | Cancel that villager's current action |
+| `npc_control ID on\|off` | Take temporary manual control, or hand the villager back |
+| `spectate ID\|off` | Follow a villager with the third-person spectator camera |
+| `spectate_orbit YAW PITCH [DISTANCE]` | Aim that camera without the mouse |
+| `screenshot [PATH]` | Save a frame under `.godot/dev_screenshots` (windowed runs only) |
+| `dev_bridge [on\|off\|status]` | Enable the localhost JSON bridge for external agents |
 | `visuals on\|off` | Toggle the procedural sky and sun disk |
 | `save` / `load` | Save / reload the world |
 | `clear` | Clear console output |
 
 The console also accepts a leading slash for command names. Teleports validate bounds and collision; `unstuck` reports failure when no safe nearby location exists.
+
+Villager observation and scripting (`npc_list`, `npc_status`, `npc_action`, `npc_control`, `spectate`, the bridge and its Python client) are covered in the [developer testing guide](DEVELOPER_TESTING.md). Manual control and spectating are session state and are never written to a save.
 
 ## Saves and settings
 

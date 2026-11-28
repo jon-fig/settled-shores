@@ -25,6 +25,10 @@ var _activity_order: Array[String] = []
 
 const INTERACT_RANGE := 3.4
 var npc_manager: NpcManager = null
+## Developer spectator camera. Session state: it never enters a save.
+var npc_spectator: NpcSpectator = null
+## Localhost agent bridge. Disabled unless a developer asks for it.
+var dev_bridge: DevBridge = null
 var dialogue: DialogueUi = null
 var chat: ChatUi = null
 ## World-space presentation for the shared speech events.
@@ -100,6 +104,35 @@ func _ready() -> void:
 	dev_console.setup(self)
 	dev_console.opened.connect(_on_console_opened)
 	dev_console.closed.connect(_on_console_closed)
+
+	# External agent interface. It shares the console's handlers and stays off
+	# unless --dev-bridge is passed or `dev_bridge on` is typed.
+	dev_bridge = DevBridge.new()
+	dev_bridge.name = "DevBridge"
+	add_child(dev_bridge)
+	dev_bridge.setup(dev_console.api)
+	_start_bridge_from_command_line()
+
+## Enables the bridge only when the developer asked for it on the command line.
+func _start_bridge_from_command_line() -> void:
+	var arguments: Array = OS.get_cmdline_args()
+	arguments.append_array(OS.get_cmdline_user_args())
+	var enabled := false
+	var requested_port := DevBridge.DEFAULT_PORT
+	for raw: Variant in arguments:
+		var argument := String(raw)
+		if argument == "--dev-bridge":
+			enabled = true
+		elif argument.begins_with("--dev-bridge-port="):
+			enabled = true
+			var text := argument.trim_prefix("--dev-bridge-port=")
+			if text.is_valid_int():
+				requested_port = text.to_int()
+	if not enabled:
+		return
+	var result: Dictionary = dev_bridge.start(requested_port)
+	if not bool(result["ok"]):
+		push_warning("Dev bridge not started: %s" % String(result["error"]))
 
 func _on_new_world_requested(seed_value: int, preset_key := WorldConfig.DEFAULT_PRESET) -> void:
 	_start_new_world(seed_value, preset_key)
@@ -209,6 +242,10 @@ func _create_session() -> bool:
 	world.add_child(npc_manager)
 	npc_manager.setup(world, player)
 	npc_manager.apply_ai_settings(settings)
+	npc_spectator = NpcSpectator.new()
+	npc_spectator.name = "NpcSpectator"
+	add_child(npc_spectator)
+	npc_spectator.setup(self)
 	npc_manager.events.published.connect(_on_world_event)
 	speech_bubbles = SpeechBubbleLayer.new()
 	speech_bubbles.name = "SpeechBubbles"
@@ -271,6 +308,15 @@ func _fail_start(message: String) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _teardown_session() -> void:
+	# Spectating and manual control are session state; let go of both before the
+	# player and villagers are freed, or a stale camera target survives the load.
+	if npc_spectator != null and is_instance_valid(npc_spectator):
+		npc_spectator.reset()
+		remove_child(npc_spectator)
+		npc_spectator.queue_free()
+		npc_spectator = null
+	if dev_console != null:
+		dev_console.api.manual.clear()
 	hud.clear_notifications()
 	hud.bind(null, null, null)
 	if inventory_ui != null:
@@ -312,6 +358,17 @@ func _input(event: InputEvent) -> void:
 	# Chat owns Escape and Enter while its input line has focus. The frame
 	# guard keeps the closing Escape from also opening the pause menu.
 	if chat != null and (chat.is_open or chat.last_closed_frame == Engine.get_process_frames()):
+		return
+	# Escape leaves spectator mode instead of opening the pause menu, so the
+	# window keeps the mouse captured for orbiting.
+	if (
+		event.is_action_pressed("release_mouse")
+		and npc_spectator != null and is_instance_valid(npc_spectator)
+		and npc_spectator.is_spectating()
+		and dev_console != null and not dev_console.is_open
+	):
+		npc_spectator.stop()
+		get_viewport().set_input_as_handled()
 		return
 	if not event.is_action_pressed("release_mouse") or not is_playing() or world.is_preparing():
 		return
@@ -572,6 +629,12 @@ func _restore_actors(data: Dictionary) -> void:
 	# The reload freed every boat entity; drop the stale attachment before the
 	# saved boat is boarded again.
 	player.detach_from_boat()
+	# Villagers are recreated by this restore, so a spectator target and any
+	# manual-control assignment would point at soon-to-be-freed nodes.
+	if npc_spectator != null and is_instance_valid(npc_spectator):
+		npc_spectator.reset()
+	if dev_console != null:
+		dev_console.api.manual.clear()
 	# A reload replaces NPCs and resets the event bus, so old activity IDs must
 	# not suppress the replayed session's first events.
 	_seen_activity_ids.clear()
@@ -608,6 +671,40 @@ func _restore_actors(data: Dictionary) -> void:
 	hud.clear_notifications()
 	hud.bind(world, player, player.building_tool)
 	npc_manager.apply_save_array(_saved_npcs(data), not modern or not data.has("npcs"))
+
+## Saves the last drawn frame of the active camera. Only the ignored
+## `.godot/dev_screenshots` directory is writable so agent captures never enter
+## the repository working tree.
+func capture_screenshot(requested := "") -> Dictionary:
+	if DisplayServer.get_name() == "headless":
+		return {
+			"ok": false,
+			"error": "headless Godot renders no frames; run the game windowed to capture a screenshot.",
+		}
+	var path := String(requested).strip_edges()
+	if path == "":
+		var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
+		path = "%s/screenshot_%s.png" % [DevApi.SCREENSHOT_DIR, stamp]
+	var path_error := DevApi.validate_screenshot_path(path)
+	if path_error != "":
+		return {"ok": false, "error": path_error}
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DevApi.SCREENSHOT_DIR))
+	var image: Image = get_viewport().get_texture().get_image() if get_viewport() != null else null
+	if image == null or image.is_empty():
+		return {"ok": false, "error": "the viewport has not drawn a frame yet."}
+	var absolute := ProjectSettings.globalize_path(path)
+	var error := image.save_png(absolute)
+	if error != OK:
+		return {"ok": false, "error": "could not write the screenshot (%s)." % error_string(error)}
+	var active := get_viewport().get_camera_3d()
+	return {
+		"ok": true,
+		"error": "",
+		"path": absolute,
+		"resource_path": path,
+		"size": [image.get_width(), image.get_height()],
+		"camera": active.name if active != null else "",
+	}
 
 func change_display(mode: String) -> String:
 	var error := display.apply(get_window(), mode, false)
@@ -692,11 +789,19 @@ func _on_console_opened() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if hud != null:
 		hud.set_paused(false)
+	if npc_spectator != null and is_instance_valid(npc_spectator):
+		npc_spectator.set_input_enabled(false)
 
 func _on_console_closed() -> void:
 	if player == null or not is_instance_valid(player):
 		return
 	player.set_controls_enabled(true)
+	# Closing the console must not hand movement back while the spectator owns
+	# the view; the camera stays the only consumer of input until `spectate off`.
+	if npc_spectator != null and is_instance_valid(npc_spectator):
+		npc_spectator.set_input_enabled(true)
+		if npc_spectator.is_spectating():
+			player.set_controls_enabled(false)
 	if _console_was_captured:
 		player.set_mouse_captured(true)
 	else:

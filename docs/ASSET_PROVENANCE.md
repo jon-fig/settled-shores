@@ -19,8 +19,10 @@ prove originality.
 
 ## Image assets
 
-All image assets live under `assets/` plus the project icon. Every one of them
-enters the project as a Godot texture; nothing is downloaded at runtime.
+Runtime image assets live under `assets/` plus the project icon. Every one of
+them enters the project as a Godot texture; nothing is downloaded at runtime.
+Development-only reference sheets live under `art/` and are excluded from the
+build (see below).
 
 | File | Kind | First committed | What the repository records |
 | --- | --- | --- | --- |
@@ -38,6 +40,32 @@ enters the project as a Godot texture; nothing is downloaded at runtime.
 Each asset is tracked together with its Godot `.import` sidecar (ten in total),
 so the import settings are part of the repository. The sidecars record texture
 compression and mipmap options only; they contain no author or licence metadata.
+
+## Development reference sheets
+
+`art/references/` holds five concept sheets supplied by the owner. They are
+development material for art direction only and are never loaded by the game:
+the directory contains a `.gdignore`, so Godot neither imports them nor scans
+them in the editor, and an export therefore cannot pick them up.
+
+| File | Content |
+| --- | --- |
+| `art/references/general/Good Blocks Visual Reference Guide.png` | Style split, palette, item, building and scale guide |
+| `art/references/general/Good Blocks Fantasy Style Reference Sheet.png` | Animals, crops and crafting/utility props |
+| `art/references/characters/Cozy Voxel Fantasy Character Sheet.png` | Character outfits across roles |
+| `art/references/characters/Low-Poly Villager Character Reference Sheet.png` | Villager construction, faces, role kits |
+| `art/references/environment/Good Blocks_ Cozy Voxel Fantasy Reference Sheet.png` | Tools, stations, furniture, buildings, terrain props |
+
+What the repository records about them, per the owner:
+
+- They were **AI-generated using ChatGPT** and supplied by the owner as concept
+  references.
+- They are **references, not production specifications**, and no runtime asset
+  was derived from them in this milestone. `art/ART_DIRECTION.md` states how
+  they may be used.
+
+They are not covered by any licence statement and are not part of the shipped
+art. No provenance is implied for the runtime atlases above from this entry.
 
 ## Geometry, animation and audio
 
@@ -79,6 +107,11 @@ These are open and are not answered by the repository:
 5. **Colour and shape references.** Earlier commit messages and documentation
    describe the art direction in general terms. No external art is referenced
    by path, and no third-party texture pack is present.
+6. **Effect of the AI-generated reference sheets on the runtime art.** The
+   owner records that `art/references/` was produced with ChatGPT and used as
+   direction. Whether any PNG atlas was produced with the same tool, or only
+   inspired by those sheets, is still not recorded and needs the owner's
+   confirmation before a licence can rely on it.
 
 ## Recommendation
 

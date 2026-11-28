@@ -51,3 +51,6 @@ tests/hud_check.png
 tests/hud_debug_check.png
 tests/inventory_check.png
 tests/*.png.import
+
+# Python bytecode from the local CLI
+__pycache__/

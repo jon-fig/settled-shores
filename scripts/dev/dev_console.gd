@@ -16,6 +16,9 @@ const MAX_HISTORY := 100
 var main: Node = null
 var registry := ConsoleCommandRegistry.new()
 var is_open := false
+## Structured operations behind the developer commands. The console renders them
+## as text; the local bridge serialises the same results as JSON.
+var api := DevApi.new()
 
 var _panel: PanelContainer = null
 var _scroll: ScrollContainer = null
@@ -36,6 +39,7 @@ func _ready() -> void:
 
 func setup(p_main: Node) -> void:
 	main = p_main
+	api.setup(p_main)
 
 # ---------------------------------------------------------------------------
 # Open / close
@@ -221,6 +225,16 @@ func _register_commands() -> void:
 	registry.register("npc_llm_pause", "npc_llm_pause", "Stop dispatching new external AI requests", 0, 0, _cmd_npc_llm_pause)
 	registry.register("npc_llm_resume", "npc_llm_resume", "Resume external AI requests", 0, 0, _cmd_npc_llm_resume)
 	registry.register("npc_llm_stats", "npc_llm_stats", "Show request, token and queue statistics", 0, 0, _cmd_npc_llm_stats)
+	registry.register("npc_list", "npc_list", "List villagers with IDs, state, controller and manual-control flag", 0, 0, _cmd_npc_list)
+	registry.register("npc_status", "npc_status ID", "Show one villager's controller, task, needs and failure reason", 1, 1, _cmd_npc_status)
+	registry.register("npc_actions", "npc_actions", "List the actions npc_action accepts and their arguments", 0, 0, _cmd_npc_actions)
+	registry.register("npc_action", "npc_action ID ACTION [ARGS]", "Dispatch a validated action to one villager, e.g. npc_action vlg_1 gather wood 2", 2, 8, _cmd_npc_action)
+	registry.register("npc_cancel", "npc_cancel ID", "Cancel the selected villager's current action", 1, 1, _cmd_npc_cancel)
+	registry.register("npc_control", "npc_control ID on|off", "Take manual control of one villager, or hand it back to its controller", 2, 2, _cmd_npc_control)
+	registry.register("spectate", "spectate ID|off", "Follow a villager with the third-person spectator camera", 1, 1, _cmd_spectate)
+	registry.register("spectate_orbit", "spectate_orbit YAW PITCH [DISTANCE]", "Aim the spectator camera without the mouse", 2, 3, _cmd_spectate_orbit)
+	registry.register("screenshot", "screenshot [PATH]", "Save the rendered frame under .godot/dev_screenshots", 0, 1, _cmd_screenshot)
+	registry.register("dev_bridge", "dev_bridge [on|off|status]", "Enable, disable or inspect the localhost agent bridge", 0, 1, _cmd_dev_bridge)
 	registry.register("sleep", "sleep [ID]", "Show sleep state, recovery rate and simulated hours for the player or a villager", 0, 1, _cmd_sleep)
 	registry.register("say", "say TEXT...", "Publish a test speech event from the player (up to eight words)", 1, 8, _cmd_say)
 	registry.register("speech", "speech [COUNT]", "Show recent speech events and active world-space bubbles", 0, 1, _cmd_speech)
@@ -545,6 +559,173 @@ func _cmd_npc_llm_stats(_args: PackedStringArray) -> String:
 	if manager == null or manager.llm == null:
 		return NO_SESSION
 	return manager.llm.stats_report()
+
+func _cmd_npc_list(_args: PackedStringArray) -> String:
+	var report := api.npc_list()
+	if not bool(report["ok"]):
+		return "Error: " + String(report["error"])
+	var villagers: Array = report["villagers"]
+	if villagers.is_empty():
+		return "No villagers are active."
+	var lines: Array[String] = ["Villagers (%d):" % villagers.size()]
+	for entry: Dictionary in villagers:
+		var position: Array = entry["position"]
+		lines.append("  %-7s %-6s state=%-11s controller=%-8s manual=%-3s pos=(%.1f, %.1f, %.1f)%s" % [
+			String(entry["id"]), String(entry["name"]), String(entry["state"]),
+			String(entry["controller"]), "yes" if bool(entry["manual"]) else "no",
+			float(position[0]), float(position[1]), float(position[2]),
+			"  busy: " + String(entry["action"]) if bool(entry["busy"]) else "",
+		])
+	return "\n".join(lines)
+
+func _cmd_npc_status(args: PackedStringArray) -> String:
+	var report := api.npc_status(String(args[0]))
+	if not bool(report["ok"]):
+		return "Error: " + String(report["error"])
+	var npc: Dictionary = report["npc"]
+	var position: Array = npc["position"]
+	var job := "idle" if not bool(npc["busy"]) else "%s (%s, %ds left)" % [
+		String(npc["action"]), String(npc["task_status"]), int(float(npc["remaining_seconds"])),
+	]
+	var lines: Array[String] = [
+		"ID: %s   Name: %s   State: %s" % [String(npc["id"]), String(npc["name"]), String(npc["state"])],
+		"Controller: %s   Manual: %s   Previous: %s" % [
+			String(npc["controller"]), "yes" if bool(npc["manual"]) else "no",
+			String(npc["previous_controller"]) if String(npc["previous_controller"]) != "" else "(none)",
+		],
+		"Position: %.2f, %.2f, %.2f   Swimming: %s (depth %d)" % [
+			float(position[0]), float(position[1]), float(position[2]),
+			"yes" if bool(npc["swimming"]) else "no", int(npc["swim_depth"]),
+		],
+		"Path: %d remaining, valid=%s, replans=%d" % [
+			int(npc["path_remaining"]), str(npc["path_valid"]), int(npc["replans"]),
+		],
+		"Task: %s" % job,
+		"Last failure: %s" % (String(npc["last_failure"]) if String(npc["last_failure"]) != "" else "(none)"),
+		"Last result: %s" % JSON.stringify(npc["last_result"]),
+		"Needs: %s" % JSON.stringify(npc["needs"]),
+	]
+	return "\n".join(lines)
+
+func _cmd_npc_actions(_args: PackedStringArray) -> String:
+	var report := api.npc_actions()
+	var lines: Array[String] = ["Actions for npc_action ID ACTION [ARGS]:"]
+	for entry: Dictionary in report["actions"]:
+		var usage := String(entry["action"])
+		if String(entry["arguments"]) != "":
+			usage += " " + String(entry["arguments"])
+		lines.append("  %-32s %s" % [usage, String(entry["description"])])
+	return "\n".join(lines)
+
+func _cmd_npc_action(args: PackedStringArray) -> String:
+	var result: Dictionary = api.npc_action(String(args[0]), String(args[1]), args.slice(2))
+	api._last_action = result
+	if not bool(result["ok"]):
+		return "Error: " + String(result["error"])
+	var request: Dictionary = result["request"]
+	var detail := String(request.get("action", ""))
+	if request.has("resource"):
+		detail += " " + String(request["resource"])
+	if request.has("recipe"):
+		detail += " " + String(request["recipe"])
+	if request.has("destination"):
+		detail += " %s" % str(request["destination"])
+	var suffix := "" if bool(result["manual"]) else " Manual control is off, so the villager's own controller may take over afterwards (npc_control ID on)."
+	return "%s started %s.%s" % [String(result["npc_id"]), detail, suffix]
+
+func _cmd_npc_cancel(args: PackedStringArray) -> String:
+	var result: Dictionary = api.npc_cancel(String(args[0]))
+	api._last_cancel = result
+	if not bool(result["ok"]):
+		return "Error: " + String(result["error"])
+	return "%s: task %s." % [String(result["npc_id"]), String(result["status"])]
+
+func _cmd_npc_control(args: PackedStringArray) -> String:
+	var mode := String(args[1]).to_lower()
+	if mode not in ["on", "off"]:
+		return "Error: usage: npc_control ID on|off"
+	var result: Dictionary = api.npc_control(String(args[0]), mode == "on")
+	api._last_control = result
+	if not bool(result["ok"]):
+		return "Error: " + String(result["error"])
+	var cancelled: Variant = result.get("cancelled")
+	var note := ""
+	if cancelled is Dictionary and not (cancelled as Dictionary).is_empty():
+		note = " Cancelled its previous task (%s)." % String((cancelled as Dictionary).get("reason", "replaced"))
+	if mode == "on":
+		return "%s is under manual control (controller: %s).%s" % [
+			String(result["npc_id"]), String(result.get("controller", "manual")), note,
+		]
+	return "%s returned to automatic control (controller: %s)." % [
+		String(result["npc_id"]), String(result.get("controller", "none")),
+	]
+
+func _cmd_spectate(args: PackedStringArray) -> String:
+	var result: Dictionary = api.spectate(String(args[0]))
+	api._last_spectate = result
+	if not bool(result["ok"]):
+		return "Error: " + String(result["error"])
+	if String(result.get("npc_id", "")) == "":
+		return "Spectator off. The player camera is active again."
+	var camera: Dictionary = result.get("camera", {})
+	var npc_part: Dictionary = camera.get("camera", {})
+	return "Spectating %s at %.1f m. Close this console, then use the mouse wheel to zoom and hold the mouse to orbit; `spectate off` restores the player camera." % [
+		String(result["npc_id"]), float(npc_part.get("distance", 0.0)),
+	]
+
+func _cmd_spectate_orbit(args: PackedStringArray) -> String:
+	var yaw := ConsoleCommandRegistry.parse_number(args[0])
+	var pitch := ConsoleCommandRegistry.parse_number(args[1])
+	if not yaw.ok or not pitch.ok:
+		return "Error: yaw and pitch must be numbers."
+	var distance := NAN
+	if args.size() == 3:
+		var parsed := ConsoleCommandRegistry.parse_number(args[2])
+		if not parsed.ok:
+			return "Error: distance must be a number."
+		distance = float(parsed.value)
+	var result: Dictionary = api.spectate_orbit(float(yaw.value), float(pitch.value), distance)
+	api._last_orbit = result
+	if not bool(result["ok"]):
+		return "Error: " + String(result["error"])
+	var camera: Dictionary = result["camera"].get("camera", {})
+	return "Spectator camera yaw=%.2f pitch=%.2f distance=%.2f." % [
+		float(camera.get("yaw", 0.0)), float(camera.get("pitch", 0.0)), float(camera.get("distance", 0.0)),
+	]
+
+func _cmd_screenshot(args: PackedStringArray) -> String:
+	var result: Dictionary = api.screenshot(args[0] if not args.is_empty() else "")
+	api._last_screenshot = result
+	if not bool(result["ok"]):
+		return "Error: " + String(result["error"])
+	return "Screenshot: " + String(result["path"])
+
+func _cmd_dev_bridge(args: PackedStringArray) -> String:
+	if main == null or not is_instance_valid(main) or main.dev_bridge == null:
+		return NO_SESSION
+	var bridge: DevBridge = main.dev_bridge
+	var mode := "status" if args.is_empty() else String(args[0]).to_lower()
+	match mode:
+		"on":
+			var started: Dictionary = bridge.start(bridge.port)
+			if not bool(started["ok"]):
+				return "Error: " + String(started["error"])
+			return "Dev bridge listening on 127.0.0.1:%d (session %s). Token: %s" % [
+				int(started["port"]), String(started["session"]),
+				bridge.status().get("token_path", ""),
+			]
+		"off":
+			var stopped: Dictionary = bridge.stop()
+			return "Dev bridge stopped." if bool(stopped["was_enabled"]) else "The dev bridge is already off."
+		"status":
+			var state := bridge.status()
+			if not bool(state["enabled"]):
+				return "Dev bridge: off (disabled by default). Use dev_bridge on to start it."
+			return "Dev bridge: on   127.0.0.1:%d   session %s   connections %d   token file %s" % [
+				int(state["port"]), String(state["session"]), int(state["connections"]), String(state["token_path"]),
+			]
+		_:
+			return "Error: usage: dev_bridge [on|off|status]"
 
 func _cmd_sleep(args: PackedStringArray) -> String:
 	var world := _world()
