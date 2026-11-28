@@ -1,0 +1,220 @@
+extends RefCounted
+## Water surface geometry coverage: falling columns, shared corner heights and
+## the absence of internal faces between water cells. These are mesh-level
+## checks, so they run headless without a rendered frame.
+
+const EPS := 0.0001
+
+func run(tf: TestFramework) -> void:
+	_falling_column(tf)
+	_shared_corners(tf)
+	_cascade_slope(tf)
+	_deep_drop_stays_a_waterfall(tf)
+	_flat_lake(tf)
+	_no_internal_faces(tf)
+	_chunk_border_corners(tf)
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+func _chunk_with(blocks: Dictionary) -> Dictionary:
+	var chunks := {}
+	chunks[Vector2i(0, 0)] = Chunk.new(Vector2i(0, 0))
+	for cell: Vector3i in blocks.keys():
+		chunks[Vector2i(0, 0)].set_block(cell, int(blocks[cell]))
+	return chunks
+
+func _vertices(mesh: ArrayMesh, normal_filter := Vector3.ZERO) -> PackedVector3Array:
+	var arrays: Array = mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var result := PackedVector3Array()
+	for i in vertices.size():
+		var normal: Vector3 = normals[i]
+		if normal_filter == Vector3.ZERO or normal.distance_to(normal_filter) < EPS:
+			result.append(vertices[i])
+	return result
+
+func _has_vertex(vertices: PackedVector3Array, point: Vector3) -> bool:
+	for vertex: Vector3 in vertices:
+		if (vertex - point).length() < EPS:
+			return true
+	return false
+
+func _near(a: float, b: float) -> bool:
+	return absf(a - b) < EPS
+
+# ---------------------------------------------------------------------------
+# Falling water
+# ---------------------------------------------------------------------------
+
+func _falling_column(tf: TestFramework) -> void:
+	tf.begin_suite("Water surface: falling column")
+	var level := Blocks.FLOW_FIRST + 6 - 1
+	var chunks := _chunk_with({
+		Vector3i(8, 20, 8): level,
+		Vector3i(8, 19, 8): level,
+		Vector3i(8, 18, 8): level,
+	})
+	var mesh := WaterMesh.build(chunks, Vector2i(0, 0))
+	tf.check(mesh != null, "the falling column produces a water mesh")
+	if mesh == null:
+		return
+	var side := _vertices(mesh, Vector3.RIGHT)
+	# Every cell with water above draws a full-height face, so the curtain meets
+	# the cell above instead of leaving a half-block shelf of daylight.
+	tf.check(_has_vertex(side, Vector3(9.0, 19.0, 8.0)) and _has_vertex(side, Vector3(9.0, 19.0, 9.0)),
+		"the lowest falling cell reaches the block above (no 18.75 shelf)")
+	tf.check(_has_vertex(side, Vector3(9.0, 20.0, 8.0)) and _has_vertex(side, Vector3(9.0, 20.0, 9.0)),
+		"the middle falling cell reaches the block above (no 19.75 shelf)")
+	tf.check(not _has_vertex(side, Vector3(9.0, 18.75, 8.0)) and not _has_vertex(side, Vector3(9.0, 19.75, 8.0)),
+		"no half-block shelf remains in the falling face")
+	# The top cell has no water above: its flow level still controls its height.
+	tf.check(_has_vertex(side, Vector3(9.0, 20.75, 8.0)),
+		"the lip cell keeps its own flow level (0.75)")
+
+# ---------------------------------------------------------------------------
+# Shared corner heights
+# ---------------------------------------------------------------------------
+
+func _shared_corners(tf: TestFramework) -> void:
+	tf.begin_suite("Water surface: shared corner heights")
+	var flow_four := Blocks.FLOW_FIRST + 4 - 1
+	var chunks := _chunk_with({
+		Vector3i(4, 10, 4): Blocks.SPRING,
+		Vector3i(5, 10, 4): flow_four,
+	})
+	var mesh := WaterMesh.build(chunks, Vector2i(0, 0))
+	tf.check(mesh != null, "the two-cell stream produces a water mesh")
+	if mesh == null:
+		return
+	var top := _vertices(mesh, Vector3.UP)
+	tf.equal(top.size(), 12, "two top faces are emitted")
+	var seam := 0
+	var seam_height := 0.0
+	var far_high := false
+	var far_low := false
+	for vertex: Vector3 in top:
+		if _near(vertex.x, 4.0):
+			far_high = far_high or _near(vertex.y, 11.0)
+		elif _near(vertex.x, 6.0):
+			far_low = far_low or _near(vertex.y, 10.5)
+		elif _near(vertex.x, 5.0):
+			seam += 1
+			if seam == 1:
+				seam_height = vertex.y
+			else:
+				tf.check(_near(vertex.y, seam_height),
+					"all corners at the shared edge use one height (expected %.3f, got %.3f)" % [seam_height, vertex.y])
+	# QUAD_ORDER emits six vertices per quad (two corners are shared by both
+	# triangles), so each of the two tiles contributes three at the seam.
+	tf.check(seam == 6, "both tiles emit the shared edge corners (expected 6, got %d)" % seam)
+	tf.check(_near(seam_height, 10.75),
+		"the shared edge sits between the two flow levels (expected 10.75, got %.3f)" % seam_height)
+	tf.check(far_high, "the source cell stays at full height away from the seam")
+	tf.check(far_low, "the shallow cell stays at its flow level away from the seam")
+
+func _cascade_slope(tf: TestFramework) -> void:
+	tf.begin_suite("Water surface: cascade slope")
+	# Two columns one block apart in Y: the seam corner must sit between their
+	# surfaces so the step reads as a short slope instead of a flat-topped stair.
+	var chunks := _chunk_with({
+		Vector3i(4, 5, 8): Blocks.STONE,
+		Vector3i(5, 4, 8): Blocks.STONE,
+		Vector3i(4, 6, 8): Blocks.SPRING,
+		Vector3i(5, 5, 8): Blocks.SPRING,
+	})
+	var mesh := WaterMesh.build(chunks, Vector2i(0, 0))
+	tf.check(mesh != null, "the cascade produces a water mesh")
+	if mesh == null:
+		return
+	var top := _vertices(mesh, Vector3.UP)
+	var seam := 0
+	var seam_height := 0.0
+	for vertex: Vector3 in top:
+		if _near(vertex.x, 4.0):
+			tf.check(_near(vertex.y, 7.0), "the high column keeps its own surface")
+		elif _near(vertex.x, 6.0):
+			tf.check(_near(vertex.y, 6.0), "the low column keeps its own surface")
+		elif _near(vertex.x, 5.0):
+			seam += 1
+			if seam == 1:
+				seam_height = vertex.y
+			else:
+				tf.check(_near(vertex.y, seam_height), "both columns share the seam corner")
+	tf.check(seam == 6, "both tiles emit the seam corner")
+	tf.check(_near(seam_height, 6.5),
+		"the seam averages the two column surfaces (expected 6.5, got %.3f)" % seam_height)
+	# The exposed side of the high cell stops at the sloped surface, so it does
+	# not leave a one-block riser hanging over the lower tile.
+	var side := _vertices(mesh, Vector3.RIGHT)
+	tf.check(not _has_vertex(side, Vector3(5.0, 7.0, 8.0)),
+		"the high column has no full-block riser at the seam")
+
+func _deep_drop_stays_a_waterfall(tf: TestFramework) -> void:
+	tf.begin_suite("Water surface: deep drop")
+	# A column more than one block lower is a waterfall, not a cascade step. Its
+	# neighbour must keep a full-height surface instead of being pulled down.
+	var chunks := _chunk_with({
+		Vector3i(4, 8, 8): Blocks.SPRING,
+		Vector3i(5, 5, 8): Blocks.SPRING,
+	})
+	var mesh := WaterMesh.build(chunks, Vector2i(0, 0))
+	tf.check(mesh != null, "the deep drop produces a water mesh")
+	if mesh == null:
+		return
+	for vertex: Vector3 in _vertices(mesh, Vector3.UP):
+		if _near(vertex.x, 4.0):
+			tf.check(_near(vertex.y, 9.0), "a deep drop does not flatten the higher surface")
+
+func _flat_lake(tf: TestFramework) -> void:
+	tf.begin_suite("Water surface: flat lake")
+	var chunks := _chunk_with({
+		Vector3i(4, 12, 4): Blocks.SPRING,
+		Vector3i(5, 12, 4): Blocks.SPRING,
+		Vector3i(4, 12, 5): Blocks.SPRING,
+		Vector3i(5, 12, 5): Blocks.SPRING,
+	})
+	var mesh := WaterMesh.build(chunks, Vector2i(0, 0))
+	tf.check(mesh != null, "the lake patch produces a water mesh")
+	if mesh == null:
+		return
+	for vertex: Vector3 in _vertices(mesh, Vector3.UP):
+		tf.check(_near(vertex.y, 13.0), "all sixteen lake top corners stay flat")
+
+func _no_internal_faces(tf: TestFramework) -> void:
+	tf.begin_suite("Water surface: no internal faces")
+	var flow_four := Blocks.FLOW_FIRST + 4 - 1
+	var chunks := _chunk_with({
+		Vector3i(4, 10, 4): Blocks.SPRING,
+		Vector3i(5, 10, 4): flow_four,
+	})
+	var mesh := WaterMesh.build(chunks, Vector2i(0, 0))
+	tf.check(mesh != null, "the two-cell mesh is built")
+	if mesh == null:
+		return
+	var vertices := _vertices(mesh)
+	tf.equal(vertices.size() / 3, 20,
+		"no face is drawn between the two water cells (expected 20 triangles, got %d)" % (vertices.size() / 3))
+
+func _chunk_border_corners(tf: TestFramework) -> void:
+	tf.begin_suite("Water surface: chunk border corners")
+	var chunks := _chunk_with({Vector3i(0, 6, 0): Blocks.SPRING})
+	chunks[Vector2i.LEFT] = Chunk.new(Vector2i(-1, 0))
+	chunks[Vector2i.DOWN] = Chunk.new(Vector2i(0, -1))
+	chunks[Vector2i(-1, -1)] = Chunk.new(Vector2i(-1, -1))
+	chunks[Vector2i.LEFT].set_block(Vector3i(15, 6, 0), Blocks.SPRING)
+	chunks[Vector2i.DOWN].set_block(Vector3i(0, 6, 15), Blocks.SPRING)
+	chunks[Vector2i(-1, -1)].set_block(Vector3i(15, 6, 15), Blocks.SPRING)
+	var mesh := WaterMesh.build(chunks, Vector2i(0, 0))
+	tf.check(mesh != null, "the corner chunk produces a water mesh")
+	if mesh == null:
+		return
+	# The four springs meet diagonally at the chunk corner. Their shared corner
+	# must stay full height like the rest of the lake, not fall back to air.
+	var full_corners := 0
+	for vertex: Vector3 in _vertices(mesh, Vector3.UP):
+		if absf(vertex.x) < EPS and absf(vertex.z) < EPS and _near(vertex.y, 7.0):
+			full_corners += 1
+	tf.check(full_corners >= 1, "the diagonal chunk corner keeps a full-height corner")
