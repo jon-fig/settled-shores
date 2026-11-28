@@ -209,6 +209,7 @@ func _register_commands() -> void:
 	registry.register("biome_map", "biome_map", "Export the cached generation map to user://biome_map.svg", 0, 0, _cmd_biome_map)
 	registry.register("seed", "seed", "Show the world seed", 0, 0, _cmd_seed)
 	registry.register("edit_stats", "edit_stats", "Show recent block-edit timings", 0, 0, _cmd_edit_stats)
+	registry.register("profile", "profile [on|off|reset|report]", "Control the opt-in main-thread performance profiler", 0, 1, _cmd_profile)
 	registry.register("viewmodel", "viewmodel on|off", "Show or hide the first-person arm", 1, 1, _cmd_viewmodel)
 	registry.register("npcs", "npcs", "List active villagers and their states", 0, 0, _cmd_npcs)
 	registry.register("npc_info", "npc_info ID", "Inspect one villager (e.g. vlg_1)", 1, 1, _cmd_npc_info)
@@ -764,6 +765,33 @@ func _cmd_water_stats(_args: PackedStringArray) -> String:
 		world.water.pending.size(), world.water.processed, world.water.budget, world.water.interval,
 		int(mesh["chunks"]), int(mesh["triangles"]),
 	]
+
+## Enables, inspects or clears the world's aggregated profiling counters. The
+## report lists per-section averages, worst cases, live queue gauges and a
+## bounded log of frames or operations above the spike threshold.
+func _cmd_profile(args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	var action := "report"
+	if not args.is_empty():
+		action = String(args[0]).to_lower()
+	match action:
+		"on":
+			world.profiler.set_enabled(true)
+			return "Profiling on (spike threshold %.1f ms). Use `profile` to read the report." % PerfProfiler.SPIKE_MS
+		"off":
+			var text := world.profiler.report()
+			world.profiler.set_enabled(false)
+			return text + "\nProfiling off."
+		"reset":
+			var was_enabled := world.profiler.enabled
+			world.profiler.reset()
+			return "Profiling counters cleared." if was_enabled else "Profiling counters cleared (profiling is off)."
+		"report", "":
+			return world.profiler.report()
+		_:
+			return "Error: usage: profile [on|off|reset|report]"
 
 func _cmd_water_cell(args: PackedStringArray) -> String:
 	var world := _world()

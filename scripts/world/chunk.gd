@@ -12,6 +12,9 @@ var blocks: PackedByteArray
 var modified := false
 
 var _non_air_count := 0
+## Number of water cells (source or flowing), maintained on every write so the
+## water mesher and the world can skip water-free chunks in constant time.
+var _water_count := 0
 ## Highest Y that contains a non-air block (-1 for an empty chunk). The mesher
 ## stops scanning above this, which skips most of the 64-block column.
 var _max_non_air_y := -1
@@ -38,6 +41,9 @@ func set_block(local: Vector3i, block_id: int) -> bool:
 		_non_air_count += 1
 	elif block_id == Blocks.AIR:
 		_non_air_count -= 1
+	var was_water := Blocks.is_water(previous)
+	if was_water != Blocks.is_water(block_id):
+		_water_count += -1 if was_water else 1
 	blocks[index] = block_id
 	if block_id != Blocks.AIR:
 		_max_non_air_y = maxi(_max_non_air_y, local.y)
@@ -60,10 +66,14 @@ func replace_all(data: PackedByteArray) -> bool:
 ## Recounts non-air blocks after a bulk payload swap.
 func recount() -> void:
 	var count := 0
+	var water := 0
 	for value: int in blocks:
 		if value != Blocks.AIR:
 			count += 1
+		if Blocks.is_water(value):
+			water += 1
 	_non_air_count = count
+	_water_count = water
 	_max_non_air_y = -1
 	for y in range(WorldConfig.WORLD_HEIGHT - 1, -1, -1):
 		var layer := y * WorldConfig.CHUNK_SIZE * WorldConfig.CHUNK_SIZE
@@ -87,6 +97,12 @@ func _refresh_max_y() -> void:
 
 func get_non_air_count() -> int:
 	return _non_air_count
+
+func get_water_count() -> int:
+	return _water_count
+
+func has_water() -> bool:
+	return _water_count > 0
 
 func is_empty() -> bool:
 	return _non_air_count == 0

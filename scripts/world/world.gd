@@ -62,11 +62,23 @@ var _prep_total := 0
 var _prep_revision := 0
 var _preparing := false
 
+## Opt-in main-thread timings (`profile on` in the developer console). Declared
+## before `water` so it exists when the simulation is configured.
+var profiler := PerfProfiler.new()
+
 var water := WaterSimulation.new()
 
 func _physics_process(delta: float) -> void:
 	if not _preparing and not simulation_paused:
-		water.advance(delta)
+		if profiler.enabled:
+			var started := Time.get_ticks_usec()
+			var ticked := water.advance(delta)
+			if ticked:
+				profiler.record("water_tick", Time.get_ticks_usec() - started)
+				profiler.add_count("water_cells", water.processed)
+			profiler.set_gauge("water_pending", water.pending_count())
+		else:
+			water.advance(delta)
 
 func contains_water(point: Vector3) -> bool:
 	var cell := Vector3i(floori(point.x), floori(point.y), floori(point.z))
@@ -797,10 +809,14 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 	for chunk_pos: Vector2i in water_dirty:
 		if not dirty.has(chunk_pos) and chunk_nodes.has(chunk_pos):
 			chunk_nodes[chunk_pos].water_instance.mesh = WaterMesh.build(chunks, chunk_pos)
+	var edit_elapsed_us := Time.get_ticks_usec() - edit_started_us
 	edit_profiler.record(
-		Time.get_ticks_usec() - edit_started_us, mesh_us, collision_us, mesh_chunks,
+		edit_elapsed_us, mesh_us, collision_us, mesh_chunks,
 		vegetation_us, mesh_build_us, mesh_assign_us
 	)
+	if profiler.enabled:
+		profiler.record("edit", edit_elapsed_us)
+		profiler.set_gauge("dirty_chunks", dirty.size() + water_dirty.size())
 
 	for position: Vector3i in changed_positions:
 		water.changed(position)
@@ -863,9 +879,15 @@ func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false) -> Diction
 		}
 	var started_us := Time.get_ticks_usec()
 	node.water_instance.mesh = WaterMesh.build(chunks, chunk_pos)
+	var water_us := Time.get_ticks_usec() - started_us
 	var geometry := ChunkMesher.build_chunk_geometry(chunks, chunk_pos, false, _ao)
 	var mesh_build_us := Time.get_ticks_usec() - started_us
 	var timings := node.set_geometry(geometry["mesh"], _material, geometry["faces"])
+	if profiler.enabled:
+		profiler.record("water_mesh", water_us)
+		profiler.record("terrain_mesh", maxi(0, mesh_build_us - water_us))
+		profiler.record("collision", int(timings["collision_us"]))
+		profiler.record("chunk_rebuild", Time.get_ticks_usec() - started_us)
 	var mesh_assign_us := int(timings["mesh_us"])
 	timings["mesh_us"] = mesh_build_us + mesh_assign_us
 	timings["mesh_build_us"] = mesh_build_us
@@ -914,10 +936,14 @@ func step_preparation(budget_ms := 4.0) -> Dictionary:
 		return _preparation_state()
 	var budget_us := maxi(0, int(maxf(0.0, budget_ms) * 1000.0))
 	var started := Time.get_ticks_usec()
+	var chunk_started := 0
 	while _prep_index < _prep_total:
 		var chunk_pos: Vector2i = _prep_queue[_prep_index]
 		_prep_index += 1
+		chunk_started = Time.get_ticks_usec()
 		_rebuild_chunk(chunk_pos, true)
+		if profiler.enabled:
+			profiler.record("preparation", Time.get_ticks_usec() - chunk_started)
 		if Time.get_ticks_usec() - started >= budget_us:
 			break
 	if _prep_index >= _prep_total:
