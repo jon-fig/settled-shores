@@ -576,6 +576,11 @@ func _swimming_state(tf: TestFramework) -> void:
 		model.animate(1.0 / 60.0, true, 1.8, "", 0.0, false, true)
 	tf.check(model._swim_weight > 0.9, "the swim pose blends in while swimming")
 	tf.check(model.position.y < -0.30, "the swimming model is visually submerged below its navigation body")
+	tf.check(model.transform.basis.get_euler().x < -0.3,
+		"the swimming root pitches forward into the water (%.2f rad)" % model.transform.basis.get_euler().x)
+	var head_y: float = model._head.global_position.y
+	tf.check(head_y < 8.6,
+		"the head stays near the surface instead of hovering above the lake (%.2f)" % head_y)
 	var arm_first: float = model._arm_left.rotation.x
 	var leg_first: float = model._leg_left.rotation.x
 	var arm_low := arm_first
