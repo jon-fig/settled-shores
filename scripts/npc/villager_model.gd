@@ -153,7 +153,7 @@ func blend_sleep_pose(delta: float, pose: Transform3D, active: bool) -> void:
 	_name_label.visible = _sleep_weight < 0.5
 	_shadow.visible = _sleep_weight < 0.1
 
-func animate(delta: float, moving: bool, speed: float, activity := "", look_pitch := 0.0, grounded := true) -> void:
+func animate(delta: float, moving: bool, speed: float, activity := "", look_pitch := 0.0, grounded := true, swimming := false) -> void:
 	_idle_time += delta
 	if _sleep_indicator.visible:
 		# A restrained pulse keeps the billboard above the reclining head without
@@ -241,6 +241,23 @@ func animate(delta: float, moving: bool, speed: float, activity := "", look_pitc
 				_arm_left.rotation.x = 0.24
 				_arm_right.rotation.x = 0.24
 				_head.rotation.x = -0.16
+	if swimming:
+		# Simple original swimming pose: body pitched forward, arms sweeping and
+		# legs kicking. It reuses the existing rigid pivots and needs no new rig.
+		_shadow.visible = false
+		_torso.position.y = 0.70 + sin(_idle_time * 2.4) * 0.02
+		_head.position.y = NECK_HEIGHT - 0.14
+		_arm_left.position.y = SHOULDER_HEIGHT - 0.14
+		_arm_right.position.y = SHOULDER_HEIGHT - 0.14
+		_torso.rotation = Vector3(0.34, -sin(_idle_time * 2.0) * 0.05, 0)
+		_head.rotation = Vector3(-0.26, 0, 0)
+		var kick := sin(_idle_time * 5.0)
+		_leg_left.rotation.x = 0.35 + kick * 0.28
+		_leg_right.rotation.x = 0.35 - kick * 0.28
+		_leg_left.rotation.z = -0.06
+		_leg_right.rotation.z = 0.06
+		_arm_left.rotation = Vector3(-0.95 + kick * 0.42, 0, -0.34)
+		_arm_right.rotation = Vector3(-0.95 - kick * 0.42, 0, 0.34)
 	var rise := (float(_look.get("height", 1.0)) - 1.0) * 0.6
 	_head.position.y += rise
 	_arm_left.position.y += rise * 0.6

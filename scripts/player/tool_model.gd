@@ -3,7 +3,8 @@ extends MeshInstance3D
 const SHEET: Texture2D = preload("res://assets/items/family.svg")
 const CELLS := ["stone_pickaxe", "stone_axe", "food", "water", "empty_flask",
 	"stone", "log", "plank", "stick", "dirt", "leaves", "cobblestone",
-	"sand", "gravel", "crafting_table", "bed"]
+	"sand", "gravel", "crafting_table", "bed",
+	"bucket_empty", "bucket_water", "boat"]
 const CONSUMABLE_CELLS := {"food": true, "water": true, "empty_flask": true}
 const PIXEL := 0.036
 static var _icons: Dictionary = {}

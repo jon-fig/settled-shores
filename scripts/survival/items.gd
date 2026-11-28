@@ -13,6 +13,11 @@ const DEFINITIONS := {
 	"food": {"name": "Wild berries", "category": "food", "stack": 12, "recovery": 45.0},
 	"water": {"name": "Full water flask", "category": "drink", "stack": 1, "recovery": 55.0},
 	"empty_flask": {"name": "Empty water flask", "category": "container", "stack": 1},
+	# Both bucket states use the same original wooden icon family. They are
+	# deliberately non-stackable so a water bucket cannot duplicate source cells.
+	"bucket_empty": {"name": "Empty bucket", "category": "bucket", "stack": 1},
+	"bucket_water": {"name": "Water bucket", "category": "bucket", "stack": 1},
+	"boat": {"name": "Wooden boat", "category": "boat", "stack": 1},
 	# Kept so older inventories and placed legacy tables still load. It is no
 	# longer craftable and tables no longer unlock recipes.
 	"crafting_table": {"name": "Crafting table (legacy)", "category": "station", "stack": 8, "block": Blocks.CRAFTING_TABLE},
@@ -57,8 +62,12 @@ static func description(id: String) -> String:
 			return "Restores hunger. Use from the bag or right-click with it selected."
 		"drink":
 			return "Restores hydration and returns an empty flask."
-		"container":
-			return "Refill this flask beside a reachable water source."
+		"bucket":
+			if id == "bucket_water":
+				return "Right-click a clear cell to pour a water source."
+			return "Right-click a full water source to fill this bucket."
+		"boat":
+			return "Right-click water to place. Aim at it and press E to board, or hold left click to recover it."
 	if item.has("block"):
 		return "Select its hotbar slot and right-click to place."
 	return "Ingredient for crafting."

@@ -31,6 +31,8 @@ const FLOWER_CHANCE := 0.022
 const BUSH_CHANCE := 0.010
 
 ## 3 adds actor inventories, needs, task checkpoints and simulation time.
+## Boat entities and the player-boat attachment are additive optional fields, so
+## the format stays at 4 and every existing save still loads unchanged.
 const SAVE_VERSION := 4
 const SAVE_PATH := "user://saves/world_save.json"
 

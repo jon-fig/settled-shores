@@ -204,6 +204,8 @@ func _register_commands() -> void:
 	registry.register("water_info", "water_info", "Water at player feet", 0, 0, _cmd_water_info)
 	registry.register("water_stats", "water_stats", "Water queue workload", 0, 0, _cmd_water_stats)
 	registry.register("water_source", "water_source X Y Z [remove]", "Create or remove a source", 3, 4, _cmd_water_source)
+	registry.register("water_cell", "water_cell X Y Z", "Inspect one water cell", 3, 3, _cmd_water_cell)
+	registry.register("boats", "boats", "List placed boats and occupancy", 0, 0, _cmd_boats)
 	registry.register("biome_map", "biome_map", "Export the cached generation map to user://biome_map.svg", 0, 0, _cmd_biome_map)
 	registry.register("seed", "seed", "Show the world seed", 0, 0, _cmd_seed)
 	registry.register("edit_stats", "edit_stats", "Show recent block-edit timings", 0, 0, _cmd_edit_stats)
@@ -757,7 +759,43 @@ func _cmd_water_stats(_args: PackedStringArray) -> String:
 	var world := _world()
 	if world == null:
 		return NO_SESSION
-	return "Pending=%d processed=%d budget=%d interval=%.2fs" % [world.water.pending.size(), world.water.processed, world.water.budget, world.water.interval]
+	var mesh := world.water_mesh_stats()
+	return "Pending=%d processed=%d budget=%d interval=%.2fs water_chunks=%d water_triangles=%d" % [
+		world.water.pending.size(), world.water.processed, world.water.budget, world.water.interval,
+		int(mesh["chunks"]), int(mesh["triangles"]),
+	]
+
+func _cmd_water_cell(args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	for i in range(3):
+		if not args[i].is_valid_int():
+			return "Coordinates must be integers."
+	var cell := Vector3i(int(args[0]), int(args[1]), int(args[2]))
+	var id := world.get_block(cell)
+	if not world.is_inside(cell):
+		return "Cell is outside the world."
+	return "Cell %s block=%d %s water=%s level=%d surface=%.3f" % [
+		str(cell), id, Blocks.get_display_name(id), Blocks.is_water(id),
+		Blocks.water_level(id), float(cell.y) + WaterMesh.height(id) if Blocks.is_water(id) else 0.0,
+	]
+
+func _cmd_boats(_args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	if world.boats.is_empty():
+		return "No boats are placed."
+	var lines: Array[String] = ["Boats (%d):" % world.boats.size()]
+	for boat: Boat in world.boats:
+		if not is_instance_valid(boat):
+			continue
+		lines.append("  %s pos=(%.1f, %.1f, %.1f) heading=%.2f occupied=%s" % [
+			boat.boat_id, boat.global_position.x, boat.global_position.y, boat.global_position.z,
+			boat.heading, str(boat.occupied_by != null),
+		])
+	return "\n".join(lines)
 
 func _cmd_water_source(args: PackedStringArray) -> String:
 	var world := _world()

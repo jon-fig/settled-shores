@@ -41,6 +41,8 @@ var terrain_placement_mode := false
 var flying := false
 var swimming := false
 var head_submerged := false
+## Non-null while the player is seated in a placed boat.
+var boat: Boat = null
 @export var swim_speed := 3.0
 @export var swim_vertical_speed := 3.5
 var _water_tint: ColorRect
@@ -211,6 +213,13 @@ func _look(relative: Vector2) -> void:
 	camera.rotation.x = _pitch
 
 func _physics_process(delta: float) -> void:
+	if boat != null:
+		if not is_instance_valid(boat) or not is_instance_valid(world):
+			boat = null
+			$Collision.set_deferred("disabled", false)
+		else:
+			_drive_boat(delta)
+			return
 	if world != null:
 		swimming = world.contains_water(global_position + Vector3.UP * (0.65 if swimming else 0.85))
 		head_submerged = world.contains_water(camera.global_position)
@@ -263,6 +272,71 @@ func _physics_process(delta: float) -> void:
 
 func is_sleeping() -> bool:
 	return sleeping_bed != BedSites.NONE
+
+# ---------------------------------------------------------------------------
+# Boats
+# ---------------------------------------------------------------------------
+
+func is_in_boat() -> bool:
+	return boat != null and is_instance_valid(boat)
+
+## Seats the player in an unoccupied boat. The capsule is disabled so the player
+## rides the boat instead of fighting its hull with physics.
+func board_boat(target: Boat) -> String:
+	if world == null or target == null or not is_instance_valid(target):
+		return "There is no boat to board."
+	if boat != null:
+		return "Step off the current boat first."
+	if target.world != world:
+		return "That boat belongs to another world."
+	if not target.can_board():
+		return "That boat is already occupied."
+	if target.global_position.distance_to(global_position) > 3.4:
+		return "Move closer to the boat."
+	wake()
+	target.occupied_by = self
+	boat = target
+	resting_on_ground = false
+	building_tool.cancel_harvest()
+	building_tool.hide_target()
+	$Collision.set_deferred("disabled", true)
+	global_position = target.seat_position()
+	velocity = Vector3.ZERO
+	swimming = false
+	return ""
+
+## Steps out at the first safe land position, or into the water beside the boat
+## when every bank is blocked. The boat stays afloat and is recoverable.
+func leave_boat() -> String:
+	if boat == null or not is_instance_valid(boat):
+		boat = null
+		$Collision.set_deferred("disabled", false)
+		return "You are not in a boat."
+	var spot := Boat.find_dismount(world, boat.global_position, boat.heading, get_body_size())
+	if not bool(spot["ok"]):
+		return String(spot["error"])
+	var current := boat
+	current.occupied_by = null
+	boat = null
+	$Collision.set_deferred("disabled", false)
+	global_position = spot["position"]
+	velocity = Vector3.ZERO
+	resting_on_ground = false
+	return ""
+
+func _drive_boat(delta: float) -> void:
+	var throttle := 0.0
+	var steer := 0.0
+	if is_controlling() and not is_sleeping():
+		throttle = float(Input.is_action_pressed("move_forward")) - float(Input.is_action_pressed("move_back"))
+		# Positive steer turns right; matching the boat's yaw convention.
+		steer = float(Input.is_action_pressed("move_left")) - float(Input.is_action_pressed("move_right"))
+	boat.drive(delta, throttle, steer)
+	global_position = boat.seat_position()
+	velocity = Vector3.ZERO
+	swimming = false
+	head_submerged = world.contains_water(camera.global_position)
+	_water_tint.visible = head_submerged
 
 ## Called once with the minutes actually advanced by the session clock.
 func advance_needs(minutes: float) -> void:

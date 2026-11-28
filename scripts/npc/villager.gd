@@ -26,6 +26,8 @@ const STATE_BLOCKED := 3
 const STATE_NAMES := ["idle", "wandering", "interacting", "blocked"]
 
 const SPEED := 2.4
+const SWIM_SPEED := 1.8
+const BUOYANCY := 8.0
 const TURN_SPEED := 12.0
 const GRAVITY := 24.0
 const STEP_JUMP_VELOCITY := 8.0
@@ -50,6 +52,8 @@ var _path_budget := VoxelNavigation.DEFAULT_MAX_NODES
 var inbox := PerceptionInbox.new()
 
 var state := STATE_IDLE
+## True while the body is in a water column; drives buoyancy and swim pacing.
+var swimming := false
 var destination := Vector3i.ZERO
 var path: Array[Vector3i] = []
 var last_failure := ""
@@ -310,7 +314,13 @@ func _physics_process(delta: float) -> void:
 		if tasks.current.is_empty() and controller != null:
 			controller.update(self, delta)
 
-	if not is_on_floor():
+	# Buoyancy replaces gravity while in water. The target keeps the feet on the
+	# local surface, so a villager cannot sink or be launched out of a lake.
+	var surface := _water_surface()
+	swimming = surface > -INF and global_position.y <= surface + 0.9
+	if swimming:
+		velocity.y = move_toward(velocity.y, (surface + 0.02 - global_position.y) * BUOYANCY, 20.0 * delta)
+	elif not is_on_floor():
 		velocity.y -= GRAVITY * delta
 
 	if state == STATE_WANDERING:
@@ -320,6 +330,7 @@ func _physics_process(delta: float) -> void:
 		velocity.z = move_toward(velocity.z, 0.0, SPEED * 10.0 * delta)
 
 	move_and_slide()
+	_update_sleep_pose(delta)
 
 	if state == STATE_WANDERING:
 		_tick_stuck(delta)
@@ -363,13 +374,14 @@ func _tick_walk(delta: float) -> void:
 	var direction := Vector2(dx / distance, dz / distance)
 	var alignment := _face(direction, delta)
 	# Plant the feet during a reversal, then lengthen the stride into the turn.
-	var pace := SPEED * clampf(alignment * 1.5, 0.0, 1.0)
+	var swim_pace := SWIM_SPEED if swimming else SPEED
+	var pace := swim_pace * clampf(alignment * 1.5, 0.0, 1.0)
 
 	# A one-block rise is climbed with a small hop, matching what the navigation
-	# graph allowed. Headroom was validated by is_walkable().
+	# graph allowed. A swimmer also hops out onto a one-block bank.
 	if (
 		float(target.y) > global_position.y + 0.2
-		and is_on_floor()
+		and (is_on_floor() or swimming)
 		and distance < 1.15
 		and pace > 0.1
 	):
@@ -377,6 +389,21 @@ func _tick_walk(delta: float) -> void:
 
 	velocity.x = direction.x * pace
 	velocity.z = direction.y * pace
+
+## Water surface under the feet, or -INF when the villager is not in water.
+## Only a three-cell downward window is probed, so this stays cheap.
+func _water_surface() -> float:
+	if world == null:
+		return -INF
+	var cell := get_cell()
+	for probe in range(0, 3):
+		var search := cell - Vector3i(0, probe, 0)
+		var id := world.get_block(search)
+		if Blocks.is_water(id):
+			return float(search.y) + WaterMesh.height(id)
+		if Blocks.is_solid(id):
+			return -INF
+	return -INF
 
 func _tick_stuck(delta: float) -> void:
 	_stuck_time += delta
@@ -472,19 +499,25 @@ func _process(delta: float) -> void:
 			var offset := target - (get_world_position() + Vector3.UP * 1.40)
 			pitch = clampf(atan2(offset.y, Vector2(offset.x, offset.z).length()), -0.52, 0.48)
 		model.show_tool(survival.inventory.equipped if activity in ["wood", "stone"] else "")
-		model.animate(delta, state == STATE_WANDERING and horizontal_speed > 0.15, horizontal_speed, activity, pitch, is_on_floor())
-		var bed := tasks.rest.reserved
-		var lying := tasks.rest.pose_active() and world.beds.owner(bed) == self
-		var pose := Transform3D.IDENTITY
-		if lying:
-			var facing: int = world.beds.entries[bed].facing
-			var heading := Basis(Vector3.UP, facing * PI * 0.5)
-			# A slight incline lets the heels and torso meet the quilt while
-			# the deeper head rests on the pillow at the anchor end.
-			var feet := VoxelNavigation.center_of(bed) + heading.z * 1.20 + Vector3.UP * (BedSites.HEIGHT + 0.126)
-			var basis := heading * Basis(Vector3.UP, PI) * Basis(Vector3.RIGHT, PI * 0.5 - 0.05)
-			pose = global_transform.affine_inverse() * Transform3D(basis, feet)
-		model.blend_sleep_pose(delta, pose, lying)
+		model.animate(delta, state == STATE_WANDERING and horizontal_speed > 0.15, horizontal_speed, activity, pitch, is_on_floor(), swimming)
+
+## The lie-down blend follows simulation ticks, not render frames, so it is
+## deterministic in headless runs and cannot lag behind physics catch-up.
+func _update_sleep_pose(delta: float) -> void:
+	if world == null or model == null:
+		return
+	var bed := tasks.rest.reserved
+	var lying := tasks.rest.pose_active() and world.beds.owner(bed) == self
+	var pose := Transform3D.IDENTITY
+	if lying:
+		var facing: int = world.beds.entries[bed].facing
+		var heading := Basis(Vector3.UP, facing * PI * 0.5)
+		# A slight incline lets the heels and torso meet the quilt while
+		# the deeper head rests on the pillow at the anchor end.
+		var feet := VoxelNavigation.center_of(bed) + heading.z * 1.20 + Vector3.UP * (BedSites.HEIGHT + 0.126)
+		var basis := heading * Basis(Vector3.UP, PI) * Basis(Vector3.RIGHT, PI * 0.5 - 0.05)
+		pose = global_transform.affine_inverse() * Transform3D(basis, feet)
+	model.blend_sleep_pose(delta, pose, lying)
 
 # ---------------------------------------------------------------------------
 # Diagnostics / persistence
@@ -503,6 +536,8 @@ func get_debug_info() -> Dictionary:
 		"replans": replan_count,
 		"stalled_intervals": _stuck_strikes,
 		"last_failure": last_failure,
+		"swimming": swimming,
+		"movement": "swim" if swimming else "walk",
 		"rest_decision": rest_decision,
 		"controller": controller.controller_id() if controller != null else "none",
 		"rest": tasks.rest_context(self) if world != null else {},

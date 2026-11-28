@@ -541,6 +541,7 @@ func save_world() -> String:
 	if world.is_preparing():
 		return "the world is still preparing"
 	var payload := world.to_save_data(player.global_position, player.get_look_angles(), player.survival, player.survival_mode, player.crouched)
+	payload.player.aboard_boat = player.boat.boat_id if player.is_in_boat() else ""
 	if npc_manager != null:
 		payload["npcs"] = npc_manager.to_save_array()
 	var error := SaveManager.write_payload(payload, save_path)
@@ -585,6 +586,15 @@ func _restore_actors(data: Dictionary) -> void:
 	if not resolved.ok:
 		resolved = PlayerSafety.find_safe_position(world, world.spawn_position, player.get_body_size())
 	player.apply_saved_transform(resolved.get("position", world.spawn_position), entry.get("look", [0.0, 0.0]))
+	# A save made while rowing restores the boat first and re-seats the player.
+	# If the boat is missing or occupied, the normal safe position above stands.
+	var attachment := String(entry.get("aboard_boat", ""))
+	if attachment != "":
+		var saved_boat := world.get_boat(attachment)
+		if saved_boat != null and saved_boat.can_board():
+			player.global_position = saved_boat.global_position
+			if player.board_boat(saved_boat) == "":
+				player.apply_saved_transform(saved_boat.seat_position(), entry.get("look", [0.0, 0.0]))
 	player.building_tool.cancel_harvest()
 	hud.clear_notifications()
 	hud.bind(world, player, player.building_tool)
@@ -795,6 +805,13 @@ func _process(delta: float) -> void:
 	if player.is_sleeping():
 		hud.set_interaction_prompt("")
 		return
+	if player.is_in_boat():
+		hud.set_interaction_prompt("E — Step off boat")
+		return
+	var camera := player.get_camera()
+	if world.aimed_boat(camera.global_position, -camera.global_basis.z, INTERACT_RANGE) != null:
+		hud.set_interaction_prompt("E — Board boat")
+		return
 	if player.aimed_sleeping_place(INTERACT_RANGE) != BedSites.NONE:
 		hud.set_interaction_prompt("E — Sleep in bed")
 		return
@@ -850,6 +867,18 @@ func _try_interact() -> void:
 		return
 	if player.is_sleeping():
 		player.wake()
+		return
+	if player.is_in_boat():
+		var exit_error := player.leave_boat()
+		if exit_error != "":
+			hud.show_message(exit_error)
+		return
+	var camera := player.get_camera()
+	var boat := world.aimed_boat(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
+	if boat != null:
+		var board_error := player.board_boat(boat)
+		if board_error != "":
+			hud.show_message(board_error)
 		return
 	var bed := player.aimed_sleeping_place(INTERACT_RANGE)
 	if bed != BedSites.NONE:

@@ -22,10 +22,11 @@ The HUD shows the three survival reserves, selected item and world time. The inv
 
 ## Features
 
-- Seeded, versioned terrain with hills, trees, ponds, shorelines, vegetation and exposed resources.
+- Seeded, versioned terrain with hills, trees, ponds, supported natural shorelines, sandy lake banks, vegetation and exposed resources.
 - Block editing, a wooden shelter template, block pickups and a 24 slot player inventory with an eight slot hotbar.
 - Direct inventory crafting, equipment, timed gathering and food, water and energy reserves.
 - Placeable beds with collision, persistence and simulated-time energy recovery. Villagers reserve beds or rest on the ground when needed, show animated `Zzz` while bed sleeping, and keep daily routine offsets.
+- Wading and swimming villagers, water-aware weighted navigation, refillable flasks from source or flowing water, craftable buckets and player-rowed boats with original models, paddle animation and persistence.
 - Deterministic villager controllers, bounded voxel pathfinding, resource searches, work and survival priorities.
 - Optional per-villager LLM controllers using Groq, NVIDIA NIM or a mock provider, with validated high-level actions, bounded observations and deterministic fallback.
 - Unified speech events with local hearing, bounded perception inboxes, conversation records, camera-facing speech bubbles and **T**-key player chat.
@@ -55,7 +56,7 @@ On Windows, use the full path to `Godot_v4.7.2-stable_win64.exe` if it is not on
 | I | Inventory, crafting and grounded rest |
 | Left click / right click | Harvest / use or place selected item in survival |
 | 1–8 / wheel | Select a hotbar slot |
-| E | Interact with an aimed bed or nearby villager |
+| E | Sleep, board or leave a boat, talk to a villager |
 | T | Open player chat (Enter sends, Esc cancels) |
 | Esc | Wake, close a menu or pause |
 | F5 / F9 | Save / reload the world |

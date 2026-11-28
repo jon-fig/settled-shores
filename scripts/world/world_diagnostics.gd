@@ -203,7 +203,9 @@ static func _find_reachable_stand(world: VoxelWorld, target: Vector3i, reachable
 		for dir: Vector2i in VoxelNavigation.DIRS_4:
 			for dy: int in [0, 1, -1, 2, -2]:
 				var stand := target - Vector3i(dir.x, 0, dir.y) * distance + Vector3i(0, -dy, 0)
-				if not reachable.has(stand):
+				# Reachable cells include swimming nodes; an interaction position
+				# must still be a real standing cell on solid ground.
+				if not reachable.has(stand) or not world.is_walkable(stand):
 					continue
 				var eye := VoxelNavigation.center_of(stand) + Vector3.UP * 1.35
 				if HarvestAction.can_reach(world, eye, target):

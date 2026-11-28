@@ -16,9 +16,15 @@ extends RefCounted
 ##   - four cardinal directions (no corner cutting through diagonal gaps);
 ##   - one-block step up;
 ##   - drops of up to [constant MAX_DROP] blocks, but only through open air;
+##   - water surfaces are traversable with weighted costs (wading 1.5,
+##     swimming 3.0), so villagers prefer dry land but can cross lakes;
 ##   - paths never leave the world bounds.
 
 const DEFAULT_MAX_NODES := 1500
+const WADE_COST := 1.5
+const SWIM_COST := 3.0
+const WATER_ENTRY_COST := 0.5
+const WATER_EXIT_COST := 1.2
 const MAX_STEP_UP := 1
 const MAX_DROP := 3
 const SNAP_RADIUS := 2
@@ -36,17 +42,44 @@ static func center_of(cell: Vector3i) -> Vector3:
 static func is_standable(world: VoxelWorld, cell: Vector3i) -> bool:
 	return world != null and world.is_walkable(cell)
 
+## A cell an NPC can occupy while in water: the feet cell is air (or a
+## decoration) directly above the topmost water block, with headroom above.
+static func is_water_node(world: VoxelWorld, cell: Vector3i) -> bool:
+	if world == null or not world.is_inside(cell) or not world.is_inside(cell + Vector3i.UP):
+		return false
+	if not Blocks.is_passable(world.get_block(cell)) or not Blocks.is_passable(world.get_block(cell + Vector3i.UP)):
+		return false
+	return Blocks.is_water(world.get_block(cell + Vector3i.DOWN))
+
+## Number of connected water blocks directly under a water node (1..3).
+static func water_depth(world: VoxelWorld, cell: Vector3i) -> int:
+	var depth := 0
+	for step in range(1, 4):
+		if Blocks.is_water(world.get_block(cell - Vector3i(0, step, 0))):
+			depth += 1
+		else:
+			break
+	return depth
+
+## Weighted traversal cost for a water node. Shallow water is waded.
+static func water_cost(world: VoxelWorld, cell: Vector3i) -> float:
+	return WADE_COST if water_depth(world, cell) <= 2 else SWIM_COST
+
+static func is_traversable(world: VoxelWorld, cell: Vector3i, allow_water := true) -> bool:
+	return is_standable(world, cell) or (allow_water and is_water_node(world, cell))
+
 ## Nearest walkable cell around [param cell], preferring the same height and the
 ## closest horizontal offset. Returns {ok, cell}.
 static func snap_to_walkable(
 	world: VoxelWorld,
 	cell: Vector3i,
 	radius := SNAP_RADIUS,
-	vertical := SNAP_VERTICAL
+	vertical := SNAP_VERTICAL,
+	allow_water := true
 ) -> Dictionary:
 	if world == null:
 		return {"ok": false, "cell": cell}
-	if world.is_walkable(cell):
+	if world.is_walkable(cell) or (allow_water and is_water_node(world, cell)):
 		return {"ok": true, "cell": cell}
 
 	var best_score := INF
@@ -56,7 +89,7 @@ static func snap_to_walkable(
 		for dz in range(-radius, radius + 1):
 			for dx in range(-radius, radius + 1):
 				var candidate := cell + Vector3i(dx, dy, dz)
-				if not world.is_walkable(candidate):
+				if not (world.is_walkable(candidate) or (allow_water and is_water_node(world, candidate))):
 					continue
 				var score := float(dx * dx + dz * dz) + float(dy * dy) * 2.0
 				if score < best_score:
@@ -79,12 +112,14 @@ static func find_path(
 	if world == null:
 		return _failure("no world is loaded", start_cell, goal_cell, 0, false)
 
-	var start_snap := snap_to_walkable(world, start_cell)
+	# A swimmer can replan from the water surface, but destinations stay on land
+	# so a villager never parks in a lake to finish a task.
+	var start_snap := snap_to_walkable(world, start_cell, SNAP_RADIUS, SNAP_VERTICAL, true)
 	if not bool(start_snap["ok"]):
 		return _failure("start position is not walkable", start_cell, goal_cell, 0, false)
 	var start: Vector3i = start_snap["cell"]
 
-	var goal_snap := snap_to_walkable(world, goal_cell)
+	var goal_snap := snap_to_walkable(world, goal_cell, SNAP_RADIUS, SNAP_VERTICAL, false)
 	if not bool(goal_snap["ok"]):
 		return _failure("destination is not walkable", start, goal_cell, 0, false)
 	var goal: Vector3i = goal_snap["cell"]
@@ -193,8 +228,17 @@ static func neighbours(
 	walkable_cache: Dictionary
 ) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
+	var cell_in_water := is_water_node(world, cell)
 	for dir: Vector2i in DIRS_4:
 		var base := Vector3i(cell.x + dir.x, cell.y, cell.z + dir.y)
+
+		# Water surfaces one step above or below the current feet cell connect
+		# shorelines, lake steps and the ramp out of a one-block bank.
+		for dy: int in [0, 1, -1]:
+			var water_cell := base + Vector3i(0, dy, 0)
+			if is_water_node(world, water_cell):
+				var entry := WATER_EXIT_COST if cell_in_water else WATER_ENTRY_COST
+				result.append({"cell": water_cell, "cost": water_cost(world, water_cell) + entry})
 
 		if _walkable_cached(world, base, walkable_cache):
 			result.append({"cell": base, "cost": 1.0})

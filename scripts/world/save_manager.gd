@@ -136,9 +136,29 @@ static func validate_payload(payload: Dictionary) -> String:
 		var p: Array = payload.spawn
 		if p[0] < 0 or p[0] >= int(payload.chunks_x) * WorldConfig.CHUNK_SIZE or p[2] < 0 or p[2] >= int(payload.chunks_z) * WorldConfig.CHUNK_SIZE or p[1] < 0 or p[1] >= WorldConfig.WORLD_HEIGHT:
 			return "saved spawn outside world"
+	var boat_ids := {}
+	var boats: Variant = payload.get("boats", [])
+	if not boats is Array or (boats as Array).size() > 32:
+		return "invalid saved boats"
+	for entry: Variant in boats:
+		if not entry is Dictionary or not entry.get("id") is String or String(entry.id).strip_edges() == "":
+			return "invalid saved boat entry"
+		var identity := String(entry.id).strip_edges()
+		if boat_ids.has(identity):
+			return "duplicate saved boat"
+		boat_ids[identity] = true
+		if not _valid_vector(entry.get("position"), 3) or not _valid_vector([entry.get("heading")], 1):
+			return "invalid saved boat transform"
+		var at: Array = entry.position
+		if at[0] < 0 or at[0] >= int(payload.chunks_x) * WorldConfig.CHUNK_SIZE or at[2] < 0 or at[2] >= int(payload.chunks_z) * WorldConfig.CHUNK_SIZE or at[1] < 0 or at[1] >= WorldConfig.WORLD_HEIGHT:
+			return "saved boat outside world"
 	var player: Variant = payload.get("player", {})
 	if not player is Dictionary:
 		return "invalid saved player"
+	if player.has("aboard_boat"):
+		var attachment: Variant = player.aboard_boat
+		if not attachment is String or (attachment != "" and not boat_ids.has(attachment)):
+			return "invalid saved boat attachment"
 	if player.has("position") and not _valid_vector(player.position, 3):
 		return "invalid player position"
 	if player.has("look") and not _valid_vector(player.look, 2):

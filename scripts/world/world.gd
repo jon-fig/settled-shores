@@ -44,6 +44,9 @@ var villager_material := StandardMaterial3D.new()
 var edit_profiler := EditProfiler.new()
 var clock := SimulationClock.new()
 var beds := BedSites.new()
+## Placed player boats. Boats move, so they are a small list rather than cells.
+var boats: Array[Boat] = []
+var _next_boat_id := 1
 var simulation_paused := false
 ## Resource blocks explicitly placed by a builder are excluded from NPC jobs.
 ## Player-built harvestable cells. True means placed for free in creative.
@@ -69,6 +72,120 @@ func contains_water(point: Vector3) -> bool:
 	var cell := Vector3i(floori(point.x), floori(point.y), floori(point.z))
 	var id := get_block(cell)
 	return Blocks.is_water(id) and point.y < float(cell.y) + WaterMesh.height(id)
+
+## Surface height of the water block under a point, or -INF when dry.
+func water_surface(point: Vector3) -> float:
+	var cell := Vector3i(floori(point.x), floori(point.y), floori(point.z))
+	for probe in range(0, 4):
+		var search := cell - Vector3i(0, probe, 0)
+		var id := get_block(search)
+		if Blocks.is_water(id):
+			return float(search.y) + WaterMesh.height(id)
+		if Blocks.is_solid(id):
+			return -INF
+	return -INF
+
+# ---------------------------------------------------------------------------
+# Boats
+# ---------------------------------------------------------------------------
+
+## Places a boat item into a validated water cell. Returns false without
+## changing anything when the placement is invalid.
+func place_boat(cell: Vector3i, heading: float) -> bool:
+	var check := Boat.can_place_at(self, cell)
+	if not check["ok"]:
+		return false
+	var water_cell := cell + Vector3i.DOWN
+	var surface := float(water_cell.y) + WaterMesh.height(get_block(water_cell))
+	var origin := Vector3(float(cell.x) + 0.5, surface - Boat.DRAFT, float(cell.z) + 0.5)
+	return spawn_boat_at(origin, heading, "") != null
+
+func spawn_boat_at(origin: Vector3, heading: float, boat_id := "") -> Boat:
+	if not is_inside(Vector3i(floori(origin.x), floori(origin.y), floori(origin.z))):
+		return null
+	var id := boat_id.strip_edges()
+	if id == "" or get_boat(id) != null:
+		id = _allocate_boat_id()
+	var boat := Boat.new()
+	boat.setup(self, id)
+	add_child(boat)
+	boat.position = origin
+	boat.heading = heading
+	boat.rotation.y = heading
+	boats.append(boat)
+	return boat
+
+func _allocate_boat_id() -> String:
+	while get_boat("boat_%d" % _next_boat_id) != null:
+		_next_boat_id += 1
+	var id := "boat_%d" % _next_boat_id
+	_next_boat_id += 1
+	return id
+
+func get_boat(boat_id: String) -> Boat:
+	for boat: Boat in boats:
+		if is_instance_valid(boat) and boat.boat_id == boat_id:
+			return boat
+	return null
+
+## Nearest boat whose hull is within [param radius] horizontally of a cell.
+func boat_near(cell: Vector3i, radius: float) -> Boat:
+	var best: Boat = null
+	var best_distance := radius
+	for boat: Boat in boats:
+		if not is_instance_valid(boat):
+			continue
+		var distance := Vector2(boat.position.x - (float(cell.x) + 0.5), boat.position.z - (float(cell.z) + 0.5)).length()
+		if distance <= best_distance:
+			best_distance = distance
+			best = boat
+	return best
+
+## Boats under the aim ray, nearest first. Used by boarding and recovery.
+func aimed_boat(origin: Vector3, direction: Vector3, reach: float) -> Boat:
+	if boats.is_empty() or direction.length_squared() < 0.000001:
+		return null
+	var end := origin + direction.normalized() * reach
+	var best: Boat = null
+	var best_distance := INF
+	for boat: Boat in boats:
+		if not is_instance_valid(boat):
+			continue
+		var hit: Variant = boat.bounds().intersects_segment(origin, end)
+		if hit == null:
+			continue
+		var distance := origin.distance_to(hit)
+		if distance < best_distance:
+			best_distance = distance
+			best = boat
+	return best
+
+## Removes an unoccupied boat and leaves it as a ground item for recovery.
+## Returns false (and keeps the boat) when it is occupied or there is no room.
+func remove_boat(boat: Boat) -> bool:
+	if boat == null or not is_instance_valid(boat) or boat.occupied_by != null:
+		return false
+	var cell := Vector3i(floori(boat.position.x), floori(boat.position.y), floori(boat.position.z))
+	var landing := drop_landing(cell, "boat")
+	if not drops.has(landing) and drops.size() >= DROP_LIMIT:
+		return false
+	boats.erase(boat)
+	spawn_drop(landing, "boat")
+	if boat.is_inside_tree():
+		boat.queue_free()
+	else:
+		boat.free()
+	return true
+
+func _clear_boats() -> void:
+	for boat: Boat in boats:
+		if boat != null and is_instance_valid(boat):
+			if boat.is_inside_tree():
+				boat.queue_free()
+			else:
+				boat.free()
+	boats.clear()
+	_next_boat_id = 1
 
 func _init() -> void:
 	water.configure(get_block, is_inside, _apply_water_edits)
@@ -427,6 +544,7 @@ func _take_drop(cell: Vector3i, remaining: int) -> bool:
 func clear() -> void:
 	water.clear()
 	_ao_revision += 1
+	_clear_boats()
 	beds.clear()
 	for node: Node in drops.values():
 		_destroy_node(node)
@@ -489,6 +607,22 @@ func is_walkable(world_pos: Vector3i) -> bool:
 	if not Blocks.is_passable(get_block(world_pos)) or not Blocks.is_passable(get_block(world_pos + Vector3i.UP)):
 		return false
 	return Blocks.is_solid(get_block(world_pos + Vector3i.DOWN))
+
+## Lightweight water rendering statistics for the developer console. Counts
+## existing meshes; nothing is rebuilt or scanned per frame.
+func water_mesh_stats() -> Dictionary:
+	var chunks := 0
+	var triangles := 0
+	for chunk_pos: Vector2i in chunk_nodes:
+		var node: ChunkNode = chunk_nodes[chunk_pos]
+		if node == null or node.water_instance == null or node.water_instance.mesh == null:
+			continue
+		chunks += 1
+		var mesh: ArrayMesh = node.water_instance.mesh
+		if mesh.get_surface_count() > 0:
+			var arrays := mesh.surface_get_arrays(0)
+			triangles += (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() / 3
+	return {"chunks": chunks, "triangles": triangles}
 
 func get_world_state() -> Dictionary:
 	var modified := 0
@@ -989,6 +1123,10 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 			paid_resources.append(coords)
 	if not paid_resources.is_empty():
 		payload.paid_resources = paid_resources
+	payload.boats = []
+	for boat: Boat in boats:
+		if is_instance_valid(boat):
+			payload.boats.append(boat.to_save_entry())
 	return payload
 
 ## Validates the payload first, so a rejected save never mutates the world.
@@ -1068,6 +1206,15 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 
 	for location: Vector3i in saved_drops:
 		spawn_drop(location, saved_drops[location][0], saved_drops[location][1])
+	_clear_boats()
+	for entry: Variant in payload.get("boats", []):
+		if not entry is Dictionary:
+			continue
+		var values: Array = entry.get("position", [])
+		if values.size() != 3:
+			continue
+		var origin := Vector3(float(values[0]), float(values[1]), float(values[2]))
+		spawn_boat_at(origin, float(entry.get("heading", 0.0)), String(entry.get("id", "")))
 	for row: Array in payload.get("beds", []):
 		beds.place(self, Vector3i(row[0], row[1], row[2]), int(row[3]))
 	placed_resources = protected_cells

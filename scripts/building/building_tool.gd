@@ -53,6 +53,8 @@ var work := HarvestAction.new()
 var _bed_target := BedSites.NONE
 var _bed_body: StaticBody3D
 var _bed_remaining := 0.0
+var _boat_target: Boat = null
+var _boat_remaining := 0.0
 
 func setup(p_world: VoxelWorld, p_player: Node3D, p_hud: Node = null) -> void:
 	world = p_world
@@ -117,6 +119,8 @@ func _process(_delta: float) -> void:
 
 func _is_active() -> bool:
 	if world == null or player == null or not is_instance_valid(world) or not is_instance_valid(player):
+		return false
+	if player.get("boat") != null:
 		return false
 	return player.has_method("is_controlling") and player.is_controlling() and not player.is_sleeping()
 
@@ -213,6 +217,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed and not player.resting_on_ground:
 				_swing()
+				# Boats follow the bed recovery convention: hold left click on a
+				# boat within reach to recover it as a ground item.
+				var camera: Camera3D = player.get_camera()
+				var aimed := world.aimed_boat(camera.global_position, -camera.global_basis.z, REACH)
+				if aimed != null and aimed.occupied_by == null:
+					_boat_target = aimed
+					_boat_remaining = BED_HARVEST_SECONDS
+					get_viewport().set_input_as_handled()
+					return
 				var hit := _current_target()
 				if hit.has("bed"):
 					cancel_harvest()
@@ -280,6 +293,40 @@ func _use_active_item() -> void:
 	var error := ""
 	var message := ""
 	var item := bag.active_item()
+	var eye: Vector3 = player.get_camera().global_position
+	if item == "bucket_empty":
+		var hit := _current_target()
+		var target := WaterActions.NONE
+		if hit.has("position"):
+			target = hit["position"]
+			if hit.get("block_id") != Blocks.SPRING:
+				feedback.emit("Aim at a full water source to fill the bucket.")
+				return
+		error = WaterActions.fill_bucket(world, bag, eye, target, bag.selected_slot)
+		if error == "":
+			cancel_harvest()
+			player.viewmodel.play_swing("use")
+			feedback.emit("Bucket filled.")
+		else:
+			feedback.emit(error)
+		return
+	if item == "bucket_water":
+		var hit := _current_target()
+		if not hit.has("position") or hit.has("bed"):
+			feedback.emit("Aim at a clear cell to pour the water.")
+			return
+		var target: Vector3i = hit["position"] + hit["normal"]
+		error = WaterActions.place_bucket(world, bag, eye, target, bag.selected_slot)
+		if error == "":
+			cancel_harvest()
+			player.viewmodel.play_swing("place")
+			feedback.emit("Water poured.")
+		else:
+			feedback.emit(error)
+		return
+	if item == "boat":
+		_place_boat(bag)
+		return
 	var category: String = Items.DEFINITIONS.get(item, {}).get("category", "")
 	match category:
 		"furniture":
@@ -321,6 +368,28 @@ func _place_bed(bag: Inventory) -> void:
 		return
 	cancel_harvest()
 	player.viewmodel.play_swing("place")
+
+## Places a boat on the aimed water surface. The item is only consumed when the
+## world accepts the placement, so a failed validation cannot lose it.
+func _place_boat(bag: Inventory) -> void:
+	var hit := _current_target()
+	if hit.is_empty() or hit.get("normal") != Vector3i.UP or not Blocks.is_water(int(hit.get("block_id", Blocks.AIR))):
+		feedback.emit("Aim at open water to place the boat.")
+		return
+	var cell: Vector3i = hit["position"] + Vector3i.UP
+	var check := Boat.can_place_at(world, cell)
+	if not check["ok"]:
+		feedback.emit(String(check["error"]))
+		return
+	var forward: Vector3 = -player.global_basis.z
+	var heading := atan2(-forward.x, -forward.z)
+	var error := bag.exchange_with_edit({"boat": 1}, {}, world.place_boat.bind(cell, heading), bag.selected_slot)
+	if error != "":
+		feedback.emit(error)
+		return
+	cancel_harvest()
+	player.viewmodel.play_swing("place")
+	feedback.emit("Boat placed.")
 
 func _place_block() -> void:
 	var hit := _current_target()
@@ -364,6 +433,7 @@ func hide_target() -> void:
 func cancel_harvest() -> void:
 	_bed_target = BedSites.NONE
 	_bed_body = null
+	_boat_target = null
 	work.active = false
 	if is_instance_valid(_fracture):
 		_fracture.visible = false
@@ -371,6 +441,18 @@ func cancel_harvest() -> void:
 var pickup_delay := 0.0
 
 func _physics_process(delta: float) -> void:
+	if _boat_target != null:
+		var camera: Camera3D = player.get_camera()
+		var still_aimed: Boat = world.aimed_boat(camera.global_position, -camera.global_basis.z, REACH) if _is_active() else null
+		if still_aimed != _boat_target or _boat_target.occupied_by != null:
+			_boat_target = null
+			return
+		_boat_remaining -= delta
+		if _boat_remaining <= 0.0:
+			var recovered := world.remove_boat(_boat_target)
+			_boat_target = null
+			feedback.emit("Recovered boat." if recovered else "The boat could not be recovered.")
+		return
 	if _is_active() and player.survival_mode and not player.terrain_placement_mode:
 		pickup_delay -= delta
 		if pickup_delay <= 0:

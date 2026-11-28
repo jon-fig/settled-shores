@@ -10,6 +10,9 @@ const DEFINITIONS := {
 	"stick": {"cost": {"plank": 2}, "yield": 4},
 	"stone_axe": {"cost": {"stone": 3, "stick": 2}, "yield": 1},
 	"stone_pickaxe": {"cost": {"stone": 3, "stick": 2}, "yield": 1},
+	# Survival-available wood products only; no metalworking is introduced.
+	"bucket_empty": {"cost": {"plank": 3}, "yield": 1},
+	"boat": {"cost": {"plank": 5}, "yield": 1},
 }
 const MAX_BATCH := 32
 
