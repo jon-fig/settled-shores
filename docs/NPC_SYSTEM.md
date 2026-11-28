@@ -105,3 +105,11 @@ Wandering candidates are accepted only when bounded navigation finds routes both
 The eight authored looks live in `scripts/npc/villager_appearance.gd`, keyed by `vlg_1` through `vlg_8`. Add a look by combining a hairstyle, optional facial hair, collar and waist or shoulder accessories with independent skin, hair, fabric, leather and metal colors. Build and height multipliers adjust the visual proportions around the shared pivots. `humanoid_geometry.gd` batches each pivot's geometry into one mesh and uses one shared vertex-color material. Open and closed eye meshes share the head pivot and switch on the existing sleep signal. Unlisted IDs use the same geometry with colors from their saved appearance.
 
 Console commands such as `npc_info vlg_1` and `npc_visit vlg_1` accept canonical IDs and longer legacy aliases. Loading normalizes legacy numeric IDs before checking uniqueness. A saved Fern at slot eight restores as Leo. The old ID strings still seed wandering and routine offsets for those identities.
+
+## Swimming alignment
+
+Buoyancy and navigation keep the authoritative collision body at the water
+surface. The rendered model receives a blended 0.38 m downward swimming offset,
+placing the torso and arm strokes through the surface while the head remains
+above it. This is visual-only and does not change collision, shoreline exits,
+the shared skeleton or model proportions.

@@ -155,3 +155,8 @@ both bucket states survive saves.
 Developer commands `water_info`, `water_stats`, `water_cell X Y Z`,
 `water_source X Y Z [remove]` and `boats` support controlled tests; see [water
 system](WATER_SYSTEM.md).
+
+Walking or jumping beyond a boat's deck automatically releases its interaction
+state in place. No extra E press is required and leaving physically never pulls
+the player back toward the hull. Paddle strokes stop when rowing input ends or
+the player stands up, even while the boat is still coasting.

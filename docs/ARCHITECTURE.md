@@ -92,3 +92,14 @@ VoxelWorld samples SimulationClock once per displayed game minute. Sun elevation
 Plant cards share a world-local shader material across MultiMesh batches. Instance position sets the phase and local vertex height weights displacement. Stone deposits use their existing material. Villagers already receive the world-local vertex-color material at setup, including per-pixel light on Medium and High.
 
 ChunkMesher copies opaque occupancy into a padded chunk volume for AO. Each face corner samples the two adjacent cells and their diagonal in the plane outside the face. Two occupied sides produce maximum shading. Otherwise the three samples sum to a level from zero to three. Each level reduces brightness by 5.5 percent. Asymmetric faces choose the interpolation diagonal from opposite corner sums. Opacity changes at a chunk corner also invalidate the diagonal chunk. AO preference changes replace one render surface per frame and retain collision shapes and vegetation.
+
+## Runtime terrain rebuild scheduling
+
+Gameplay sessions enable a deduplicated runtime terrain-rebuild queue. Voxel
+writes, water activation and navigation invalidation commit immediately;
+affected terrain chunks are coalesced and their render mesh plus matching
+collision are applied together on the main thread. At least one chunk completes
+per physics frame, and additional work stops after the configured 5 ms slice.
+Saving reads authoritative chunk bytes and remains valid while derived geometry
+is pending. World replacement and full rebuilds cancel queued entries.
+Water-only changes continue to rebuild only the separate water surface.

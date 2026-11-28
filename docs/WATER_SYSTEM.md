@@ -287,3 +287,18 @@ villager, fill/pour a bucket, and place, row, stand up, sit down, dismount and
 recover a boat. None of those visual checks were performed in this milestone:
 the work ran headless, so no rendered frame or frame-time measurement exists for
 water, boats or swimming.
+
+## Stabilization update
+
+Runtime flow now distinguishes supported lateral spreading from vertical
+descent. Sources supported by terrain or their lake column can spill over an
+edge, and flowing water on solid ground can spread horizontally. Unsupported
+falling flow keeps its incoming level and descends without creating a new
+horizontal sheet at every height. It reaches and spreads across a lower basin
+floor while retaining bounded horizontal attenuation.
+
+Standing boat attachment is checked against boat-local deck bounds after real
+player motion. Walking, jumping, falling or swimming beyond a small rail
+tolerance releases the occupant in place and never teleports the player back.
+Paddle animation follows seated occupancy and current rowing input rather than
+residual hull speed, so coasting can continue while the paddles return to rest.
