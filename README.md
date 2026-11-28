@@ -24,11 +24,11 @@ The HUD shows the three survival reserves, selected item and world time. The inv
 
 ## Features
 
-- Seeded, versioned terrain with hills, trees, ponds, supported natural shorelines, sandy lake banks, vegetation and exposed resources.
+- Seeded, versioned terrain with hills, trees, naturally contained lake basins, graded sandy shores, vegetation and exposed resources.
 - Block editing, a wooden shelter template, block pickups and a 24 slot player inventory with an eight slot hotbar.
 - Direct inventory crafting, equipment, timed gathering and food, water and energy reserves.
 - Placeable beds with collision, persistence and simulated-time energy recovery. Villagers reserve beds or rest on the ground when needed, show animated `Zzz` while bed sleeping, and keep daily routine offsets.
-- Wading and swimming villagers, water-aware weighted navigation, refillable flasks from source or flowing water, craftable buckets and player-rowed boats with original models, paddle animation and persistence.
+- Wading and swimming villagers with a blended swim stroke, water-aware weighted navigation, refillable flasks from source or flowing water, craftable buckets and player-rowed boats with original models, a walkable deck, paddle animation and persistence.
 - Deterministic villager controllers, bounded voxel pathfinding, resource searches, work and survival priorities.
 - Optional per-villager LLM controllers using Groq, NVIDIA NIM or a mock provider, with validated high-level actions, bounded observations and deterministic fallback.
 - Unified speech events with local hearing, bounded perception inboxes, conversation records, camera-facing speech bubbles and **T**-key player chat.
@@ -58,7 +58,7 @@ On Windows, use the full path to `Godot_v4.7.2-stable_win64.exe` if it is not on
 | I | Inventory, crafting and grounded rest |
 | Left click / right click | Harvest / use or place selected item in survival |
 | 1–8 / wheel | Select a hotbar slot |
-| E | Sleep, board or leave a boat, talk to a villager |
+| E | Sleep, talk to a villager, or step in and out of a boat (stand up, sit down, disembark) |
 | T | Open player chat (Enter sends, Esc cancels) |
 | Esc | Wake, close a menu or pause |
 | F5 / F9 | Save / reload the world |
@@ -76,17 +76,31 @@ godot --headless --path . --script res://tests/run_tests.gd
 
 The suite includes data tests and scene smoke tests. A focused LLM suite with mock-provider end-to-end coverage runs with `godot --headless --path . --script res://tests/run_llm.gd`. The [development guide](docs/DEVELOPMENT.md) covers graphical verification, diagnostics, benchmarks and continuous integration. Pull requests targeting `main`, pushes to `main` and manual dispatches run the same suite in GitHub Actions with pinned Godot 4.7.2; no credentials are required. See [contributing](CONTRIBUTING.md) for the pull-request workflow. Measurements from earlier versions appear in [performance notes](docs/PERFORMANCE.md), with their original context.
 
+## AI-assisted development
+
+Good Blocks is developed with assistance from AI coding tools. Work is directed
+by human-written specifications and reviewed by the maintainer, and gameplay
+changes are checked in the running game. The repository ships an automated suite
+of data tests and scene smoke tests (`godot --headless --path . --script res://tests/run_tests.gd`)
+that runs in GitHub Actions on every pull request. Automated tests reduce the
+risk of regressions but do not replace human review, so contributors remain
+responsible for reviewing and testing their own changes before opening a pull
+request. Not every line has been manually reviewed, and this section makes no
+claim about the proportion of code or artwork produced with or without AI
+assistance. Asset history is recorded in the [provenance notes](docs/ASSET_PROVENANCE.md).
+
 ## Documentation
 
 | Guide | Contents |
 | --- | --- |
 | [Gameplay](docs/GAMEPLAY.md) | Controls, survival, crafting, building, saves and console reference |
-| [Biomes](docs/BIOMES.md) | Version 6 climate, terrain, water, sandy shores, debug map and compatibility |
+| [Biomes](docs/BIOMES.md) | Version 7 climate, terrain, lake basins, sandy shores, debug map and compatibility |
 | [Architecture](docs/ARCHITECTURE.md) | System responsibilities, world data, rendering, simulation and persistence |
 | [NPC system](docs/NPC_SYSTEM.md) | Controllers, navigation, tasks, needs, routines and social events |
 | [LLM integration](docs/LLM_INTEGRATION.md) | Optional model providers, configuration, perception, actions, scheduling and manual testing |
 | [Development](docs/DEVELOPMENT.md) | Local workflow, tests, CI, debugging and project layout |
 | [Contributing](CONTRIBUTING.md) | Branches, pull requests, checks and asset/save requirements |
+| [Asset provenance](docs/ASSET_PROVENANCE.md) | What the repository records about each committed image, and what is unresolved |
 | [Performance](docs/PERFORMANCE.md) | Benchmarks, hardware, frame times and known costs |
 | [Meshing investigation](docs/MESHING.md) | Meshing tradeoffs and measurements |
 | [Streaming readiness](docs/STREAMING.md) | Existing support and prerequisites for future streaming |

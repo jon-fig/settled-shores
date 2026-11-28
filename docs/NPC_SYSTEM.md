@@ -33,6 +33,27 @@ The shared scheduler allows one request at a time and enforces 12 requests and 1
 
 `Villager` executes those routes with buoyancy instead of gravity while in water, swims at 1.8 m/s, hops onto a one-block bank to exit, and resumes walking on the next land cell. No separate swimming tool or LLM instruction is required. Terrain edits that remove the crossing invalidate the route and trigger the existing bounded replan or a blocked result, rather than sinking or walking on water.
 
+Swimming is a **deep-water** state. Each physics tick the villager measures
+`VoxelNavigation.water_depth()` at its feet and sets `swimming` only when the
+water is two or more blocks deep, so a one-block puddle is waded with the normal
+walk cycle instead of switching to a swim pose. `swim_depth` is exposed for
+`npc_info` and tests.
+
+`VillagerModel` blends an original prone stroke in and out with
+`SWIM_BLEND` (0.22 per second of blend). While swimming the torso pitches
+forward, the arms alternate a forward reach and a pull, and the legs kick; the
+stroke speed follows movement speed. A swimmer that stops moving treads water
+with a slow scull instead of freezing, and the pose blends back to walking on
+leaving the water. The contact shadow is hidden while swimming. No animation
+clip is used: the transforms are procedural, so there is no state machine to
+desynchronise.
+
+`water_phase3_smoke.gd` verifies a full route: a villager on dry land is given a
+destination across a three-block-deep channel, walks to the water, enters it
+voluntarily, crosses while the swim pose blends in and animates, climbs the far
+bank, finishes at the goal at land height, stops swimming, blends back to
+walking, and then replans when a block is placed across its return route.
+
 `ResourceSearch` explores at most 900 reachable standing cells, 12 per tick. It also scans up to 64 loaded surface columns per tick in an outward spiral of radius 32, tests accessible adjacent work sites and can probe eight routes at 256 nodes each. A search is tied to its starting cell and restarts from the villager's new cell if it moves. Harvesting checks reach, line of sight, tools, ownership and capacity at the work site. Diagnostic results distinguish `SEARCH_BUDGET_EXHAUSTED`, inaccessible candidates, missing interaction positions and other search failures, and include origin, resource, candidates, explored cells, resource probes, path probes, and the last rejection. Equipment, changed targets and blocked routes have separate result details. `npc_info ID` shows the last task result and search diagnostics.
 
 ## Survival and daily routine

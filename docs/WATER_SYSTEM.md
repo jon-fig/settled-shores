@@ -34,15 +34,67 @@ deterministic, bounded, only runs during world generation, and does not touch
 generated lakes at runtime (no queued simulation cells). Later source edits and
 buckets use the normal cellular simulation.
 
+## Generated lake basins (version 7)
+
+The version 6 banks closed every gap, but the step limit was the actual defect:
+`SETTLE_STEPS` stopped the flood fill after three horizontal steps, so a long
+low shelf kept its water only because a wall was built along the cut. Owner
+testing reported those walls as steep and artificial, which they were.
+
+Version 7 keeps the version 6 lake seeds and changes only how a basin is closed:
+
+1. Flood-fill the whole connected eligible low ground from each lake seed, with
+   no step limit, stopping at the biome boundary, the protected spawn clearing or
+   terrain that is already at or above the water level.
+2. Set the surface of that basin to `min(rim + LAKE_MAX_BANK, WATER_LEVEL)`, where
+   `rim` is the lowest neighbouring non-eligible or high cell and
+   `LAKE_MAX_BANK` is 3. A basin therefore never rises more than three blocks
+   above its own rim.
+3. Grade the last `LAKE_MAX_BANK` cells of shoreline outward using
+   `LAKE_BANK_STEP` (1) per cell, so the transition from lake bed to bank is a
+   short slope instead of a vertical face.
+
+Containment still comes from the terrain: every lake cell is supported by the bed
+below it, and the shore is closed by graded ground rather than a wall. Shore
+material, sandy bands, wetland mud, snow, deserts and the spawn clearing are
+unchanged from version 6. The pass is deterministic and bounded by the basin
+size. Measured on Small worlds, version 7 reports zero exposed water columns on
+seeds 4242, 99, 2026 and 777 and raises fewer shore columns than version 6 on
+every measured seed, with a tallest bank of at most `LAKE_MAX_BANK`.
+
+Generation version 7 is recorded in new saves. Versions 1–6 keep their original
+algorithm and are still selectable, so existing saves are neither regenerated
+nor migrated; a loaded world keeps the version recorded in its save data.
+
 ## Simulation
 
 `WaterSimulation` uses read/bounds/batched-write callbacks. Terrain edits enqueue
 the edited cell and six neighbors with dictionary deduplication. Each 0.1-second
-tick processes at most 128 cells (both values configurable). Water above supplies
-level 8; horizontally adjacent water supplies its level minus one when supported
-by solid terrain or the finite world floor. Sources never decay or arise from
-flow. Unsupported flow decays until empty. Work stops when the queue empties.
-Coordinates are bounded to the finite world, and consumed queue entries compact.
+tick processes at most 128 cells (both values configurable). Sources never decay
+or arise from flow. Unsupported flow decays until empty. Work stops when the
+queue empties. Coordinates are bounded to the finite world, and consumed queue
+entries compact. The tick keeps its remainder between calls and reports whether
+it changed anything, so a partial tick does not lose time; `pending_count()`
+exposes the queue depth for the profiler and the HUD.
+
+Propagation rules, which are what phase 3 corrected:
+
+- Water above supplies the level of *that* water, not a fixed level 8. A column
+  falling off a ledge therefore lands thin instead of flooding a lower area at
+  full strength, which is what kept the horizontal reach bounded.
+- A cell may accept horizontal flow when the neighbour's level minus one is
+  higher than its own. Solid terrain underneath the receiving cell is **not**
+  required; that requirement was the cause of water refusing to spill over a
+  lip into an adjacent pit. Support is still enforced by the decay rule: a cell
+  with no water below, no water above and no water beside it drains away, so
+  suspended water cannot persist.
+- Downward flow is unlimited within the world height and keeps the supplied
+  level until it meets the bed, where the remaining level spreads sideways.
+
+Phase 3 regression cases cover a shelf beside a four-block pit (75 water cells
+in the pit), excavating under an established flow, full recession after the
+source is removed, flow across a chunk border, two sources competing for one
+cell, and a single source's bounded reach.
 
 Generated lakes start with no queued updates. Saving stores modified chunk bytes
 through the existing save format. Loading queues water and changed cells in saved
@@ -136,10 +188,21 @@ requires two clear cells above supported water, a 3×3 clear footprint, enough
 water cells, no bed/item/other boat, and two clear hull cells. Invalid placement
 does not consume the boat.
 
-Controls: **W/S** row forward and reverse, **A/D** steer, **E** step off. Aim at
-an unoccupied boat and press **E** to board. To recover a boat, hold left click
-on it until it breaks down; it becomes a `boat` ground item. An occupied boat
-cannot be recovered.
+Controls are one context-sensitive key. **W/S** row forward and reverse and
+**A/D** steer while seated. Aim at an unoccupied boat and press **E** to board.
+While seated, **E** stands the player up on the deck. While standing aboard, **E**
+returns to the oars when aiming at the boat and steps off when aiming elsewhere.
+The HUD prompt shows which of the three actions **E** will perform. To recover a
+boat, hold left click on it until it breaks down; it becomes a `boat` ground
+item. An occupied boat cannot be recovered.
+
+Standing aboard is real collision, not a camera trick. The hull carries an
+`AnimatableBody3D` deck plate on the world collision layer, and the player's
+capsule is re-enabled when standing and disabled again when seated. The plate is
+deliberately **not** `sync_to_physics`: that handed the transform to the physics
+server, which reset the plate to the world origin and let the player fall
+through the hull. A plain kinematic body follows the boat and supports the
+capsule at `DECK_TOP` (0.24) above the hull floor.
 
 Movement is a kinematic controller: acceleration 4.5, max forward speed 6.5,
 reverse 2.2, turn rate 1.5. The hull checks its centre, bow and the cell above
@@ -149,12 +212,25 @@ fluid simulation. Paddles row while moving and return to idle when stationary;
 turning offsets the two oars. Dismounting prefers safe land (deck, bank and one
 step up) and falls back to open water.
 
+Buoyancy does not depend on occupancy or throttle. A boat with nobody at the
+oars runs `track_surface()` from its own physics step, and a boat someone is
+standing in sets `seated = false`, so it keeps tracking the surface while the
+player walks around inside it. Previously the surface update sat behind the
+rowing path, so an idle or dismounted boat stopped tracking and could sink.
+Removing the water under a boat leaves it stranded (`is_floating()` false,
+speed zero) rather than sinking through the terrain, and an unoccupied stranded
+boat is still recoverable.
+
 Boats are saved as `{id, position, heading}` entries under the optional `boats`
-key. `player.aboard_boat` records attachment. Loading restores boats before
-actors; if the saved boat is missing or occupied, the player is restored at the
-saved safe position instead of being left attached to an invalid entity. Save
-format version stays 4 because all new fields are optional and older saves load
-without boat or bucket data.
+key. `player.aboard_boat` records attachment and the optional
+`player.aboard_standing` records whether the save was made on the deck. Loading
+restores boats before actors; if the saved boat is missing or occupied, the
+player is restored at the saved safe position instead of being left attached to
+an invalid entity. A reload frees every boat entity, so `_restore_actors()` clears
+the player's stale attachment first; without that the stale reference made
+`board_boat()` fail silently and left a reloaded player unattached. Save format
+version stays 4 because all new fields are optional and older saves load without
+boat or bucket data.
 
 ## Sandy shorelines
 
@@ -173,6 +249,10 @@ is generation-time only and part of the same version bump as the water fix.
 - `water_cell X Y Z`: inspect one cell's ID, water state, level and surface.
 - `water_source X Y Z [remove]`: place a source; append `remove` to remove a cell.
 - `boats`: list boat IDs, positions, headings and occupancy.
+- `profile on|off|reset|report`: enable, disable, reset or print the performance
+  profiler. It is disabled by default. `report` prints aggregated per-section
+  averages and worst samples, gauges (pending water cells, dirty chunks) and the
+  bounded spike log.
 - `biome_map`: export the cached version-6 generation map.
 - `npc_debug on|off`: draw villager routes, including water segments.
 
@@ -181,19 +261,29 @@ res://tests/run_tests.gd`. The phase 2 suite covers supported lake edges,
 determinism across seeds 4242, 99, 2026 and 777, spawn protection, sandy bands,
 biome preservation, source/flowing hydration, buckets, swimming routes, boat
 placement/movement/recovery, water meshing boundaries and persistence.
+`test_water_phase3.gd` adds propagation after excavation, recession, version 7
+basins measured against version 6, profiler behaviour, hull geometry, unoccupied
+flotation and swim state. `water_phase3_smoke.gd` drives the real player through
+boarding, standing, rowing, dismounting and two save/load cycles, then walks a
+villager across a three-deep channel end to end.
 
 ## Limits and evidence
 
-Full automated suite after phase 2: **1,881 checks, zero failures**. The previous
-milestone's stationary 120-frame sample measured 16.30 ms/frame; no new frame
-benchmark was run in this phase, so no speedup is claimed. Water mesh rebuilding
-still happens synchronously inside a water edit; the cell budget bounds
-simulation work, not mesh-build milliseconds. Ordinary alpha blending limits
-sorting of overlapping transparent surfaces. Boat movement is not naval physics
-and has no currents, damage, cargo, fishing, passengers or NPC operation. No new
-resource-leak change was made; see `output.md` for the retained-texture
-investigation.
+Full automated suite after phase 3: **2,043 checks, zero failures** (see
+`output.md` for the exact final count). The previous milestone's stationary
+120-frame sample measured 16.30 ms/frame; no new graphical frame benchmark was
+run in this phase, so no frame-time speedup is claimed. The water mesher was
+rewritten in phase 3: on one fixture of a fully covered 12×12 chunk it produced
+the same 1,152 vertices in 1.87 ms mean instead of 4.53 ms, but that is CPU mesh
+construction, not a rendered frame. Water mesh rebuilding still happens
+synchronously inside a water edit; the cell budget bounds simulation work, not
+mesh-build milliseconds. Ordinary alpha blending limits sorting of overlapping
+transparent surfaces. Boat movement is not naval physics and has no currents,
+damage, cargo, fishing, passengers or NPC operation.
 
 Manual review on seed 4242 should confirm the former vertical lake walls are now
-banks, refill a flask from flowing and source water, cross a lake as a villager,
-fill/pour a bucket, and place, row, dismount and recover a boat.
+graded banks, refill a flask from flowing and source water, cross a lake as a
+villager, fill/pour a bucket, and place, row, stand up, sit down, dismount and
+recover a boat. None of those visual checks were performed in this milestone:
+the work ran headless, so no rendered frame or frame-time measurement exists for
+water, boats or swimming.

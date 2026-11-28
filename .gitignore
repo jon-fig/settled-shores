@@ -19,6 +19,22 @@ saves/
 *.save
 *.bak
 
+# Local configuration and credentials. A deliberately tracked template such as
+# .env.example stays committed; every real file and key does not.
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+credentials.json
+secrets.json
+
 # Milestone working files (never committed)
 task.md
 output.md

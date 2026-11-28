@@ -1,0 +1,88 @@
+# Asset provenance
+
+This document inventories the image assets committed to this repository and
+records what the repository itself establishes about them. It is deliberately
+narrow: it lists facts that the Git history or the documentation can support and
+marks everything else as unresolved. It is not a legal opinion and does not
+prove originality.
+
+## How to read this document
+
+- **Repository evidence** means a commit in this repository, a file the project
+  documentation already describes, or an import setting stored next to the
+  asset.
+- **Unresolved** means the repository does not record the answer. Those items
+  would need the owner's confirmation before any licence could be relied on.
+- No entry here claims a generation tool, a prompt, an author or a licence unless
+  the repository records it. None of the assets carry an embedded copyright
+  header, metadata author field or third-party attribution file.
+
+## Image assets
+
+All image assets live under `assets/` plus the project icon. Every one of them
+enters the project as a Godot texture; nothing is downloaded at runtime.
+
+| File | Kind | First committed | What the repository records |
+| --- | --- | --- | --- |
+| `assets/blocks/terrain.png` | Block atlas | `17348a4`, 2026-11-22 | Added in the commit that coordinates terrain, character and first-person atlases. `docs/ARCHITECTURE.md` describes terrain as 16 px tiles inside 32 px padded atlas cells. |
+| `assets/blocks/plants.png` | Vegetation atlas | `17348a4`, 2026-11-22 | Same commit. Documented as the crossed-card vegetation atlas for blossoms and berry bushes. |
+| `assets/blocks/fractures.png` | Block break overlay | `17348a4`, 2026-11-22 | Same commit. Small overlay texture (209 bytes). |
+| `assets/characters/villagers.png` | Villager atlas | `17348a4`, 2026-11-22 | Same commit. Villagers are described as flat-shaded, textured bodies built from the project's own model code. |
+| `assets/characters/first_person.png` | First-person arm atlas | `17348a4`, 2026-11-22 | Same commit. Used by the first-person viewmodel. |
+| `assets/characters/contact.png` | Contact shadow sprite | `17348a4`, 2026-11-22 | Same commit. A 131-byte soft shadow sprite. |
+| `assets/items/supplies.png` | Item atlas | `17348a4`, 2026-11-22 | Same commit. Supplies and consumable item art. |
+| `assets/items/tools.png` | Item atlas | `17348a4`, 2026-11-22 | Same commit. Tool item art. |
+| `assets/items/family.svg` | Hand-authored item atlas | `1bc2083`, 2026-11-23 | Added by the commit that built the shared fantasy item atlas and the faceted stone tool family. `docs/ARCHITECTURE.md` gives explicit authoring rules: transparent 64 × 64 cells, six columns per row, light from the upper left, ochre wood, umber straps, warm grey stone, three-quarter view for materials, diagonal grip for tools. That description reads as hand-authored vector art. |
+| `icon.svg` | Application icon | Repository root | A 411-byte SVG. The repository does not record when or how it was produced. |
+
+Each asset is tracked together with its Godot `.import` sidecar (ten in total),
+so the import settings are part of the repository. The sidecars record texture
+compression and mipmap options only; they contain no author or licence metadata.
+
+## Geometry, animation and audio
+
+- All models are built in code: the boat, paddles, blocks, tools, beds, drops
+  and villagers are composed from `BoxMesh`, `CylinderMesh` and similar
+  primitives inside GDScript. No external mesh file (`.glb`, `.obj`, `.fbx`,
+  `.blend`) is present in the repository.
+- Villager animation is procedural (`scripts/npc/villager_model.gd`); there are
+  no animation clips or rig files.
+- No audio files are committed. The project has no music or sound effects.
+- No font files are committed; text uses the engine's default font.
+
+## Third-party software
+
+- The engine is Godot 4.7.x, distributed under the MIT licence by the Godot
+  Foundation. It is installed by the developer and is not vendored into this
+  repository.
+- `tools/` is ignored and holds local engine downloads used for testing.
+- GDScript code in `scripts/` is the project's own work according to the commit
+  history. The read-only publication audit found no extracted proprietary assets
+  or unauthorised third-party source code; that finding is not proof of legal
+  originality.
+
+## Unresolved questions
+
+These are open and are not answered by the repository:
+
+1. **Creation method of the PNG atlases.** The repository records what each
+   atlas is for, not how the pixels were produced. Whether they were drawn by
+   hand, generated with an image tool, or both, is not recorded.
+2. **Creation method of `icon.svg`.** Same as above; the file has no history
+   beyond its presence in the repository.
+3. **Authorship of individual atlases.** Commits are authored by a single
+   repository identity. Whether any artwork was produced by another person or
+   tool and then committed is not recorded.
+4. **Licence of the artwork.** No asset carries a licence statement. The
+   recommended project licence (MIT) would cover the repository as a whole only
+   if the owner holds the necessary rights to the artwork.
+5. **Colour and shape references.** Earlier commit messages and documentation
+   describe the art direction in general terms. No external art is referenced
+   by path, and no third-party texture pack is present.
+
+## Recommendation
+
+Before committing a licence file, confirm items 1–4 above with the owner. If any
+asset was produced with a tool whose output terms restrict commercial use or
+require attribution, that restriction applies to the repository regardless of
+the project licence.

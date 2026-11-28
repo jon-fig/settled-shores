@@ -1,4 +1,4 @@
-# Biome generation (version 6)
+# Biome generation (version 7)
 
 New worlds use three seeded FastNoiseLite simplex FBM fields (temperature,
 moisture, elevation), frequency 0.025, two octaves, independent XOR seed salts
@@ -24,12 +24,22 @@ existing log/leaf IDs, spacing, canopy sealing and batched rendering. Mud harves
 as dirt; snow can be cleared without introducing another inventory resource.
 
 Water fills eligible low ground up to generator constant `WATER_LEVEL` (19),
-excluding the spawn clearing, desert and highlands. Version 6 keeps the version 5
-lake seeds, settles connected eligible low ground for up to three steps, and
-builds a retaining bank of the local shore material wherever a lake meets lower
-terrain. This removes the vertical water walls seen in version 5 and never
-floods a non-water biome or the protected spawn clearing. Sand/mud beds and
-banks follow terrain. No excavation occurs; water depths vary with the bed.
+excluding the spawn clearing, desert and highlands. Version 6 kept the version 5
+lake seeds, settled connected eligible low ground for up to three steps, and
+built a retaining bank of the local shore material wherever a lake met lower
+terrain. That removed the vertical water walls seen in version 5, but the
+three-step limit made the walls the containment mechanism, and they read as
+artificial.
+
+Version 7 keeps the same seeds and replaces the wall with a real basin. Each
+lake flood-fills its whole connected eligible low ground with no step limit,
+stops at biome edges, the spawn clearing or ground at or above the water level,
+and sets its surface to `min(rim + LAKE_MAX_BANK, WATER_LEVEL)` with
+`LAKE_MAX_BANK` = 3. The outermost `LAKE_MAX_BANK` cells of shore are graded
+outward by `LAKE_BANK_STEP` (1) per cell, so the bank is a short slope rather
+than a face. Water is still supported by the bed, never by air, and a
+non-water biome or the protected spawn clearing is never flooded. Sand/mud beds
+and banks follow terrain. No excavation occurs; water depths vary with the bed.
 Water retains the existing SPRING source ID, now non-solid with separate
 rendering and bounded dynamic flow. See [water system](WATER_SYSTEM.md).
 The village spring is still created by the existing gameplay setup.
@@ -45,9 +55,11 @@ The returned path identifies the file. It shows cached biome regions, blue water
 white spawn, seed and legend. It depicts generation, not subsequent player edits.
 Legacy worlds return an unavailable message. No per-frame climate sampling occurs.
 
-Save format is unchanged. Generation version 6 is recorded in new saves; versions
-1–5 retain their original algorithm, with missing metadata defaulting to version 1.
-Modified chunk bytes and actor state still use the existing save/load path.
+Save format is unchanged. Generation version 7 is recorded in new saves; versions
+1–6 keep their original algorithm and stay selectable, with missing metadata
+defaulting to version 1. Existing saves are neither regenerated nor migrated:
+a loaded world keeps the version recorded in its save data. Modified chunk bytes
+and actor state still use the existing save/load path.
 
 ## Validation and limits
 
@@ -62,10 +74,12 @@ loose-stone probabilities 0.07/0.005/0.01/0.03/0.02 and shoreline materials.
 Existing guaranteed starting deposits remain available. Vegetation uses existing assets rather than new reeds/cacti. Snow uses a dedicated procedural pale blue/white tile. Climate map colors are
 not dynamic sky/fog palettes. These are remaining milestone limitations.
 
-Version 6 is validated on seeds 4242, 99, 2026 and 777 for determinism, zero
-unsupported lake edges, sandy bands only outside wetlands and snowy highlands,
-and an unchanged protected spawn. `biome_map` still exports the cached
-generation map and now reflects the version 6 shore and water correction.
+Version 7 is validated on seeds 4242, 99, 2026 and 777 for determinism, zero
+exposed water columns, no unsupported water column, banks no taller than
+`LAKE_MAX_BANK`, sandy bands only outside wetlands and snowy highlands, and an
+unchanged protected spawn. The same checks confirm version 6 still reproduces
+its taller banks and that versions 1–5 remain deterministic. `biome_map` still
+exports the cached generation map and now reflects the version 7 basin.
 
 No FPS measurements or graphical gameplay validation have been performed. Water
 can reach finite world edges. The neighbor filter reduces isolated pools but does

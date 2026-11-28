@@ -20,7 +20,7 @@ Pause → **AI settings** optionally enables external-model control for individu
 | 1–8 / wheel | Select one of eight hotbar slots |
 | Hold left click | Harvest aimed voxel or bed in survival |
 | Right click | Use selected food or flask, refill a flask, fill/pour a bucket, or place a selected item |
-| E | Sleep in an aimed bed, board or leave a boat, wake, talk to a nearby villager or close dialogue |
+| E | Sleep in an aimed bed, wake, talk to a nearby villager, or handle a boat: board, stand up, sit down, step off |
 | T | Open player chat; Enter sends and Esc cancels |
 | Esc | Wake, close inventory, dialogue or chat, or pause |
 | B / R | Toggle creative structure preview / rotate it |
@@ -77,6 +77,7 @@ Press backtick. Enter submits a command, Up and Down browse command history, and
 | `fps_limit N` | Set FPS cap; 0 uncaps it |
 | `chunks` / `seed` | Show world dimensions / seed |
 | `edit_stats` | Show recent edit timings |
+| `profile on\|off\|reset\|report` | Enable, disable, reset or print the performance profiler (off by default) |
 | `viewmodel on\|off` | Toggle the held model |
 | `npcs` | List active villagers and IDs |
 | `npc_info ID` | Inspect position, path, task, needs, routine and bed state |
@@ -110,7 +111,27 @@ Water is non-solid. Swim with Space to ascend and Ctrl to descend; holding Space
 against a shoreline assists exit. Submerging the camera applies an underwater
 tint. There is no oxygen limit. Refill flasks beside any reachable source or
 flowing water. Villagers can wade and swim across suitable water and use dry
-banks for hydration.
+banks for hydration. Flowing water spreads over ledges into lower ground and
+drains when its source is removed, so digging beside a lake is safe: the water
+seeks its own level and settles.
+
+### Boats
+
+Select the wooden boat item and right-click supported open water to place one.
+Walk close and press **E** to board; you sit at the oars with **W/S** to row and
+**A/D** to steer. One key covers the rest of the interaction, and the HUD label
+says which one it is:
+
+- Seated, **E** stands you up on the deck.
+- Standing aboard, **E** while aiming at the boat sits you back down.
+- Standing aboard, **E** aimed elsewhere steps you off onto the nearest safe
+  ground, or into the water when the banks are blocked.
+
+You can walk around the deck while standing. The boat keeps floating whether or
+not anyone is in it, and it stays floating after you step off. A boat over
+removed water is stranded rather than sunk, and can still be recovered by holding
+left click on it when unoccupied. Saving while seated or standing aboard restores
+that state, and the boat is never duplicated by a reload.
 
 An empty bucket fills from a full source with right click and pours a source
 onto a clear reachable cell. Flowing water refills flasks but cannot fill a
