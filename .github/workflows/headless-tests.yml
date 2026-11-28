@@ -1,0 +1,137 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: headless-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.7.2"
+  GODOT_RELEASE: "4.7.2-stable"
+  # SHA-512 from the official godot-builds release checksum file.
+  GODOT_SHA512: "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65"
+
+jobs:
+  headless-tests:
+    name: Headless tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Godot
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+          url="https://github.com/godotengine/godot-builds/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+          curl --fail --location --silent --show-error --retry 3 --output "$archive" "$url"
+          echo "${GODOT_SHA512}  ${archive}" | sha512sum --check --strict
+          install -d "$RUNNER_TEMP/godot"
+          unzip -q "$archive" -d "$RUNNER_TEMP/godot"
+          binary="$RUNNER_TEMP/godot/Godot_v${GODOT_RELEASE}_linux.x86_64"
+          chmod +x "$binary"
+          echo "$RUNNER_TEMP/godot" >> "$GITHUB_PATH"
+          "$binary" --version | tee godot-version.txt
+          grep -q "^${GODOT_VERSION}\." godot-version.txt
+
+      - name: Import project headlessly
+        shell: bash
+        run: |
+          set -uo pipefail
+          set +e
+          timeout 180s godot --headless --path . --import 2>&1 | tee import.log
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "::error::Godot import failed with exit code $status"
+            exit "$status"
+          fi
+          if grep -nE 'ERROR:|SCRIPT ERROR|Parse Error|Failed to load script|Failed to load resource' import.log; then
+            echo "::error::Godot import reported an error"
+            exit 1
+          fi
+
+      - name: Run complete headless test suite
+        id: tests
+        shell: bash
+        run: |
+          set -uo pipefail
+          started=$(date +%s)
+          set +e
+          timeout 600s godot --headless --path . --script res://tests/run_tests.gd 2>&1 | tee test-output.log
+          status=${PIPESTATUS[0]}
+          set -e
+          summary=$(grep -E '^[0-9]+ checks, [0-9]+ failures$' test-output.log | tail -n 1 || true)
+          duration=$(( $(date +%s) - started ))
+          {
+            echo "exit_code=$status"
+            echo "summary=$summary"
+            echo "duration_seconds=$duration"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$status" -eq 0 ] && ! grep -Eq '^[0-9]+ checks, 0 failures$' <<< "$summary"; then
+            echo "::error::The test runner exited successfully without reporting zero failures"
+            status=1
+          fi
+          if grep -nE 'SCRIPT ERROR|Parse Error|Failed to load script' test-output.log; then
+            echo "::error::The test run reported a script execution or parse error"
+            status=1
+          fi
+          if [ "$status" -ne 0 ]; then
+            echo "::error::Godot test suite failed with exit code $status"
+            grep -E '  FAIL |SCRIPT ERROR|Parse Error|checks,' test-output.log | tail -n 60 || true
+            exit "$status"
+          fi
+          echo "$summary"
+
+      - name: Publish test summary
+        if: always()
+        shell: bash
+        env:
+          TEST_EXIT_CODE: ${{ steps.tests.outputs.exit_code }}
+          TEST_SUMMARY: ${{ steps.tests.outputs.summary }}
+          TEST_DURATION: ${{ steps.tests.outputs.duration_seconds }}
+        run: |
+          {
+            echo "## Godot headless tests"
+            echo
+            if [ -f godot-version.txt ]; then
+              echo "- Godot: \`$(cat godot-version.txt)\`"
+            fi
+            if [ -n "${TEST_SUMMARY:-}" ]; then
+              echo "- Result: ${TEST_SUMMARY}"
+            else
+              echo "- Result: summary unavailable (the run did not reach the test summary)"
+            fi
+            if [ -n "${TEST_EXIT_CODE:-}" ]; then
+              echo "- Exit code: ${TEST_EXIT_CODE}"
+            fi
+            if [ -n "${TEST_DURATION:-}" ]; then
+              echo "- Duration: ${TEST_DURATION}s"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: godot-headless-logs
+          path: |
+            godot-version.txt
+            import.log
+            test-output.log
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,5 +1,7 @@
 # Good Blocks
 
+[![CI](https://github.com/jon-fig/good-blocks/actions/workflows/headless-tests.yml/badge.svg?branch=main)](https://github.com/jon-fig/good-blocks/actions/workflows/headless-tests.yml)
+
 Good Blocks is an original 3D voxel sandbox built with Godot 4.7. Explore deterministic terrain, gather resources, craft equipment, build with blocks, and manage food, water and energy. Three autonomous villagers work, navigate, meet their needs, sleep through simulated nights and speak in world-space bubbles. Their default behavior is deterministic. External OpenAI-compatible models can optionally control individual villagers through the same task and communication interfaces.
 
 ## Play
@@ -72,7 +74,7 @@ Run the project suite from the repository root after importing assets.
 godot --headless --path . --script res://tests/run_tests.gd
 ```
 
-The suite includes data tests and scene smoke tests. A focused LLM suite with mock-provider end-to-end coverage runs with `godot --headless --path . --script res://tests/run_llm.gd`. The [development guide](docs/DEVELOPMENT.md) covers graphical verification, diagnostics and benchmarks. Measurements from earlier versions appear in [performance notes](docs/PERFORMANCE.md), with their original context.
+The suite includes data tests and scene smoke tests. A focused LLM suite with mock-provider end-to-end coverage runs with `godot --headless --path . --script res://tests/run_llm.gd`. The [development guide](docs/DEVELOPMENT.md) covers graphical verification, diagnostics, benchmarks and continuous integration. Pull requests targeting `main`, pushes to `main` and manual dispatches run the same suite in GitHub Actions with pinned Godot 4.7.2; no credentials are required. See [contributing](CONTRIBUTING.md) for the pull-request workflow. Measurements from earlier versions appear in [performance notes](docs/PERFORMANCE.md), with their original context.
 
 ## Documentation
 
@@ -83,7 +85,8 @@ The suite includes data tests and scene smoke tests. A focused LLM suite with mo
 | [Architecture](docs/ARCHITECTURE.md) | System responsibilities, world data, rendering, simulation and persistence |
 | [NPC system](docs/NPC_SYSTEM.md) | Controllers, navigation, tasks, needs, routines and social events |
 | [LLM integration](docs/LLM_INTEGRATION.md) | Optional model providers, configuration, perception, actions, scheduling and manual testing |
-| [Development](docs/DEVELOPMENT.md) | Local workflow, tests, debugging and project layout |
+| [Development](docs/DEVELOPMENT.md) | Local workflow, tests, CI, debugging and project layout |
+| [Contributing](CONTRIBUTING.md) | Branches, pull requests, checks and asset/save requirements |
 | [Performance](docs/PERFORMANCE.md) | Benchmarks, hardware, frame times and known costs |
 | [Meshing investigation](docs/MESHING.md) | Meshing tradeoffs and measurements |
 | [Streaming readiness](docs/STREAMING.md) | Existing support and prerequisites for future streaming |

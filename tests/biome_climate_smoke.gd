@@ -34,7 +34,8 @@ func _initialize() -> void:
 		mud += chunk.blocks.count(Blocks.MUD)
 	assert(snow > 0 and mud > 0, "new biome surfaces generated")
 	print("Generation check passed; snow=", snow, " mud=", mud)
-	assert(preload("res://scripts/world/biome_map.gd").export_svg(WorldGenerator.last_environment, spawn, "/tmp/good-blocks-biomes.svg") == OK)
+	var biome_svg := OS.get_temp_dir().path_join("good-blocks-biomes.svg")
+	assert(preload("res://scripts/world/biome_map.gd").export_svg(WorldGenerator.last_environment, spawn, biome_svg) == OK)
 	for seed_value in [99, 2026, 777]:
 		var region_counts := {}
 		var field := Climate.new(seed_value)
