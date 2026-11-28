@@ -269,6 +269,10 @@ func _physics_process(delta: float) -> void:
 	velocity.x = direction.x * speed
 	velocity.z = direction.z * speed
 	move_and_slide()
+	if boat_standing and boat != null and is_instance_valid(boat) and not boat.supports_standing(global_position):
+		# Walking, jumping, falling or swimming away is a physical dismount. Keep
+		# the player's actual position and release the boat without teleporting.
+		_detach_boat()
 
 	if global_position.y < FALL_LIMIT and world != null:
 		return_to_spawn()

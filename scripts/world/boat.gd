@@ -27,6 +27,10 @@ const HULL_OVERLAP := 0.02
 const DECK_PLATE := 0.06
 ## Top surface of the walkable interior floor.
 const DECK_TOP := HULL_FLOOR + DECK_PLATE
+## Extra horizontal room before a standing player is considered off the deck.
+## This avoids attachment flicker at the rail while still clearing promptly
+## after walking, jumping or falling away.
+const DECK_SUPPORT_MARGIN := 0.18
 
 const WOOD := Color("a56233")
 const WOOD_LIGHT := Color("d79651")
@@ -153,6 +157,20 @@ func seat_position() -> Vector3:
 func deck_position() -> Vector3:
 	var basis := Basis(Vector3.UP, rotation.y)
 	return position + basis * Vector3(0, DECK_TOP + 0.04, 0)
+
+## Whether [param point] is still physically supported by this boat's deck.
+## Attachment state follows the player's real position, not merely a stored
+## boat reference.
+func supports_standing(point: Vector3) -> bool:
+	var local := to_local(point)
+	var half_width := (WIDTH - 0.30) * 0.5 + DECK_SUPPORT_MARGIN
+	var half_length := (LENGTH - 0.34) * 0.5 + DECK_SUPPORT_MARGIN
+	return (
+		absf(local.x) <= half_width
+		and absf(local.z) <= half_length
+		and local.y >= DECK_TOP - 0.32
+		and local.y <= DECK_TOP + 0.75
+	)
 
 func forward() -> Vector3:
 	return Basis(Vector3.UP, rotation.y) * Vector3(0, 0, -1)
@@ -341,7 +359,13 @@ func _drive(delta: float, p_throttle: float, p_steer: float) -> void:
 	track_surface(delta)
 
 func _process(delta: float) -> void:
-	var rowing := absf(speed) > 0.15 or absf(throttle) > 0.05
+	# Residual hull inertia is not rowing. Paddle motion follows an occupied,
+	# seated boat with active input and therefore stops as soon as the rower
+	# releases movement, stands up or leaves.
+	var rowing := (
+		seated and occupied_by != null and is_instance_valid(occupied_by)
+		and (absf(throttle) > 0.05 or absf(steer) > 0.05)
+	)
 	_paddling = move_toward(_paddling, 1.0 if rowing else 0.0, delta * 3.0)
 	_row_phase += delta * (3.4 + absf(speed) * 1.1) if rowing else 0.0
 	var stroke := sin(_row_phase) * 0.52 * _paddling

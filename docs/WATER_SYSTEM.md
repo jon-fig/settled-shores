@@ -104,13 +104,34 @@ generated chunks remain omitted. See `test_water.gd` and
 
 ## Rendering
 
-Water is a separate mesh per chunk with a shader, double-sided transparency,
-world-coordinate animated coloration and level-dependent heights. Equal-height
-internal faces are omitted, including across chunk boundaries. The shader keeps
-partial alpha with a small ripple term and disables shadow casting; it still uses
-ordinary alpha blending, so overlapping transparent surfaces can exhibit sorting
-artifacts. Waves animate color, not geometry, and there is no special waterfall
-material. `water_stats` reports water chunk and triangle counts.
+Water is a separate mesh per chunk with a shader, double-sided transparency and
+world-coordinate animated coloration. `WaterMesh.height(id)` still maps a flow
+level to a fraction of a block for gameplay queries (swimming, boats, the
+`water_cell` command); the mesher derives its own drawing height from that value:
+
+- A cell with water directly above it reads as a full block. A falling column
+  therefore draws one continuous side face from the lip to the floor instead of
+  a short half-height shelf per level. The flow level in voxel data is unchanged,
+  so reach after landing and attenuation still follow the simulation rules.
+- Every top corner takes a single height averaged from the up-to-four columns
+  touching that corner, including columns in neighbouring chunks. Each column
+  contributes its nearest water surface one layer above, level or below, so a
+  cascade down terrain steps reads as a slope instead of a staircase. Flat lakes
+  stay flat, and adjacent tiles share the exact same corner so no triangular
+  seam opens between them. Drops larger than one block remain waterfalls: a cell
+  with water above keeps layer-only corners so its full-height face is never
+  pulled down by a lower neighbour.
+
+Water-to-water faces are omitted: shared corner heights already form a
+continuous surface, so no vertical step is drawn between two flow cells. Faces
+are still omitted against solid blocks, including across chunk boundaries. The
+shader keeps partial alpha with a small ripple term and disables shadow casting;
+it still uses ordinary alpha blending, so overlapping transparent surfaces can
+exhibit sorting artifacts. Crests drift diagonally across level surfaces and
+shift with height so a slope reads as flowing downhill; exposed sides carry
+streaks that descend a falling curtain. Waves animate color, not geometry, and
+there is no special waterfall material. `water_stats` reports water chunk and
+triangle counts.
 
 The version 6 bank correction removed the visible vertical water sheets at
 generated shores. Runtime flow can still expose a face at the leading edge of a
@@ -178,6 +199,10 @@ performs both transfers atomically with `Inventory.exchange_with_edit`:
 The APIs are `WaterActions.fill_bucket`, `WaterActions.place_bucket` and
 `WaterActions.find_source`, suitable for future irrigation, ponds and NPC water
 transport. Those systems are not implemented.
+
+Ground items do not dam flow: simulation water may occupy a cell holding a drop,
+so pickups left on a ledge cannot hold open a dry pocket. Other block placement
+still refuses those cells, and beds remain dry for both player edits and flow.
 
 ## Boats
 
@@ -265,9 +290,18 @@ placement/movement/recovery, water meshing boundaries and persistence.
 basins measured against version 6, profiler behaviour, hull geometry, unoccupied
 flotation and swim state. `water_phase3_smoke.gd` drives the real player through
 boarding, standing, rowing, dismounting and two save/load cycles, then walks a
-villager across a three-deep channel end to end.
+villager across a three-deep channel end to end. `test_water_surface.gd` checks
+the falling curtain reaches the block above, shared corner heights on a sloping
+stream, a flat lake and a one-block cascade, a deep drop that stays a waterfall,
+the absence of internal water faces, and full-height corners across a chunk
+intersection.
 
 ## Limits and evidence
+
+The current suite runs **2,320 checks, zero failures**. A synthetic, fully
+covered 16×16 chunk builds its water mesh in about 6.7 ms mean over 100 headless
+builds; that is CPU mesh construction, not a rendered frame, and no new gameplay
+frame benchmark was run.
 
 Full automated suite after phase 3: **2,043 checks, zero failures** (see
 `output.md` for the exact final count). The previous milestone's stationary
@@ -287,3 +321,18 @@ villager, fill/pour a bucket, and place, row, stand up, sit down, dismount and
 recover a boat. None of those visual checks were performed in this milestone:
 the work ran headless, so no rendered frame or frame-time measurement exists for
 water, boats or swimming.
+
+## Stabilization update
+
+Runtime flow now distinguishes supported lateral spreading from vertical
+descent. Sources supported by terrain or their lake column can spill over an
+edge, and flowing water on solid ground can spread horizontally. Unsupported
+falling flow keeps its incoming level and descends without creating a new
+horizontal sheet at every height. It reaches and spreads across a lower basin
+floor while retaining bounded horizontal attenuation.
+
+Standing boat attachment is checked against boat-local deck bounds after real
+player motion. Walking, jumping, falling or swimming beyond a small rail
+tolerance releases the occupant in place and never teleports the player back.
+Paddle animation follows seated occupancy and current rowing input rather than
+residual hull speed, so coasting can continue while the paddles return to rest.

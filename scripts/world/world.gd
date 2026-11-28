@@ -62,6 +62,17 @@ var _prep_total := 0
 var _prep_revision := 0
 var _preparing := false
 
+## Runtime terrain rebuild scheduling. Real gameplay enables this after initial
+## preparation; direct unit-test worlds remain synchronous by default. Keys are
+## deduplicated so rapid edits rebuild each affected chunk only once with the
+## latest authoritative voxel data.
+var defer_runtime_rebuilds := false
+var rebuild_budget_ms := 5.0
+var _rebuild_queue: Array[Vector2i] = []
+var _rebuild_pending: Dictionary = {}
+var _rebuild_vegetation_flags: Dictionary = {}
+var _rebuild_max_pending := 0
+
 ## Opt-in main-thread timings (`profile on` in the developer console). Declared
 ## before `water` so it exists when the simulation is configured.
 var profiler := PerfProfiler.new()
@@ -69,6 +80,8 @@ var profiler := PerfProfiler.new()
 var water := WaterSimulation.new()
 
 func _physics_process(delta: float) -> void:
+	if defer_runtime_rebuilds and not simulation_paused:
+		step_runtime_rebuilds(rebuild_budget_ms)
 	if not _preparing and not simulation_paused:
 		if profiler.enabled:
 			var started := Time.get_ticks_usec()
@@ -203,11 +216,12 @@ func _init() -> void:
 	water.configure(get_block, is_inside, _apply_water_edits)
 
 func _apply_water_edits(edits: Array) -> void:
-	# One protected cell must not reject an entire independent flow batch.
+	# One protected cell must not reject an entire independent flow batch. Beds
+	# stay dry; ground items float in water instead of holding open dry pockets.
 	var allowed: Array = []
 	for edit: Dictionary in edits:
 		var cell: Vector3i = edit.position
-		if drops.has(cell) or beds.footprint.has(cell) or beds.footprint.has(cell - Vector3i.UP) or beds.footprint.has(cell + Vector3i.UP):
+		if beds.footprint.has(cell) or beds.footprint.has(cell - Vector3i.UP) or beds.footprint.has(cell + Vector3i.UP):
 			continue
 		allowed.append(edit)
 	if not allowed.is_empty():
@@ -562,6 +576,7 @@ func clear() -> void:
 		_destroy_node(node)
 	drops.clear()
 	cancel_preparation()
+	cancel_runtime_rebuilds()
 	for node: Node in chunk_nodes.values():
 		_destroy_node(node)
 	chunk_nodes.clear()
@@ -705,7 +720,9 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 		var block_id := int(edit.get("block", Blocks.AIR))
 		if (block_id != Blocks.AIR and (beds.footprint.has(world_pos) or beds.footprint.has(world_pos - Vector3i.UP))) or (not Blocks.is_solid(block_id) and beds.footprint.has(world_pos + Vector3i.UP)):
 			return false
-		if block_id != Blocks.AIR and drops.has(world_pos):
+		# Water may share a cell with a ground item so flow cannot be dammed by
+		# a pickup; other block placement still leaves drops alone.
+		if block_id != Blocks.AIR and not Blocks.is_water(block_id) and drops.has(world_pos):
 			return false
 		if not is_inside(world_pos) or not Blocks.is_valid(block_id):
 			return false
@@ -794,18 +811,25 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 	var mesh_build_us := 0
 	var mesh_assign_us := 0
 	var mesh_chunks := 0
-	for chunk_pos: Vector2i in dirty.keys():
-		var timings := _rebuild_chunk(chunk_pos, vegetation_dirty.has(chunk_pos))
-		mesh_chunks += 1
-		mesh_us += int(timings["mesh_us"])
-		collision_us += int(timings["collision_us"])
-		vegetation_us += int(timings["vegetation_us"])
-		mesh_build_us += int(timings["mesh_build_us"])
-		mesh_assign_us += int(timings["mesh_assign_us"])
+	if defer_runtime_rebuilds:
+		for chunk_pos: Vector2i in dirty.keys():
+			queue_runtime_rebuild(chunk_pos, vegetation_dirty.has(chunk_pos))
+	else:
+		for chunk_pos: Vector2i in dirty.keys():
+			var timings := _rebuild_chunk(chunk_pos, vegetation_dirty.has(chunk_pos))
+			mesh_chunks += 1
+			mesh_us += int(timings["mesh_us"])
+			collision_us += int(timings["collision_us"])
+			vegetation_us += int(timings["vegetation_us"])
+			mesh_build_us += int(timings["mesh_build_us"])
+			mesh_assign_us += int(timings["mesh_assign_us"])
 	for chunk_pos: Vector2i in vegetation_dirty.keys():
 		if dirty.has(chunk_pos):
 			continue
-		vegetation_us += _rebuild_vegetation(chunk_pos)
+		if defer_runtime_rebuilds:
+			queue_runtime_rebuild(chunk_pos, true)
+		else:
+			vegetation_us += _rebuild_vegetation(chunk_pos)
 	for chunk_pos: Vector2i in water_dirty:
 		if not dirty.has(chunk_pos) and chunk_nodes.has(chunk_pos):
 			chunk_nodes[chunk_pos].water_instance.mesh = WaterMesh.build(chunks, chunk_pos)
@@ -816,7 +840,7 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 	)
 	if profiler.enabled:
 		profiler.record("edit", edit_elapsed_us)
-		profiler.set_gauge("dirty_chunks", dirty.size() + water_dirty.size())
+		profiler.set_gauge("dirty_chunks", _rebuild_pending.size() + water_dirty.size())
 
 	for position: Vector3i in changed_positions:
 		water.changed(position)
@@ -854,6 +878,51 @@ func _remove_dangling_decorations(changed: Array[Dictionary], changed_positions:
 func _add_if_loaded(dirty: Dictionary, chunk_pos: Vector2i) -> void:
 	if chunk_nodes.has(chunk_pos):
 		dirty[chunk_pos] = true
+
+## Adds one chunk to the bounded runtime queue. Repeated edits only update the
+## existing entry, so the eventual build always uses current voxel bytes.
+func queue_runtime_rebuild(chunk_pos: Vector2i, with_vegetation := false) -> void:
+	if not chunk_nodes.has(chunk_pos):
+		return
+	if with_vegetation:
+		_rebuild_vegetation_flags[chunk_pos] = true
+	if _rebuild_pending.has(chunk_pos):
+		return
+	_rebuild_pending[chunk_pos] = geometry_revision
+	_rebuild_queue.append(chunk_pos)
+	_rebuild_max_pending = maxi(_rebuild_max_pending, _rebuild_pending.size())
+
+## Applies at least one queued result, then stops after the per-frame budget.
+## Scene-tree, rendering and physics shape changes remain on the main thread.
+func step_runtime_rebuilds(budget_ms := 5.0) -> int:
+	var started := Time.get_ticks_usec()
+	var budget_us := maxi(0, int(maxf(0.0, budget_ms) * 1000.0))
+	var completed := 0
+	while not _rebuild_queue.is_empty():
+		var chunk_pos: Vector2i = _rebuild_queue.pop_front()
+		if not _rebuild_pending.erase(chunk_pos):
+			continue
+		_rebuild_chunk(chunk_pos, _rebuild_vegetation_flags.erase(chunk_pos))
+		completed += 1
+		if Time.get_ticks_usec() - started >= budget_us:
+			break
+	if profiler.enabled:
+		profiler.set_gauge("dirty_chunks", _rebuild_pending.size())
+		profiler.set_gauge("max_dirty_chunks", _rebuild_max_pending)
+	return completed
+
+func pending_runtime_rebuilds() -> int:
+	return _rebuild_pending.size()
+
+func finish_runtime_rebuilds() -> void:
+	while not _rebuild_queue.is_empty():
+		step_runtime_rebuilds(1000000000.0)
+
+func cancel_runtime_rebuilds() -> void:
+	_rebuild_queue.clear()
+	_rebuild_pending.clear()
+	_rebuild_vegetation_flags.clear()
+	_rebuild_max_pending = 0
 
 ## Rebuilds one chunk's render mesh + collision (and optionally its vegetation).
 ## Returns timing data.
@@ -903,6 +972,7 @@ func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false) -> Diction
 ## Rebuilds every chunk including its vegetation (generation and save loading).
 func rebuild_all() -> void:
 	cancel_preparation()
+	cancel_runtime_rebuilds()
 	for chunk_pos: Vector2i in chunks.keys():
 		_rebuild_chunk(chunk_pos, true)
 

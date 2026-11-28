@@ -12,6 +12,11 @@ const WORK_PERIOD := 0.36
 const GESTURE_TIME := 0.70
 ## Seconds to blend between the walk cycle and the swim cycle.
 const SWIM_BLEND := 0.22
+## Render-only submersion and forward pitch while swimming. Buoyancy keeps the
+## collision body at the surface; these put the visible torso in the water and
+## leave only the head above it.
+const SWIM_SINK := 0.85
+const SWIM_PITCH := 0.45
 
 var _parts: Array[MeshInstance3D] = []
 var _world_material: Material
@@ -167,7 +172,10 @@ func animate(delta: float, moving: bool, speed: float, activity := "", look_pitc
 		_sleep_indicator.position = Vector3(0.04, 1.37, -0.80 - 0.045 * pulse)
 		_sleep_indicator.scale = Vector3.ONE * (0.98 + 0.06 * pulse)
 		_sleep_indicator.modulate.a = 0.82 + 0.18 * pulse
-	_shadow.visible = grounded
+	# Sleep owns the root transform and shadow; writing either here would erase
+	# the bed anchor computed on the physics tick.
+	if _sleep_weight < 0.001:
+		_shadow.visible = grounded
 	_gesture_left = maxf(_gesture_left - delta, 0.0)
 	if moving or activity != "" or delta == 0.0:
 		_gesture_left = 0.0
@@ -278,6 +286,16 @@ func animate(delta: float, moving: bool, speed: float, activity := "", look_pitc
 		_arm_right.rotation = _arm_right.rotation.lerp(
 			Vector3(stroke_right, 0.10, 0.34 + 0.60 * tread), weight)
 		_shadow.visible = false
+	# Buoyancy keeps the collision/navigation body at the authoritative water
+	# surface. Sink and pitch the rendered root so the torso and arms sit in the
+	# water and only the head clears it, instead of leaving an upright villager
+	# hovering above the lake. While the sleep pose is active it owns the root
+	# transform, so this must not write it (or it would drop the bed anchor).
+	if _sleep_weight < 0.001:
+		var root_weight := smoothstep(0.0, 1.0, _swim_weight)
+		transform = Transform3D(
+			Basis(Vector3.RIGHT, -SWIM_PITCH * root_weight),
+			Vector3(0.0, -SWIM_SINK * root_weight, 0.0))
 	var rise := (float(_look.get("height", 1.0)) - 1.0) * 0.6
 	_head.position.y += rise
 	_arm_left.position.y += rise * 0.6

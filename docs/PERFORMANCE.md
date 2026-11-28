@@ -89,3 +89,21 @@ For a 6×6 world and 120 goals at radius 11, bounded NPC path planning measured 
 ## Terrain diagnostics and constraints
 
 `tests/world_diagnostics.gd` reads chunk arrays to report elevation, surface materials, ponds, exposed stone, vegetation and reachable resources. On representative Small, Medium and Large seeds, wood, stone, berries and usable water were reachable from spawn within bounded A*. Some ponds 19–21.5 blocks from spawn remained beyond a villager's 900-cell local flood. The world generator's version-1 through version-3 block hashes remain regression fixtures. Runtime chunk streaming is not implemented; [streaming readiness](STREAMING.md) describes prerequisites.
+
+## Water stabilization rebuild queue
+
+Runtime gameplay now queues and deduplicates dirty terrain chunks while voxel
+data remains authoritative. Mesh creation, render assignment and collision-shape
+replacement stay on the main thread. One chunk is always allowed to complete;
+additional work stops once the 5 ms slice is consumed. An individual chunk can
+therefore still exceed the nominal budget.
+
+Fresh headless measurements on the development host used 30 toggles at one
+cell. The clean pre-change snapshot averaged 27.54 ms per interior edit
+(30.11 ms worst) and 49.49 ms per border edit (51.16 ms worst). With gameplay
+deferral enabled, submission averaged 0.029 ms interior (0.035 ms p95,
+0.089 ms worst) and 0.034 ms at a border (0.049 ms p95, 0.111 ms worst).
+The edits coalesced to one and two pending chunks; settling cost 27.518 ms and
+50.913 ms respectively. This improves input latency and repeated-edit
+coalescing, not the cost of one mesh build. No claim is made that historical
+400 ms rendered spikes are eliminated.

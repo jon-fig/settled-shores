@@ -20,6 +20,7 @@ func run(tf: TestFramework) -> void:
 	_navigation(tf)
 	_save_versions(tf)
 	_edit_profiling(tf)
+	_runtime_rebuild_queue(tf)
 
 func _generation_determinism(tf: TestFramework) -> void:
 	tf.begin_suite("Milestone 4.3 deterministic generation")
@@ -82,6 +83,33 @@ func _diagnostics(tf: TestFramework) -> void:
 	tf.equal(String(again["sha256"]), String(stats["sha256"]), "diagnostics hash is stable across runs")
 	tf.equal(String(stats["sha256"]), before, "diagnostic hash matches the authoritative chunk data")
 	tf.check(Diagnostics.format_summary(stats).contains("near spawn:"), "summary text includes spawn resource access")
+	world.free()
+
+func _runtime_rebuild_queue(tf: TestFramework) -> void:
+	tf.begin_suite("Bounded runtime terrain rebuilds")
+	var world := VoxelWorld.new()
+	world.generate(4242, 2, 1)
+	world.defer_runtime_rebuilds = true
+	var rebuilt: Array[Vector2i] = []
+	world.chunk_rebuilt.connect(func(pos: Vector2i) -> void: rebuilt.append(pos))
+	var cell := Vector3i(8, 40, 8)
+	tf.check(world.set_block(cell, Blocks.STONE), "the first deferred edit updates authoritative voxels")
+	tf.check(world.set_block(cell + Vector3i.UP, Blocks.STONE), "a second edit to the same chunk is accepted")
+	tf.equal(world.pending_runtime_rebuilds(), 1, "repeated edits deduplicate one pending chunk")
+	tf.equal(rebuilt.size(), 0, "deferred edits do not rebuild synchronously")
+	world.step_runtime_rebuilds(0.0)
+	tf.equal(world.pending_runtime_rebuilds(), 0, "one bounded step settles the queued chunk")
+	tf.equal(rebuilt.count(Vector2i.ZERO), 1, "the coalesced chunk rebuilds once")
+	tf.check(world.chunk_nodes[Vector2i.ZERO].collision_shape.shape != null, "the applied result updates collision with rendering")
+
+	# A save records authoritative bytes even while derived geometry is pending.
+	tf.check(world.set_block(Vector3i(15, 40, 8), Blocks.STONE), "a border edit queues affected chunks")
+	tf.equal(world.pending_runtime_rebuilds(), 2, "a border edit queues both chunks without duplicates")
+	var payload := world.to_save_data(world.spawn_position, Vector2.ZERO)
+	var saved: PackedByteArray = Marshalls.base64_to_raw(payload.chunks["0,0"])
+	tf.equal(int(saved[WorldConfig.chunk_index(Vector3i(15, 40, 8))]), Blocks.STONE, "saving pending work preserves authoritative terrain")
+	world.finish_runtime_rebuilds()
+	tf.equal(world.pending_runtime_rebuilds(), 0, "finishing drains all pending rebuilds")
 	world.free()
 
 func _accessibility(tf: TestFramework) -> void:

@@ -68,9 +68,11 @@ walk cycle instead of switching to a swim pose. `swim_depth` is exposed for
 forward, the arms alternate a forward reach and a pull, and the legs kick; the
 stroke speed follows movement speed. A swimmer that stops moving treads water
 with a slow scull instead of freezing, and the pose blends back to walking on
-leaving the water. The contact shadow is hidden while swimming. No animation
-clip is used: the transforms are procedural, so there is no state machine to
-desynchronise.
+leaving the water. The contact shadow is hidden while swimming. The sleep pose
+and the swim pose both own the model's root transform; only one can be active,
+so the render loop leaves that transform alone while the sleep blend is running
+instead of dropping the bed anchor. No animation clip is used: the transforms
+are procedural, so there is no state machine to desynchronise.
 
 `water_phase3_smoke.gd` verifies a full route: a villager on dry land is given a
 destination across a three-block-deep channel, walks to the water, enters it
@@ -90,7 +92,7 @@ Needs latch below 35 and release at 65. A reserve at 12 or below can interrupt o
 
 ## Sleeping presentation
 
-`VillagerModel` blends the existing rigid body into an oriented lying pose anchored to the reserved bed. The pose is aligned with the pillow end, lies along the mattress for every cardinal bed orientation, and blends back to standing on waking, interruption or bed removal. Only villagers genuinely in `sleeping` phase in a reserved bed display the small camera-facing `Zzz` label. The label pulses gently and hides immediately on waking; grounded rest never shows it. The presentation is a single lightweight label per actor, not a new animation loop.
+`VillagerModel` blends the existing rigid body into an oriented lying pose anchored to the reserved bed. The anchor stays at the mattress height for the whole blend — the idle-frame animation does not rewrite the model's origin while the pose is active, so a sleeper cannot sink into the floor or ride above the quilt. The pose is aligned with the pillow end, lies along the mattress for every cardinal bed orientation, and blends back to standing on waking, interruption or bed removal. Only villagers genuinely in `sleeping` phase in a reserved bed display the small camera-facing `Zzz` label. The label pulses gently and hides immediately on waking; grounded rest never shows it. The presentation is a single lightweight label per actor, not a new animation loop.
 
 ## Social events and speech
 
@@ -105,3 +107,12 @@ Wandering candidates are accepted only when bounded navigation finds routes both
 The eight authored looks live in `scripts/npc/villager_appearance.gd`, keyed by `vlg_1` through `vlg_8`. Add a look by combining a hairstyle, optional facial hair, collar and waist or shoulder accessories with independent skin, hair, fabric, leather and metal colors. Build and height multipliers adjust the visual proportions around the shared pivots. `humanoid_geometry.gd` batches each pivot's geometry into one mesh and uses one shared vertex-color material. Open and closed eye meshes share the head pivot and switch on the existing sleep signal. Unlisted IDs use the same geometry with colors from their saved appearance.
 
 Console commands such as `npc_info vlg_1` and `npc_visit vlg_1` accept canonical IDs and longer legacy aliases. Loading normalizes legacy numeric IDs before checking uniqueness. A saved Fern at slot eight restores as Leo. The old ID strings still seed wandering and routine offsets for those identities.
+
+## Swimming alignment
+
+Buoyancy and navigation keep the authoritative collision body at the water
+surface. The rendered model receives a blended 0.85 m downward offset and a
+0.45 rad forward pitch, placing the torso and arm strokes in the water with only
+the head just above it. A smaller offset left an upright villager hovering over
+the lake. Both offsets are visual-only and do not change collision, shoreline
+exits, the shared skeleton or model proportions.

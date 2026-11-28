@@ -201,6 +201,10 @@ func _villager_beds() -> void:
 	_tf.check(ada.tasks.rest.reserved != milo.tasks.rest.reserved, "each sleeper retains a different reservation")
 	await _frames(24)
 	_tf.check(absf(ada.model.global_basis.y.y) < 0.08 and absf(milo.model.global_basis.y.y) < 0.08, "both live models lie horizontally")
+	for sleeper: Villager in [ada, milo]:
+		var anchor := float(sleeper.tasks.rest.reserved.y) + BedSites.HEIGHT + 0.126
+		_tf.check(absf(sleeper.model.global_position.y - anchor) < 0.05,
+			"%s lies on the bed instead of at the floor (expected %.3f, got %.3f)" % [sleeper.display_name, anchor, sleeper.model.global_position.y])
 	_tf.check(ada.model._sleep_indicator.visible and milo.model._sleep_indicator.visible and not tess.model._sleep_indicator.visible, "only villagers asleep in beds show Zzz")
 	_tf.equal(_sleep_status_count(ada.npc_id, "sleeping"), 1, "Ada publishes one actual sleep transition")
 	_tf.equal(_sleep_status_count(milo.npc_id, "sleeping"), 1, "Milo publishes one actual sleep transition")
