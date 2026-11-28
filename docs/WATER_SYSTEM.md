@@ -200,6 +200,10 @@ The APIs are `WaterActions.fill_bucket`, `WaterActions.place_bucket` and
 `WaterActions.find_source`, suitable for future irrigation, ponds and NPC water
 transport. Those systems are not implemented.
 
+Ground items do not dam flow: simulation water may occupy a cell holding a drop,
+so pickups left on a ledge cannot hold open a dry pocket. Other block placement
+still refuses those cells, and beds remain dry for both player edits and flow.
+
 ## Boats
 
 A boat costs 5 planks. It is a lightweight `Node3D` entity (`Boat`) with an

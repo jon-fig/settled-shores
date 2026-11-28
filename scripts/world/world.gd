@@ -216,11 +216,12 @@ func _init() -> void:
 	water.configure(get_block, is_inside, _apply_water_edits)
 
 func _apply_water_edits(edits: Array) -> void:
-	# One protected cell must not reject an entire independent flow batch.
+	# One protected cell must not reject an entire independent flow batch. Beds
+	# stay dry; ground items float in water instead of holding open dry pockets.
 	var allowed: Array = []
 	for edit: Dictionary in edits:
 		var cell: Vector3i = edit.position
-		if drops.has(cell) or beds.footprint.has(cell) or beds.footprint.has(cell - Vector3i.UP) or beds.footprint.has(cell + Vector3i.UP):
+		if beds.footprint.has(cell) or beds.footprint.has(cell - Vector3i.UP) or beds.footprint.has(cell + Vector3i.UP):
 			continue
 		allowed.append(edit)
 	if not allowed.is_empty():
@@ -719,7 +720,9 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 		var block_id := int(edit.get("block", Blocks.AIR))
 		if (block_id != Blocks.AIR and (beds.footprint.has(world_pos) or beds.footprint.has(world_pos - Vector3i.UP))) or (not Blocks.is_solid(block_id) and beds.footprint.has(world_pos + Vector3i.UP)):
 			return false
-		if block_id != Blocks.AIR and drops.has(world_pos):
+		# Water may share a cell with a ground item so flow cannot be dammed by
+		# a pickup; other block placement still leaves drops alone.
+		if block_id != Blocks.AIR and not Blocks.is_water(block_id) and drops.has(world_pos):
 			return false
 		if not is_inside(world_pos) or not Blocks.is_valid(block_id):
 			return false

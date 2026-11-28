@@ -89,10 +89,19 @@ func run(tf: TestFramework) -> void:
 	tf.check(decoded.ok, "flowing IDs decode in saved chunk bytes")
 	var bytes: PackedByteArray = decoded.chunks[Vector2i.ZERO]
 	tf.equal(int(bytes[WorldConfig.chunk_index(Vector3i(2, 2, 2))]), Blocks.flowing_water_id(2), "saved water retains level")
-	var protected := Vector3i(4, 2, 4)
-	var open := Vector3i(5, 2, 4)
-	world.drops[protected] = ["stone", 1]
-	world._apply_water_edits([{"position": protected, "block": Blocks.flowing_water_id(7)}, {"position": open, "block": Blocks.flowing_water_id(7)}])
-	tf.equal(world.get_block(protected), Blocks.AIR, "water preserves a ground-item cell")
-	tf.equal(world.get_block(open), Blocks.flowing_water_id(7), "protected cell does not reject unrelated flow")
+	var with_drop := Vector3i(4, 2, 4)
+	var with_bed := Vector3i(5, 2, 4)
+	var open := Vector3i(6, 2, 4)
+	world.drops[with_drop] = ["stone", 1]
+	world.beds.footprint[with_bed] = true
+	world._apply_water_edits([
+		{"position": with_drop, "block": Blocks.flowing_water_id(7)},
+		{"position": with_bed, "block": Blocks.flowing_water_id(7)},
+		{"position": open, "block": Blocks.flowing_water_id(7)},
+	])
+	tf.equal(world.get_block(with_drop), Blocks.flowing_water_id(7), "flow fills a ground-item cell instead of leaving a dry pocket")
+	tf.equal(world.get_block(with_bed), Blocks.AIR, "beds still keep their cells dry")
+	tf.equal(world.get_block(open), Blocks.flowing_water_id(7), "one protected cell does not reject unrelated flow")
+	tf.check(not world.set_block(with_drop, Blocks.STONE), "solid placement still refuses a ground-item cell")
+	tf.equal(world.get_block(with_drop), Blocks.flowing_water_id(7), "the refused solid edit leaves the water in place")
 	world.free()
