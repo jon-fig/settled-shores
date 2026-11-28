@@ -27,6 +27,10 @@ The 4.2 headless benchmark measured full generation plus initial mesh and collis
 
 For a 4×4 seed-2026 world, the later meshing sample found 19,132 visible quads, 137.52 ms mesh construction, 20.50 ms collision construction and 185.1 ms incremental preparation, with a 16.93 ms longest preparation step. An earlier 4×4 sample measured 17,468 quads, 117–365 ms mesh creation and 25–33 ms collision. After resource warm-up, incremental preparation of 16 chunks took 169 ms wall time with a 10.7 ms median and 15.9 ms longest step; an unwarmed first step reached 92.7 ms. These are separate samples and fixtures. The [meshing investigation](MESHING.md) records the greedy-meshing experiment and decision.
 
+## Phase 2 water generation and meshing
+
+A headless phase-2 sample on the development Linux host (Godot 4.7.2, no rendered frame) generated a 4×4 Small seed-4242 version-6 world five times. Median total generation was 404.24 ms (402.14–408.57 ms), of which the water phase was 29.93 ms (29.35–30.80 ms). Building the water mesh for all 16 chunks from the generated data took 145.67 ms median (144.01–148.55 ms) and produced 2,146 triangles. These are CPU data/mesh measurements, not frame times, and the windowed 5.2 sample above remains the latest graphical result. Water mesh construction is synchronous per affected chunk on edits; the simulation's 128-cell tick budget does not bound mesh milliseconds. The complete automated suite after phase 2 reported 1,881 checks and zero failures. No new GPU, VRAM or long-session frame benchmark was run.
+
 ## Editing and navigation
 
 The Milestone 4.3 headless edit profiler measured 12.7–16.1 ms for interior edits, including 9.2–11.0 ms mesh build and 3.3–5.0 ms collision. Border edits across two chunks took 22.9–24.3 ms, with 16.9–18.1 ms mesh build and 5.8–6.2 ms collision. Decoration-only edits rebuilt vegetation in 0.9–1.1 ms. Pickups measured 0.1–0.3 ms. Earlier runs reported wider edit ranges of 12–26 ms interior and 22–83 ms border, illustrating local variance. Mesh and collision changes remain synchronous on terrain edits.
