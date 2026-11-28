@@ -1,0 +1,3 @@
+# Godot ignores this directory entirely (no import, no editor scan), which also
+# keeps the development reference sheets out of exported builds. They are
+# concept art for humans and agents, not runtime resources.
