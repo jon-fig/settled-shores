@@ -52,8 +52,11 @@ var _path_budget := VoxelNavigation.DEFAULT_MAX_NODES
 var inbox := PerceptionInbox.new()
 
 var state := STATE_IDLE
-## True while the body is in a water column; drives buoyancy and swim pacing.
+## True while the body is swimming in deep water; drives buoyancy and swim pacing.
+## Shallow water is waded with the ordinary walk cycle instead.
 var swimming := false
+## Water blocks under the feet at the last physics tick (0 when dry).
+var swim_depth := 0
 var destination := Vector3i.ZERO
 var path: Array[Vector3i] = []
 var last_failure := ""
@@ -137,7 +140,10 @@ func cancel_task() -> Dictionary:
 func move_to_cell(goal: Vector3i, max_nodes := VoxelNavigation.DEFAULT_MAX_NODES) -> bool:
 	if world == null or state == STATE_INTERACTING:
 		return false
+	var started_us := Time.get_ticks_usec() if world.profiler.enabled else 0
 	var result := VoxelNavigation.find_path(world, get_cell(), goal, max_nodes)
+	if world.profiler.enabled:
+		world.profiler.record("pathfinding", Time.get_ticks_usec() - started_us)
 	replan_count = 0
 	if not bool(result["ok"]):
 		last_failure = String(result["error"])
@@ -316,8 +322,11 @@ func _physics_process(delta: float) -> void:
 
 	# Buoyancy replaces gravity while in water. The target keeps the feet on the
 	# local surface, so a villager cannot sink or be launched out of a lake.
+	# One- and two-block water is waded: only deeper water uses the swim pose, so
+	# a villager standing in a puddle no longer animates as if swimming.
 	var surface := _water_surface()
-	swimming = surface > -INF and global_position.y <= surface + 0.9
+	swim_depth = VoxelNavigation.water_depth(world, get_cell()) if surface > -INF else 0
+	swimming = surface > -INF and swim_depth >= 2 and global_position.y <= surface + 0.9
 	if swimming:
 		velocity.y = move_toward(velocity.y, (surface + 0.02 - global_position.y) * BUOYANCY, 20.0 * delta)
 	elif not is_on_floor():
@@ -433,7 +442,10 @@ func _replan_current() -> bool:
 	replan_count += 1
 	if replan_count > MAX_REPLANS_PER_GOAL:
 		return false
+	var started_us := Time.get_ticks_usec() if world.profiler.enabled else 0
 	var result := VoxelNavigation.find_path(world, get_cell(), destination, _path_budget)
+	if world.profiler.enabled:
+		world.profiler.record("pathfinding", Time.get_ticks_usec() - started_us)
 	if not bool(result["ok"]):
 		last_failure = String(result["error"])
 		return false
@@ -537,6 +549,7 @@ func get_debug_info() -> Dictionary:
 		"stalled_intervals": _stuck_strikes,
 		"last_failure": last_failure,
 		"swimming": swimming,
+		"swim_depth": swim_depth,
 		"movement": "swim" if swimming else "walk",
 		"rest_decision": rest_decision,
 		"controller": controller.controller_id() if controller != null else "none",
