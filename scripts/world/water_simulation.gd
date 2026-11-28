@@ -91,7 +91,13 @@ func tick() -> void:
 		else:
 			for side: Vector3i in SIDES:
 				var neighbor := int(read.call(cell + side))
-				if Blocks.is_water(neighbor):
+				# Sources can spill from a lake edge. Flowing water spreads sideways
+				# only after reaching solid support; an unsupported falling column
+				# therefore stays continuous instead of growing a transparent shelf
+				# at every height on the way down.
+				var below_neighbor := int(read.call(cell + side + Vector3i.DOWN))
+				var supported := Blocks.is_solid(below_neighbor) or (neighbor == Blocks.SPRING and Blocks.is_water(below_neighbor))
+				if Blocks.is_water(neighbor) and supported:
 					level = maxi(level, Blocks.water_level(neighbor) - 1)
 		var desired := Blocks.flowing_water_id(level)
 		if desired != current:

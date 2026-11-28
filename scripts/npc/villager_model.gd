@@ -278,6 +278,10 @@ func animate(delta: float, moving: bool, speed: float, activity := "", look_pitc
 		_arm_right.rotation = _arm_right.rotation.lerp(
 			Vector3(stroke_right, 0.10, 0.34 + 0.60 * tread), weight)
 		_shadow.visible = false
+	# Buoyancy keeps the collision/navigation body at the authoritative water
+	# surface. Lower only the rendered model so the torso and arms intersect the
+	# surface naturally while the head remains above it.
+	position.y = lerpf(0.0, -0.38, smoothstep(0.0, 1.0, _swim_weight))
 	var rise := (float(_look.get("height", 1.0)) - 1.0) * 0.6
 	_head.position.y += rise
 	_arm_left.position.y += rise * 0.6

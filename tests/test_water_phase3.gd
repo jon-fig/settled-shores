@@ -231,6 +231,7 @@ func _water_propagation(tf: TestFramework) -> void:
 	_settle(column)
 	tf.equal(Blocks.water_level(column.get_block(Vector3i(8, 6, 8))), 8, "falling water reaches the floor at full level")
 	tf.equal(Blocks.water_level(column.get_block(Vector3i(8, 7, 8))), 8, "the falling column stays full")
+	tf.equal(column.get_block(Vector3i(9, 7, 8)), Blocks.AIR, "an unsupported fall does not grow horizontal shelves")
 	tf.equal(Blocks.water_level(column.get_block(Vector3i(15, 6, 8))), 1, "the spread thins to one level seven cells out")
 	tf.equal(column.get_block(Vector3i(16, 6, 8)), Blocks.AIR, "a single source has a bounded horizontal reach")
 	column.free()
@@ -468,6 +469,21 @@ func _boat_geometry(tf: TestFramework) -> void:
 			tf.check(top > Boat.HULL_FLOOR, "the deck surface sits above the hull floor")
 			tf.check(box.x < Boat.WIDTH and box.z < Boat.LENGTH, "the deck plate fits inside the hull")
 	tf.check(boat.deck_position().y >= Boat.DECK_TOP, "the standing position rests on the deck surface")
+	tf.check(boat.supports_standing(boat.deck_position()), "the deck position is physically aboard")
+	tf.check(not boat.supports_standing(boat.deck_position() + Vector3(2.0, 0.0, 0.0)), "walking beyond the deck clears physical support")
+	var rower := Node3D.new()
+	boat.occupied_by = rower
+	boat.seated = true
+	boat.throttle = 1.0
+	boat._process(0.5)
+	tf.check(boat._paddling > 0.0, "active rowing starts the paddle stroke")
+	boat.speed = 4.0
+	boat.throttle = 0.0
+	boat.seated = false
+	for _i in range(10):
+		boat._process(0.1)
+	tf.check(boat._paddling < 0.01, "standing stops paddles despite residual boat speed")
+	rower.free()
 	boat.free()
 
 # ---------------------------------------------------------------------------
@@ -559,6 +575,7 @@ func _swimming_state(tf: TestFramework) -> void:
 	for _i in range(30):
 		model.animate(1.0 / 60.0, true, 1.8, "", 0.0, false, true)
 	tf.check(model._swim_weight > 0.9, "the swim pose blends in while swimming")
+	tf.check(model.position.y < -0.30, "the swimming model is visually submerged below its navigation body")
 	var arm_first: float = model._arm_left.rotation.x
 	var leg_first: float = model._leg_left.rotation.x
 	var arm_low := arm_first
@@ -581,6 +598,7 @@ func _swimming_state(tf: TestFramework) -> void:
 	for _i in range(30):
 		model.animate(1.0 / 60.0, true, 2.4, "", 0.0, true, false)
 	tf.check(model._swim_weight < 0.05, "the swim pose blends out on leaving the water")
+	tf.check(absf(model.position.y) < 0.03, "walking restores the model to its physical origin")
 	tf.check(absf(model._torso.rotation.x - (-0.055)) < 0.2, "ordinary walking restores the walk pose")
 	tf.equal(model._shadow.visible, true, "the contact shadow returns on land")
 
