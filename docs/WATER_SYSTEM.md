@@ -130,15 +130,23 @@ ground down to a shallow tongue; springs, flat lakes, upstream seams and
 falling curtains keep their full corners. The taper reads neighbour bytes, so
 two chunks sharing a corner derive the same height.
 
-The shader keeps partial alpha and disables shadow casting. It writes depth while
-blending, so a nearer water surface owns the pixel and a farther one cannot
-paint over it. That applies within one mesh and across chunk meshes, while opaque
-terrain remains visible through the water. Highlights follow the downhill normal
-of a slope (and turn with the channel); flat pools keep a quieter ripple. Falling
-curtains carry longer, higher-contrast streaks that now travel downward, with a
-small foam accent local to the bottom of the face. Waves animate color, not
-geometry, and there is no special waterfall material. `water_stats` reports
-water chunk, triangle and pending rebuild counts.
+The shader keeps ordinary alpha blending (`depth_draw_opaque`) and disables
+shadow casting. The previous `depth_draw_always` attempt wrote depth from a
+nearer face before farther faces were drawn, which cut off parts of overlapping
+waterfalls and occluded later transparent objects without guaranteeing correct
+compositing. Water instances now sort by their real AABB centre, so chunk meshes
+order back-to-front; blending still shows submerged terrain and overlapping
+sheets. Godot has no order-independent transparency on the Compatibility
+renderer, so extreme interpenetrating faces can still show order artifacts.
+
+Water faces carry the true quad normal, not the axis-aligned box normal, so
+stream crests follow the downhill direction and turn with a bend. Flat bodies
+keep a full-amplitude crossed-wave sway; flowing water mixes in a directional
+crest; falling curtains carry downward streaks and a small foam accent confined
+to the foot of a real curtain (`UV.x`). Low corners read as shallow water and are
+a little lighter. Waves animate color, not geometry, and there is no special
+waterfall material. `water_stats` reports water chunk, triangle and pending
+rebuild counts.
 
 ## Rebuild queue and worker builds
 
@@ -371,8 +379,9 @@ residual hull speed, so coasting can continue while the paddles return to rest.
 spring edge stays flat, and that two chunks sharing a tapered corner derive the
 same height. `test_water_rebuild.gd` covers coalescing, water-only edits not
 queuing terrain, the corner-neighbour set, stale worker results, world
-replacement and the profiler sections. The required headless run reports
-**2,351 checks, zero failures** after import.
+replacement and the profiler sections. Real per-face normals, curtain joins,
+spring-beside-tip corners and sustained-edit backlogs are also covered. The
+required headless run reports **2,403 checks, zero failures** after import.
 
 A headless CPU benchmark repeated 90 pour/toggle edits at a lake cell on a chunk
 border in a 4×4 seed-4242 world. Before the queue, edit submission averaged
@@ -388,7 +397,11 @@ there; the large win is removing that cost and the full water rebuild from the
 edit path.
 
 `tests/water_sort_capture.gd` builds a repeatable waterfall/pool/second-sheet
-scene with a chunk boundary through the overlap and captures an orbit sweep into
-the ignored `.godot` cache. No rendered frame, sorting sweep, flow-direction
-review or wide-water GPU frame cost was measured in this handoff: all checks ran
-headless. Those graphical checks remain unverified until played in a window.
+scene with a chunk boundary through the overlap, captures a 24-view orbit sweep
+and six time-separated frames into the ignored `.godot` cache. A windowed run on
+Compatibility/OpenGL 3.3 (GTX 750 Ti) measured 16.7 ms/frame on the wide water
+view; a pixel comparison of two motion frames 0.4 s apart changed about 17% of
+the image, confirming visible animation. Orbit, lake-shore and overlap frames
+were inspected: the restored blending shows layered sheets and submerged
+terrain, with no repeated near-face cut-off. Flow direction in motion and the
+owner's gameplay sessions still need a human review.

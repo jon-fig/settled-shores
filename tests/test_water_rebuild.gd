@@ -7,6 +7,7 @@ func run(tf: TestFramework) -> void:
 	_queue_and_dedup(tf)
 	_stale_result_is_rebuilt(tf)
 	_world_switch_drops_pending_work(tf)
+	_sustained_edits_keep_backlog_bounded(tf)
 
 func _world() -> VoxelWorld:
 	var world := VoxelWorld.new()
@@ -87,4 +88,24 @@ func _world_switch_drops_pending_work(tf: TestFramework) -> void:
 	var expected := WaterMesh.build(world.get_chunks(), Vector2i.ZERO)
 	var applied: ArrayMesh = world.chunk_nodes[Vector2i.ZERO].water_instance.mesh
 	tf.equal(_triangle_count(applied), _triangle_count(expected), "the new world keeps its own water surface")
+	world.free()
+
+func _sustained_edits_keep_backlog_bounded(tf: TestFramework) -> void:
+	tf.begin_suite("Water rebuild queue: sustained edits")
+	var world := _world()
+	var cells := [Vector3i(4, 40, 4), Vector3i(20, 40, 4), Vector3i(4, 40, 20), Vector3i(20, 40, 20)]
+	for cell: Vector3i in cells:
+		world.set_block(cell - Vector3i.UP, Blocks.STONE)
+	world.finish_runtime_rebuilds()
+	for iteration in range(30):
+		for cell: Vector3i in cells:
+			world.set_block(cell, Blocks.SPRING if iteration % 2 == 0 else Blocks.FLOW_FIRST)
+		# Interleave dispatch and new edits so some snapshots go stale.
+		world.step_water_rebuilds(0.0)
+		tf.check(world.pending_water_rebuilds() <= cells.size(),
+			"repeated edits coalesce instead of growing an unbounded queue")
+	world.finish_water_rebuilds()
+	tf.equal(world.pending_water_rebuilds(), 0, "continuous edits eventually settle")
+	tf.check(world.water_stale_results <= cells.size() * 30,
+		"stale results stay bounded by the number of edits (%d)" % world.water_stale_results)
 	world.free()
