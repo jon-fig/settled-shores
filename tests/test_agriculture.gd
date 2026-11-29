@@ -4,6 +4,7 @@ extends RefCounted
 ## the developer-tooling smoke tests.
 
 const SOIL := Vector3i(8, 11, 8)
+const ToolModelScript := preload("res://scripts/player/tool_model.gd")
 
 func run(tf: TestFramework) -> void:
 	_definitions(tf)
@@ -13,6 +14,7 @@ func run(tf: TestFramework) -> void:
 	_growth_and_regrow(tf)
 	_persistence(tf)
 	_sim_speed_reset(tf)
+	_hoe_model_and_icon(tf)
 
 func _world() -> VoxelWorld:
 	var world := VoxelWorld.new()
@@ -40,6 +42,28 @@ func _bag() -> Inventory:
 
 func _eye(cell: Vector3i) -> Vector3:
 	return Vector3(cell) + Vector3(0.5, 3.0, 2.0)
+
+func _hoe_model_and_icon(tf: TestFramework) -> void:
+	tf.begin_suite("Agriculture: hoe presentation")
+	tf.check(ToolModelScript.has_model("stone_hoe"), "the hoe has a first-person model")
+	var hoe_icon := ToolModelScript.icon("stone_hoe")
+	var axe_icon := ToolModelScript.icon("stone_axe")
+	tf.check(hoe_icon != null and axe_icon != null, "hoe and axe atlas cells exist")
+	if hoe_icon != null and axe_icon != null:
+		tf.check(hoe_icon.get_image().save_png_to_buffer() != axe_icon.get_image().save_png_to_buffer(),
+			"the hoe inventory icon is not the axe artwork")
+	var hoe := ToolModelScript.new()
+	var axe := ToolModelScript.new()
+	hoe.equip("stone_hoe")
+	axe.equip("stone_axe")
+	var hoe_mesh: ArrayMesh = hoe.mesh
+	var axe_mesh: ArrayMesh = axe.mesh
+	tf.check(hoe_mesh != null and axe_mesh != null, "both equippable tools build meshes")
+	if hoe_mesh != null and axe_mesh != null:
+		tf.check(hoe_mesh.get_aabb().size != axe_mesh.get_aabb().size,
+			"the hoe silhouette differs from the axe in first person")
+		tf.check(hoe_mesh.get_aabb().size.y > axe_mesh.get_aabb().size.y,
+			"the hoe has its own flat blade rather than a stone axe head")
 
 func _sim_speed_reset(tf: TestFramework) -> void:
 	tf.begin_suite("Agriculture: observation speed is session-only")

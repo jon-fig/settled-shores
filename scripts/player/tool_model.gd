@@ -62,6 +62,12 @@ static func _stone_tool(id: String) -> ArrayMesh:
 	_add_wrap(surface, tilt, 0.375, 0.027, 0.067, Color("#8f5336"), 0.68)
 	_add_wrap(surface, tilt, -0.092, 0.024, 0.043, Color("#c79356"))
 	_add_wrap(surface, tilt, 0.29, 0.013, 0.049, Color("#c19669"), -0.16)
+	if id == "stone_hoe":
+		# A hoe is a long handle with a flat blade set across its head. The
+		# shared stone-tool rim reads as an axe at gameplay distance, so the
+		# hoe gets its own silhouette instead of a different rim polygon.
+		_hoe_blade(surface, tilt)
+		return surface.commit()
 	var rim := PackedVector2Array([
 		Vector2(-0.24, -0.12), Vector2(-0.17, 0.012), Vector2(-0.06, 0.064),
 		Vector2(0.08, 0.055), Vector2(0.18, 0.008), Vector2(0.22, -0.09),
@@ -72,12 +78,6 @@ static func _stone_tool(id: String) -> ArrayMesh:
 			Vector2(-0.19, -0.10), Vector2(-0.22, 0.012), Vector2(-0.17, 0.11),
 			Vector2(-0.07, 0.083), Vector2(0.10, 0.05), Vector2(0.09, -0.02),
 			Vector2(-0.075, -0.016),
-		])
-	elif id == "stone_hoe":
-		rim = PackedVector2Array([
-			Vector2(-0.20, -0.14), Vector2(-0.19, 0.026), Vector2(-0.12, 0.074),
-			Vector2(0.10, 0.048), Vector2(0.095, -0.013), Vector2(-0.11, 0.003),
-			Vector2(-0.13, -0.13),
 		])
 	for i in range(rim.size()):
 		var a := Vector3(rim[i].x, rim[i].y + 0.365, 0)
@@ -101,6 +101,27 @@ static func _stone_tool(id: String) -> ArrayMesh:
 				FacetedMesh.triangle(surface, tilt*a, tilt*inner_b, tilt*inner_a, edge)
 				FacetedMesh.triangle(surface, tilt*inner_a, tilt*inner_b, tilt*ridge, face)
 	return surface.commit()
+
+## Flat, wide blade across the handle: the silhouette that reads as a hoe.
+static func _hoe_blade(surface: SurfaceTool, tilt: Basis) -> void:
+	var face := Color("#9c9090")
+	var shadow := Color("#7d7378")
+	var edge := Color("#c8bab0")
+	var front := [
+		Vector3(-0.07, 0.35, 0.024), Vector3(0.27, 0.35, 0.024),
+		Vector3(0.27, 0.46, 0.024), Vector3(-0.07, 0.46, 0.024),
+	]
+	var back := [
+		Vector3(-0.07, 0.35, -0.024), Vector3(0.27, 0.35, -0.024),
+		Vector3(0.27, 0.46, -0.024), Vector3(-0.07, 0.46, -0.024),
+	]
+	for i in range(4):
+		var next := (i + 1) % 4
+		FacetedMesh.triangle(surface, tilt * front[i], tilt * front[next], tilt * back[i], edge)
+		FacetedMesh.triangle(surface, tilt * front[next], tilt * back[next], tilt * back[i], shadow)
+	for triangle: Array in [[0, 1, 2], [0, 2, 3]]:
+		FacetedMesh.triangle(surface, tilt * front[triangle[0]], tilt * front[triangle[1]], tilt * front[triangle[2]], face)
+		FacetedMesh.triangle(surface, tilt * back[triangle[2]], tilt * back[triangle[1]], tilt * back[triangle[0]], face)
 
 static func _add_wrap(surface: SurfaceTool, tilt: Basis, y: float, height: float, radius: float, color: Color, angle := 0.0) -> void:
 	var ring := CylinderMesh.new()
