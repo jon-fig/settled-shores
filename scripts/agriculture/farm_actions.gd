@@ -35,13 +35,28 @@ static func validate(world: VoxelWorld, bag: Inventory, action: String, soil: Ve
 	var plot: Agriculture.Plot = world.farm.plots.get(soil)
 	if plot == null:
 		return "Prepare farmland with a hoe first."
+	# A seedling with no growth is effectively empty. Villagers plant seeds on
+	# dry soil where they stay at stage zero forever, so let the player replace
+	# one instead of blocking the plot with a message about "empty" ground.
+	var seedling := plot.crop != "" and plot.growth <= 0.0
 	world.farm.settle(plot)
 	match action:
 		"plant":
 			if not Crops.TYPES.has(crop):
 				return "Unknown crop."
-			if not clear_above(world, soil) or _occupied(world, soil + Vector3i.UP):
+			if plot.crop != "" and not seedling:
+				return "A %s is already growing here." % Crops.TYPES[plot.crop].name.to_lower()
+			var above := soil + Vector3i.UP
+			if not world.is_inside(above):
+				return "Soil is outside the world."
+			var occupant := world.get_block(above)
+			var replaceable: bool = seedling and plot.crop != "" and occupant == int(Crops.TYPES[plot.crop].block)
+			if occupant != Blocks.AIR and not replaceable:
 				return "The planting space is occupied."
+			if world.beds.footprint.has(above) or world.drops.has(above):
+				return "The planting space is occupied."
+			if _occupied(world, above):
+				return "Someone is standing on this plot."
 			return bag.can_exchange({Crops.TYPES[crop].seed: 1}, {})
 		"water":
 			if plot.crop == "" and not clear_above(world, soil):
@@ -66,7 +81,16 @@ static func perform(world: VoxelWorld, bag: Inventory, eye: Vector3, action: Str
 			return "" if world.set_block(soil, Blocks.FARMLAND, world.placed_resources.has(soil), not world.placed_resources.get(soil, true)) else "Tilling failed."
 		"plant":
 			var rule: Dictionary = Crops.TYPES[crop]
-			return bag.exchange_with_edit({rule.seed: 1}, {}, world.set_block.bind(soil + Vector3i.UP, rule.block), slot)
+			var above := soil + Vector3i.UP
+			var edit := func() -> bool:
+				if not world.is_inside(above):
+					return false
+				# Replace a stage-zero seedling only; both voxel edits are part
+				# of the same inventory transaction.
+				if world.get_block(above) != Blocks.AIR and not world.remove_block(above):
+					return false
+				return world.set_block(above, rule.block)
+			return bag.exchange_with_edit({rule.seed: 1}, {}, edit, slot)
 		"water":
 			return bag.exchange_with_edit({"bucket_water": 1}, {"bucket_empty": 1}, world.farm.water_plot.bind(world.farm.plots[soil]), slot)
 		"harvest":

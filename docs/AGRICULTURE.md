@@ -35,8 +35,12 @@ eaten when other food is available.
 - Dry and moist farmland use different instanced overlays; crop stages reuse four
   shared meshes per crop. All are chunk-batched `MultiMesh` instances with one
   shared vertex-colour material — no per-plant nodes or shaders.
-- Planting requires tilled soil, a clear cell above, the correct planting item,
-  and no actor standing in the planting space.
+- Planting requires tilled soil, the correct planting item and no actor standing
+  in the planting space. A seedling with no growth is treated as empty: planting
+  again replaces that crop voxel in the same inventory transaction, so a seed
+  planted in dry soil (where it would otherwise stay at stage zero forever) can
+  be swapped for another crop. Once growth has started, the plot reports which
+  crop is growing and must be harvested before replanting.
 - Destroying the supporting farmland removes the crop through the existing
   dangling-decoration pass and the farm index.
 - A covering or replacement block above farmland prevents planting and is
@@ -85,7 +89,10 @@ minutes, so closing the game cannot advance crops.
 the shared executor (`VillagerTasks`), used by deterministic controllers, LLM
 controllers and `npc_action` / the developer bridge. Villagers must equip the
 hoe or bucket, carry the planting item, navigate to a reachable adjacent work
-cell and pass the same `FarmActions.validate` checks as the player. Plot
+cell and pass the same `FarmActions.validate` checks as the player. Work
+positions include ordinary level ground one block above and beside the soil,
+not only stepped terrain; `VillagerFarming.work_stands()` is the shared bounded
+candidate search. Plot
 reservations use weak references and are released on completion or actor
 removal. Deterministic gardening is bounded to four local plots and eight per
 village; gardeners do not wait beside immature crops.
