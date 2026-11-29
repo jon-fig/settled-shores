@@ -78,8 +78,13 @@ func tick(npc: Villager, request: Dictionary, delta: float) -> Variant:
 func _approach(npc: Villager, target: Vector3i) -> Variant:
 	if _stands.is_empty():
 		for direction: Vector2i in VoxelNavigation.DIRS_4:
-			for dy: int in [1, 0, 2, -1]:
+			# Standing on the cell above the soil would occupy the planting and
+			# harvesting target, so FarmActions would reject the work. Only
+			# neighbouring ground cells are valid work positions.
+			for dy: int in [0, 2, -1]:
 				var stand := soil + Vector3i(direction.x, dy, direction.y)
+				if stand == target:
+					continue
 				if npc.world.is_walkable(stand) and HarvestAction.can_reach(npc.world, VoxelNavigation.center_of(stand) + Vector3.UP*1.35, target):
 					_stands.append(stand)
 		var origin := npc.get_cell()
@@ -109,11 +114,17 @@ static func next_job(npc: Villager, skip: Vector3i) -> Dictionary:
 		if plot.crop == "" and FarmActions.clear_above(world, plot.cell):
 			var choices := Crops.TYPES.keys()
 			var crop: String = choices[posmod(plot.cell.x + plot.cell.z, choices.size())]
+			# Prefer planting material already carried, then fall back to the
+			# plot's default crop and gather that seed through the normal task.
+			for candidate: String in choices:
+				if bag.count(Crops.TYPES[candidate].seed) > 0:
+					crop = candidate
+					break
 			var item: String = Crops.TYPES[crop].seed
 			if bag.count(item) == 0:
 				return {"action": "gather", "resource": item}
 			return {"action": "plant", "crop": crop, "soil": at}
-		if plot.crop != "" and not plot.mature() and plot.moisture < 60.0:
+		if plot.crop != "" and not plot.mature() and plot.moisture < Agriculture.MOIST_MINUTES * 0.5:
 			if bag.count("bucket_water") > 0:
 				return {"action": "water", "soil": at}
 			if bag.count("bucket_empty") > 0:

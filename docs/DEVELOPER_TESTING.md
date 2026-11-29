@@ -52,6 +52,25 @@ directly: navigation, harvesting, crafting, eating, drinking and resting all run
 through the ordinary game mechanics and can fail for the ordinary reasons
 (no reachable resource, missing tool, full inventory, unreachable destination).
 
+### Agriculture and simulation commands
+
+| Command | Meaning |
+| --- | --- |
+| `farm_info X Y Z` | Inspect soil, crop, stage, moisture and maturity (accepts a crop cell too) |
+| `farm_stats` | Read plot, planted, mature, moist and farming-task counts without advancing growth |
+| `crop_list` | List crop durations, stages, yields and planting items |
+| `sim_speed status\|reset\|1\|2\|4\|8\|16` | Observe a bounded accelerated simulation; reset returns to 1x |
+| `time_advance 6h\|1d\|3d` | Advance the calendar and settle crop growth once, without simulating NPC movement |
+
+Acceleration runs whole fixed steps per frame under a 7 ms budget; it is capped
+at 16x and is refused while an external LLM controller is active or has pending
+requests. The player's movement and survival depletion are suspended while
+observing, then restored at 1x. `time_advance` leaves real-time observation
+clocks, NPC movement, survival and LLM request scheduling unchanged; it only
+updates the calendar, daylight and moisture-dependent crop growth. All five
+commands are allowlisted on the authenticated bridge and exposed by `cli/gb_dev.py`
+as `crops`, `farm-stats`, `farm-info`, `speed` and `advance`.
+
 ### Manual control
 
 `npc_control ID on` cancels any job in progress, swaps the villager's decision

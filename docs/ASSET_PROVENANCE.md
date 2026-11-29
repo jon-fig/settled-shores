@@ -41,6 +41,13 @@ Each asset is tracked together with its Godot `.import` sidecar (ten in total),
 so the import settings are part of the repository. The sidecars record texture
 compression and mipmap options only; they contain no author or licence metadata.
 
+`assets/items/family.svg` was extended in the agriculture milestone with seed and
+crop cells and two bucket states, following the same documented cell grid and
+palette rules. Crop growth stages, farmland overlays, the stone hoe and the
+first-person bucket are generated as low-poly meshes by project code
+(`scripts/agriculture/farm_art.gd`, `scripts/player/tool_model.gd`); no external
+mesh files or new image assets were added for them.
+
 ## Development reference sheets
 
 `art/references/` holds five concept sheets supplied by the owner. They are

@@ -6,6 +6,10 @@ extends RefCounted
 const IRRIGATION_RADIUS := 3
 const MOIST_MINUTES := 36.0 * 60.0
 const UPDATE_MINUTES := 15.0
+## At 16x a 15-minute bucket can elapse every rendered frame. Settle a rotating
+## slice per bucket instead of scanning every plot; per-plot queries settle on
+## demand, so growth stays correct without a full-list pass per frame.
+const PLOTS_PER_UPDATE := 64
 
 class Plot:
 	var cell: Vector3i
@@ -30,6 +34,7 @@ var by_chunk := {}
 var dirty_chunks := {}
 var elapsed := 0.0
 var _next_update := UPDATE_MINUTES
+var _settle_cursor := 0
 var reservations := {}
 
 func _init(owner: VoxelWorld) -> void:
@@ -43,11 +48,21 @@ func advance(minutes: float) -> void:
 		return
 	_next_update = elapsed + UPDATE_MINUTES
 	var started := Time.get_ticks_usec() if world.profiler.enabled else 0
-	for plot: Plot in plots.values():
+	var keys := plots.keys()
+	var count := mini(PLOTS_PER_UPDATE, keys.size())
+	for i in range(count):
+		var plot: Plot = plots[keys[_settle_cursor % keys.size()]]
+		_settle_cursor = (_settle_cursor + 1) % keys.size()
 		settle(plot)
 	if world.profiler.enabled:
 		world.profiler.record("farm_growth", Time.get_ticks_usec() - started)
 		world.profiler.set_gauge("farm_plots", plots.size())
+		world.profiler.add_count("farm_plots_settled", count)
+
+## A developer calendar jump applies every plot's elapsed time exactly once.
+func settle_all() -> void:
+	for plot: Plot in plots.values():
+		settle(plot)
 
 func settle(plot: Plot) -> void:
 	var minutes := elapsed - plot.updated
