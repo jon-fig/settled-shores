@@ -78,12 +78,17 @@ func setup(p_player: CharacterBody3D) -> void:
 func play_swing(action := "swing") -> void:
 	if player != null and player.survival_mode and action == "swing":
 		var selected: String = player.survival.inventory.active_item()
-		_show_tool(selected if ToolModel.CONSUMABLE_CELLS.has(selected) else player.survival.inventory.equipped)
+		_show_tool(selected if ToolModel.has_model(selected) else player.survival.inventory.equipped)
 		if gesture == "swing" and _swing_time > 0.0:
 			return
 	gesture = action
 	_eat_time = 0.0
 	_swing_time = SWING_DURATION
+
+func play_bucket_change(item: String) -> void:
+	use_slot = -1
+	_show_tool(item)
+	play_swing("place")
 
 func play_consumption(item: String, slot: int, action: String) -> void:
 	use_slot = slot
@@ -166,7 +171,7 @@ func _process(delta: float) -> void:
 	if player.survival_mode:
 		var bag: Inventory = player.survival.inventory
 		var selected := bag.active_item()
-		if ToolModel.CONSUMABLE_CELLS.has(selected):
+		if ToolModel.has_model(selected):
 			shown = selected
 		if gesture in ["eat", "drink", "use"] and (_swing_time > 0.0 or _eat_time > 0.0):
 			if use_slot == bag.selected_slot:
