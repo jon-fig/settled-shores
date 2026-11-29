@@ -8,6 +8,7 @@ const DEFINITIONS := {
 	"bed": {"cost": {"plank": 4, "stick": 2}, "yield": 1},
 	"plank": {"cost": {"log": 1}, "yield": 4},
 	"stick": {"cost": {"plank": 2}, "yield": 4},
+	"stone_hoe": {"cost": {"stone": 2, "stick": 2}, "yield": 1},
 	"stone_axe": {"cost": {"stone": 3, "stick": 2}, "yield": 1},
 	"stone_pickaxe": {"cost": {"stone": 3, "stick": 2}, "yield": 1},
 	# Survival-available wood products only; no metalworking is introduced.

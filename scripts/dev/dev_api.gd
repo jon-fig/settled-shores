@@ -11,8 +11,13 @@ extends RefCounted
 ## Actions a developer may dispatch, in the order `npc_actions` lists them.
 const ACTIONS := [
 	{"action": "move", "arguments": "x y z", "description": "Walk to a standing voxel cell."},
-	{"action": "gather", "arguments": "wood|stone|food [1-32]", "description": "Harvest a nearby resource with the carried tool."},
+	{"action": "gather", "arguments": "resource [1-32]", "description": "Harvest a nearby resource with the carried tool."},
 	{"action": "craft", "arguments": "recipe [1-32]", "description": "Craft a defined recipe from the villager's bag."},
+	{"action": "till", "arguments": "x y z", "description": "Hoe clear grass or dirt."},
+	{"action": "plant", "arguments": "crop x y z", "description": "Plant carried seed in a clear plot."},
+	{"action": "water", "arguments": "x y z", "description": "Use a filled bucket on soil."},
+	{"action": "fill_bucket", "arguments": "", "description": "Collect a reachable water source with an empty bucket."},
+	{"action": "harvest", "arguments": "x y z", "description": "Pick a mature crop."},
 	{"action": "eat", "arguments": "", "description": "Eat carried food, gathering berries first if needed."},
 	{"action": "drink", "arguments": "", "description": "Drink carried water, refilling a flask at water if needed."},
 	{"action": "rest", "arguments": "", "description": "Rest on the ground or in a reserved bed."},
@@ -32,6 +37,7 @@ var _last_control: Dictionary = {}
 var _last_cancel: Dictionary = {}
 var _last_spectate: Dictionary = {}
 var _last_orbit: Dictionary = {}
+var _last_farm := {}
 var _last_screenshot: Dictionary = {}
 
 func setup(p_main: Node) -> void:
@@ -63,6 +69,11 @@ func execute(line: String) -> Dictionary:
 
 func structured(command: String, args: PackedStringArray) -> Dictionary:
 	match command:
+		"farm_info", "farm_stats", "crop_list", "sim_speed", "time_advance":
+			# A failed command must not surface the previous success as its data.
+			if String(_last_farm.get("command", "")) != command or not bool(_last_farm.get("ok", false)):
+				return {}
+			return _last_farm.get("data", {})
 		"npc_list":
 			return npc_list()
 		"npc_status":
@@ -87,6 +98,66 @@ func structured(command: String, args: PackedStringArray) -> Dictionary:
 # ---------------------------------------------------------------------------
 # Villagers
 # ---------------------------------------------------------------------------
+
+func farm_command(command: String, args: PackedStringArray) -> Dictionary:
+	_last_farm = _farm_command(command, args)
+	_last_farm["command"] = command
+	return _last_farm
+
+func _farm_command(command: String, args: PackedStringArray) -> Dictionary:
+	var data := {}
+	if command == "crop_list":
+		return {"ok": true, "data": Crops.TYPES.duplicate(true)}
+	if main == null or not main.is_playing():
+		return _result("No active world.")
+	var world: VoxelWorld = main.world
+	match command:
+		"farm_info":
+			if args.size() != 3 or not args[0].is_valid_int() or not args[1].is_valid_int() or not args[2].is_valid_int():
+				return _result("Use farm_info X Y Z with whole coordinates.")
+			var cell := Vector3i(args[0].to_int(), args[1].to_int(), args[2].to_int())
+			if Blocks.is_crop(world.get_block(cell)):
+				cell += Vector3i.DOWN
+			data = world.farm.info(cell)
+			if data.is_empty():
+				return _result("There is no farmland here.")
+		"farm_stats":
+			# Read-only: do not settle plots here, because that would advance
+			# growth and mark chunks dirty merely because the developer looked.
+			data = {"plots": world.farm.plots.size(), "planted": 0, "mature": 0, "moist": 0, "farming_tasks": 0}
+			for plot: Agriculture.Plot in world.farm.plots.values():
+				data.planted += int(plot.crop != "")
+				data.mature += int(plot.mature())
+				data.moist += int(plot.moisture > 0)
+			var manager := _manager()
+			if manager != null:
+				for npc: Villager in manager.npcs:
+					var action: String = npc.tasks.current.get("request", {}).get("action", "")
+					data.farming_tasks += int(FarmActions.ACTIONS.has(action) or action == "fill_bucket")
+		"sim_speed":
+			var value := "status" if args.is_empty() else args[0]
+			if value != "status":
+				if value == "reset":
+					value = "1"
+				if not value.is_valid_int():
+					return _result("Use sim_speed status, reset, 1, 2, 4, 8 or 16.")
+				var error: String = main.set_sim_speed(value.to_int())
+				if error != "":
+					return _result(error)
+			data = {"requested": world.sim_speed, "last_tick_steps": world.last_sim_steps, "observing": world.sim_speed > 1}
+		"time_advance":
+			var value := args[0] if args.size() == 1 else ""
+			var amount := value.left(-1)
+			if (not value.ends_with("h") and not value.ends_with("d")) or not amount.is_valid_int() or amount.length() > 4:
+				return _result("Use whole hours or days, for example 6h or 3d (maximum 365d).")
+			var minutes := amount.to_int() * (60 if value.ends_with("h") else SimulationClock.DAY_MINUTES)
+			var error: String = main.advance_calendar(minutes)
+			if error != "":
+				return _result(error)
+			data = {"advanced_minutes": minutes, "calendar": world.clock.label(), "total_minutes": world.clock.total_minutes}
+		_:
+			return _result("Unknown command.")
+	return {"ok": true, "data": data}
 
 func npc_list() -> Dictionary:
 	var manager := _manager()
@@ -182,21 +253,24 @@ func build_request(action_name: String, args: PackedStringArray) -> Dictionary:
 	var action := action_name.to_lower()
 	var request: Dictionary = {"action": action}
 	match action:
-		"move":
+		"move", "till", "plant", "water", "harvest":
+			if action == "plant" and not args.is_empty():
+				request.crop = args[0].to_lower()
+				args = args.slice(1)
 			if args.size() != 3:
-				return {"ok": false, "error": "usage: npc_action ID move X Y Z"}
+				return {"ok": false, "error": "usage: npc_action ID %s %sX Y Z" % [action, "CROP " if action == "plant" else ""]}
 			var destination: Array = []
 			for value: String in args:
 				if not value.is_valid_int():
 					return {"ok": false, "error": "\"%s\" is not a whole number." % value}
 				destination.append(value.to_int())
-			request["destination"] = destination
+			request["destination" if action == "move" else "soil"] = destination
 		"gather":
 			if args.size() < 1 or args.size() > 2:
-				return {"ok": false, "error": "usage: npc_action ID gather wood|stone|food [quantity]"}
+				return {"ok": false, "error": "usage: npc_action ID gather RESOURCE [quantity]"}
 			var resource := String(args[0]).to_lower()
 			if not VillagerTasks.RESOURCES.has(resource):
-				return {"ok": false, "error": "unknown resource \"%s\". Use wood, stone or food." % resource}
+				return {"ok": false, "error": "unknown gatherable resource \"%s\"." % resource}
 			request["resource"] = resource
 			if args.size() == 2:
 				if not String(args[1]).is_valid_int():
@@ -213,7 +287,7 @@ func build_request(action_name: String, args: PackedStringArray) -> Dictionary:
 				if not String(args[1]).is_valid_int():
 					return {"ok": false, "error": "quantity must be a whole number."}
 				request["quantity"] = String(args[1]).to_int()
-		"eat", "drink", "rest":
+		"eat", "drink", "rest", "fill_bucket":
 			if not args.is_empty():
 				return {"ok": false, "error": "%s takes no arguments." % action}
 		_:

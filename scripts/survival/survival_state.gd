@@ -30,6 +30,16 @@ func advance(minutes: float, energy_surcharge := 0.0, recovery_per_hour := 0.0, 
 func can_sprint() -> bool:
 	return minf(needs.satiety, minf(needs.hydration, needs.energy)) > CRITICAL_RESERVE
 
+## Keep one edible planting item in reserve unless hunger is critical.
+func meal_slot() -> int:
+	for i in range(inventory.capacity):
+		var item: String = inventory.slot_at(i).get("item", "")
+		if Items.DEFINITIONS.get(item, {}).get("category") != "food":
+			continue
+		if Crops.from_seed(item) == "" or inventory.count(item) > 1 or needs.satiety <= CRITICAL_RESERVE:
+			return i
+	return -1
+
 func recover(action: String, debit_slot := -1) -> String:
 	var key: String
 	var gain: float
@@ -41,7 +51,8 @@ func recover(action: String, debit_slot := -1) -> String:
 		"eat":
 			key = "satiety"
 			if debit_slot < 0:
-				supply = "food"
+				debit_slot = meal_slot()
+				supply = inventory.slot_at(debit_slot).get("item", "")
 			if Items.DEFINITIONS.get(supply, {}).get("category") != "food":
 				return "Select food first."
 			gain = Items.DEFINITIONS[supply].recovery

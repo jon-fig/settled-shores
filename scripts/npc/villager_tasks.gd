@@ -6,7 +6,8 @@ extends RefCounted
 signal started(task: Dictionary)
 signal finished(result: Dictionary)
 
-const RESOURCES := {"wood": Blocks.WOOD, "stone": Blocks.STONE, "food": Blocks.BUSH}
+const RESOURCES := {"wood": Blocks.WOOD, "stone": Blocks.STONE, "food": Blocks.BUSH,
+	"wheat_seed": Blocks.TALL_GRASS, "carrot": Blocks.FLOWER_YELLOW, "potato": Blocks.FLOWER_BLUE, "tomato_seed": Blocks.FLOWER_RED}
 const TIMEOUT := 90.0
 const MAX_RETRIES := 2
 const NEED_COOLDOWN := 30.0
@@ -23,6 +24,7 @@ var last_result: Dictionary = {}
 var last_need_result: Dictionary = {}
 var last_rest_result: Dictionary = {}
 var rest := VillagerRest.new()
+var farming := VillagerFarming.new()
 
 var _phase := ""
 var _search: ResourceSearch
@@ -35,11 +37,13 @@ var _cooldowns := {}
 var _social_suspended := false
 
 func work_position() -> Vector3:
-	return Vector3(_target) + Vector3.ONE * 0.5
+	return Vector3(farming.soil + Vector3i.UP if farming.working else _target) + Vector3.ONE * 0.5
 
 func visual_activity() -> String:
 	if current.is_empty() or current.status != "running" or _social_suspended:
 		return ""
+	if farming.working:
+		return current.request.action
 	if _work.active and _phase == "working":
 		return current.request.get("resource", "food")
 	if current.request.action == "rest" and rest.phase == "grounded":
@@ -47,7 +51,7 @@ func visual_activity() -> String:
 	return ""
 
 func energy_surcharge(npc: Villager) -> float:
-	if _work.active:
+	if _work.active or farming.working:
 		return SurvivalState.WORKING_ENERGY_PER_HOUR
 	var motion := npc.get_real_velocity()
 	return SurvivalState.MOVING_ENERGY_PER_HOUR if Vector2(motion.x, motion.z).length_squared() > 0.01 else 0.0
@@ -95,14 +99,20 @@ static func validate_request(raw: Variant) -> String:
 			allowed.append_array(["recipe", "quantity"])
 			if not Recipes.DEFINITIONS.has(raw.get("recipe")) or not Items.whole(raw.get("quantity", 1), 1, Recipes.MAX_BATCH):
 				return "Invalid recipe or batch count."
-		"move":
-			allowed.append("destination")
-			if not raw.get("destination") is Array or raw.destination.size() != 3:
-				return "Expected a three-coordinate destination."
-			for axis: Variant in raw.destination:
+		"move", "till", "plant", "water", "harvest":
+			var key := "destination" if raw.action == "move" else "soil"
+			allowed.append(key)
+			var coords: Variant = raw.get(key)
+			if not coords is Array or coords.size() != 3:
+				return "Expected three coordinates for " + key + "."
+			for axis: Variant in coords:
 				if not Items.whole(axis, 0, 65535):
-					return "Invalid destination coordinate."
-		"eat", "drink", "rest":
+					return "Invalid coordinate."
+			if raw.action == "plant":
+				allowed.append("crop")
+				if not Crops.TYPES.has(raw.get("crop")):
+					return "Unknown crop."
+		"eat", "drink", "rest", "fill_bucket":
 			pass
 		_:
 			return "Unknown task."
@@ -117,7 +127,13 @@ func submit(npc: Villager, request: Variant) -> Dictionary:
 		return {"status": "failed", "reason": error}
 	if not current.is_empty():
 		return {"status": "failed", "reason": "Villager is busy."}
+	if FarmActions.ACTIONS.has(request.action):
+		error = VillagerFarming.check(npc, request)
+		if error != "":
+			return {"status": "failed", "reason": error}
 	_start(npc, request, false)
+	if FarmActions.ACTIONS.has(request.action):
+		farming.claim(npc, request)
 	return {"status": "pending", "action": request.action}
 
 func _start(npc: Villager, request: Dictionary, maintenance: bool) -> void:
@@ -141,6 +157,7 @@ func cancel(npc: Villager) -> Dictionary:
 	return _finish(npc, "cancelled", "Cancelled by request.")
 
 func _reset_execution() -> void:
+	farming.release()
 	_phase = ""
 	_work.active = false
 	_search = null
@@ -291,6 +308,16 @@ func tick(npc: Villager, delta: float) -> void:
 			if npc.get_cell() != goal:
 				_retry(npc, "Route blocked.")
 				return
+		"till", "plant", "water", "harvest":
+			var outcome: Variant = farming.tick(npc, request, delta)
+			if outcome == null:
+				return
+			error = String(outcome)
+		"fill_bucket":
+			if bag.count("bucket_empty") > 0:
+				_work_at_resource(npc, Blocks.SPRING, delta)
+				return
+			error = "An empty bucket is required."
 		"craft":
 			error = Recipes.craft(bag, request.recipe, int(request.get("quantity", 1)), Recipes.Access.NPC_FIELD)
 		"rest":
@@ -301,7 +328,7 @@ func tick(npc: Villager, delta: float) -> void:
 			outcome.erase("error")
 			_diagnostics = outcome
 		"eat":
-			if bag.count("food") == 0 and current.maintenance:
+			if npc.survival.meal_slot() == -1 and current.maintenance:
 				_work_at_resource(npc, Blocks.BUSH, delta)
 				return
 			error = npc.survival.recover("eat")
@@ -330,9 +357,9 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 				return
 			bag.equip(tool)
 		if _search == null:
-			_search = ResourceSearch.new(npc.get_cell())
+			_search = ResourceSearch.new(npc.get_cell(), current.request.action == "fill_bucket")
 		elif not _search.matches_origin(npc.get_cell()):
-			_search = ResourceSearch.new(npc.get_cell())
+			_search = ResourceSearch.new(npc.get_cell(), current.request.action == "fill_bucket")
 		var found := _search.step(npc.world, block, _skip)
 		if found.status == "searching":
 			return
@@ -368,6 +395,10 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 			_retry(npc, "Target is out of reach.")
 			return
 		if block == Blocks.SPRING:
+			if current.request.action == "fill_bucket":
+				var fill_error := WaterActions.fill_bucket(npc.world, bag, eye, _target)
+				_finish(npc, "completed" if fill_error == "" else "failed", fill_error)
+				return
 			var error := HarvestAction.refill(npc.world, bag, eye)
 			if error == "":
 				error = npc.survival.recover("drink")

@@ -120,7 +120,7 @@ func _process(_delta: float) -> void:
 func _is_active() -> bool:
 	if world == null or player == null or not is_instance_valid(world) or not is_instance_valid(player):
 		return false
-	if player.get("boat") != null:
+	if world.sim_speed > 1 or player.get("boat") != null:
 		return false
 	return player.has_method("is_controlling") and player.is_controlling() and not player.is_sleeping()
 
@@ -235,6 +235,11 @@ func _unhandled_input(event: InputEvent) -> void:
 						_bed_remaining = BED_HARVEST_SECONDS
 					get_viewport().set_input_as_handled()
 					return
+				if Blocks.is_crop(hit.get("block_id", Blocks.AIR)):
+					var error := FarmActions.perform(world, bag, player.get_camera().global_position, "harvest", hit.position + Vector3i.DOWN)
+					feedback.emit("Harvested " + Blocks.get_display_name(hit.block_id) + "." if error == "" else error)
+					get_viewport().set_input_as_handled()
+					return
 				if not hit.is_empty():
 					contact_face = hit.normal
 					var error := work.begin(world, player.survival.inventory, player.get_camera().global_position, hit.position)
@@ -294,8 +299,28 @@ func _use_active_item() -> void:
 	var message := ""
 	var item := bag.active_item()
 	var eye: Vector3 = player.get_camera().global_position
+	var hit := _current_target()
+	var block: int = hit.get("block_id", Blocks.AIR)
+	var farming := item == "stone_hoe" or (item == "bucket_water" and (block == Blocks.FARMLAND or Blocks.is_crop(block)))
+	var crop := Crops.from_seed(item)
+	if crop != "" and (block == Blocks.FARMLAND or Blocks.is_crop(block) or Items.DEFINITIONS[item].category == "seed"):
+		farming = true
+	if farming:
+		if not hit.has("position"):
+			feedback.emit("Aim at a plot within reach.")
+			return
+		var soil: Vector3i = hit.position + Vector3i.DOWN if Blocks.is_crop(block) else hit.position
+		var action := "plant" if crop != "" else ("water" if item == "bucket_water" else "till")
+		error = FarmActions.perform(world, bag, eye, action, soil, crop, bag.selected_slot)
+		if error == "":
+			cancel_harvest()
+			if action == "water":
+				player.viewmodel.play_bucket_change(bag.active_item())
+			else:
+				player.viewmodel.play_swing("place")
+		feedback.emit(error if error != "" else {"till": "Soil tilled.", "water": "Soil watered.", "plant": "Crop planted."}[action])
+		return
 	if item == "bucket_empty":
-		var hit := _current_target()
 		var target := WaterActions.NONE
 		if hit.has("position"):
 			target = hit["position"]
@@ -305,13 +330,12 @@ func _use_active_item() -> void:
 		error = WaterActions.fill_bucket(world, bag, eye, target, bag.selected_slot)
 		if error == "":
 			cancel_harvest()
-			player.viewmodel.play_swing("use")
+			player.viewmodel.play_bucket_change(bag.active_item())
 			feedback.emit("Bucket filled.")
 		else:
 			feedback.emit(error)
 		return
 	if item == "bucket_water":
-		var hit := _current_target()
 		if not hit.has("position") or hit.has("bed"):
 			feedback.emit("Aim at a clear cell to pour the water.")
 			return
@@ -319,7 +343,7 @@ func _use_active_item() -> void:
 		error = WaterActions.place_bucket(world, bag, eye, target, bag.selected_slot)
 		if error == "":
 			cancel_harvest()
-			player.viewmodel.play_swing("place")
+			player.viewmodel.play_bucket_change(bag.active_item())
 			feedback.emit("Water poured.")
 		else:
 			feedback.emit(error)

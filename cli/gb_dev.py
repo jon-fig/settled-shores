@@ -196,6 +196,15 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("npcs", help="List villagers with IDs and state")
     commands.add_parser("actions", help="List the actions npc_action accepts")
 
+    commands.add_parser("crops", help="List crops, planting materials and yields")
+    commands.add_parser("farm-stats", help="Inspect plot totals and active farming tasks")
+    plot = commands.add_parser("farm-info", help="Inspect one soil or crop cell")
+    plot.add_argument("coordinates", nargs=3, type=int, metavar="XYZ")
+    speed = commands.add_parser("speed", help="Set or inspect simulation observation speed")
+    speed.add_argument("value", nargs="?", default="status", choices=["status", "reset", "1", "2", "4", "8", "16"])
+    advance = commands.add_parser("advance", help="Advance calendar and crop growth, e.g. 6h or 3d")
+    advance.add_argument("duration")
+
     spectate = commands.add_parser("spectate", help="Follow a villager, or 'off'")
     spectate.add_argument("npc_id")
 
@@ -243,6 +252,16 @@ def dispatch(bridge: Bridge, args: argparse.Namespace) -> dict:
         return run_command(bridge, "npc_list")
     if name == "actions":
         return run_command(bridge, "npc_actions")
+    if name == "crops":
+        return run_command(bridge, "crop_list")
+    if name == "farm-stats":
+        return run_command(bridge, "farm_stats")
+    if name == "farm-info":
+        return run_command(bridge, "farm_info " + " ".join(map(str, args.coordinates)))
+    if name == "speed":
+        return run_command(bridge, f"sim_speed {args.value}")
+    if name == "advance":
+        return run_command(bridge, f"time_advance {args.duration}")
     if name == "spectate":
         return run_command(bridge, f"spectate {args.npc_id}")
     if name == "orbit":

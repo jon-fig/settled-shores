@@ -13,8 +13,9 @@ const ToolModel := preload("res://scripts/player/tool_model.gd")
 const BASE_POSITION := Vector3(0.58, -0.435, -0.91)
 ## Grip point of a drawn tool: low and to the right, with the head up-left.
 const TOOL_POSITION := Vector3(0.72, -0.50, -0.86)
-## Turn the held item toward the camera at the right-hand grip.
-const TOOL_ROTATION := Vector3(-0.06, -0.78, 0.04)
+## Turn the held item toward the camera at the right-hand grip. Shared with
+## ToolModel so the first-person hoe blade is authored against this same basis.
+const TOOL_ROTATION := ToolModel.FIRST_PERSON_ROTATION
 const TOOL_SCALE := Vector3.ONE
 const HARVEST_PERIOD := 0.26
 const IMPACT_TIME := HARVEST_PERIOD * 0.5
@@ -78,12 +79,17 @@ func setup(p_player: CharacterBody3D) -> void:
 func play_swing(action := "swing") -> void:
 	if player != null and player.survival_mode and action == "swing":
 		var selected: String = player.survival.inventory.active_item()
-		_show_tool(selected if ToolModel.CONSUMABLE_CELLS.has(selected) else player.survival.inventory.equipped)
+		_show_tool(selected if ToolModel.has_model(selected) else player.survival.inventory.equipped)
 		if gesture == "swing" and _swing_time > 0.0:
 			return
 	gesture = action
 	_eat_time = 0.0
 	_swing_time = SWING_DURATION
+
+func play_bucket_change(item: String) -> void:
+	use_slot = -1
+	_show_tool(item)
+	play_swing("place")
 
 func play_consumption(item: String, slot: int, action: String) -> void:
 	use_slot = slot
@@ -110,6 +116,7 @@ func _show_tool(id: String) -> void:
 	_thumb.rotation.z = -0.14 if gripping else 0.06
 	if gripping and _held == null:
 		_held = ToolModel.new()
+		_held.first_person = true
 		_held.material_override = _overlay_material()
 		_held.position = Vector3.ZERO
 		_held.rotation = TOOL_ROTATION
@@ -166,7 +173,7 @@ func _process(delta: float) -> void:
 	if player.survival_mode:
 		var bag: Inventory = player.survival.inventory
 		var selected := bag.active_item()
-		if ToolModel.CONSUMABLE_CELLS.has(selected):
+		if ToolModel.has_model(selected):
 			shown = selected
 		if gesture in ["eat", "drink", "use"] and (_swing_time > 0.0 or _eat_time > 0.0):
 			if use_slot == bag.selected_slot:

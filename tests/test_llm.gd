@@ -14,6 +14,25 @@ func run(tf: TestFramework) -> void:
 	_player_speech_and_loops(tf)
 	_stale_responses(tf)
 	_save_and_offline(tf)
+	_calendar_does_not_request(tf)
+
+func _calendar_does_not_request(tf: TestFramework) -> void:
+	tf.begin_suite("LLM calendar safety")
+	var setup := _manager_with_player(["vlg_1"])
+	var manager: NpcManager = setup.manager
+	manager.llm.configure("mock", "mock-model", true)
+	manager.set_controller_mode("vlg_1", "llm")
+	var ada: Villager = manager.get_by_id("vlg_1")
+	var controller := ada.controller as LlmVillagerController
+	controller._needs_decision = false
+	var before := int(manager.llm.state_for("vlg_1").requests)
+	manager.llm.calendar_changed()
+	controller.calendar_changed()
+	controller.update(ada, 0.0)
+	tf.equal(int(manager.llm.state_for("vlg_1").requests), before,
+		"a calendar jump invalidates state but starts no external request")
+	tf.check(not controller._needs_decision, "calendar invalidation does not schedule a decision")
+	_cleanup(setup)
 
 func _provider_configuration(tf: TestFramework) -> void:
 	tf.begin_suite("LLM provider configuration")
@@ -206,6 +225,9 @@ func _observations(tf: TestFramework) -> void:
 	tf.equal(nearby.size(), 1, "nearby villagers inside the perception radius are visible")
 	tf.check(not (nearby[0] as Dictionary).has("inventory"), "other villagers' inventories are never exposed")
 	tf.check(not text.contains("\"stone\":7"), "hidden inventories do not leak into the prompt")
+	var farm: Dictionary = observation.farm
+	tf.check(farm.tillable is Array, "tillable farmland is a list of cells, not one coordinate")
+	tf.check(farm.has("planting_materials") and farm.has("tools"), "farming observations expose materials and tools compactly")
 	var resources := {}
 	for entry: Dictionary in observation.nearby_resources:
 		resources[String(entry.resource)] = entry

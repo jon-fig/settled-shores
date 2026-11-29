@@ -31,6 +31,7 @@ const SCREENSHOT_DIR := DevApi.SCREENSHOT_DIR
 ## Console commands an external agent may run. Anything else — including future
 ## console commands — is refused until it is added here on purpose.
 const ALLOWED_COMMANDS := [
+	"farm_info", "farm_stats", "crop_list", "sim_speed", "time_advance",
 	"pos", "chunks", "seed", "biome_map", "boats", "water_info", "water_stats",
 	"water_cell", "edit_stats", "profile", "fps", "sleep", "speech", "say",
 	"npc_list", "npcs", "npc_info", "npc_status", "npc_actions", "npc_action",

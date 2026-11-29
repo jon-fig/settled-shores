@@ -215,6 +215,9 @@ func _look(relative: Vector2) -> void:
 	camera.rotation.x = _pitch
 
 func _physics_process(delta: float) -> void:
+	if world != null and world.sim_speed > 1:
+		velocity = Vector3.ZERO
+		return
 	if boat != null:
 		if not is_instance_valid(boat) or not is_instance_valid(world):
 			_detach_boat()

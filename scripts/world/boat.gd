@@ -206,7 +206,7 @@ func track_surface(delta: float) -> void:
 ## Unoccupied boats track the surface every physics step. A boat someone is
 ## standing in belongs to the player's physics instead.
 func _physics_process(delta: float) -> void:
-	if world == null or world.simulation_paused:
+	if world == null or world.simulation_paused or world.sim_speed > 1:
 		return
 	if not seated:
 		track_surface(delta)

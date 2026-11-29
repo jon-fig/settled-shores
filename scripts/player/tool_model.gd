@@ -4,12 +4,16 @@ const SHEET: Texture2D = preload("res://assets/items/family.svg")
 const CELLS := ["stone_pickaxe", "stone_axe", "food", "water", "empty_flask",
 	"stone", "log", "plank", "stick", "dirt", "leaves", "cobblestone",
 	"sand", "gravel", "crafting_table", "bed",
-	"bucket_empty", "bucket_water", "boat"]
-const CONSUMABLE_CELLS := {"food": true, "water": true, "empty_flask": true}
+	"bucket_empty", "bucket_water", "boat", "stone_hoe", "wheat_seed", "wheat", "carrot", "potato", "tomato_seed", "tomato"]
+const CONSUMABLE_CELLS := {"food": true, "water": true, "empty_flask": true, "carrot": true, "potato": true, "tomato": true}
 const PIXEL := 0.036
+## Grip used by the viewmodel. The hoe builds its blade against this basis so
+## the head points away from the player instead of broadside to the camera.
+const FIRST_PERSON_ROTATION := Vector3(-0.06, -0.78, 0.04)
 static var _icons: Dictionary = {}
 static var _meshes: Dictionary = {}
 static var _world_material: StandardMaterial3D
+var first_person := false
 
 func _init() -> void:
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -31,22 +35,30 @@ static func icon(id: String) -> Texture2D:
 		_icons[id] = tile
 	return _icons[id]
 
+static func has_model(id: String) -> bool:
+	return Items.is_equippable(id) or CONSUMABLE_CELLS.has(id) or id in ["bucket_empty", "bucket_water", "wheat_seed", "tomato_seed", "wheat"]
+
 func equip(id: String) -> void:
-	visible = Items.is_equippable(id) or CONSUMABLE_CELLS.has(id)
+	visible = has_model(id)
 	if not visible:
 		mesh = null
 		return
-	if not _meshes.has(id):
-		if Items.is_equippable(id):
-			_meshes[id] = _stone_tool(id)
+	var key := id
+	if first_person and id == "stone_hoe":
+		key = "stone_hoe/viewmodel"
+	if not _meshes.has(key):
+		if id in ["bucket_empty", "bucket_water"]:
+			_meshes[key] = _bucket(id == "bucket_water")
+		elif Items.is_equippable(id):
+			_meshes[key] = _stone_tool(id, Basis.from_euler(FIRST_PERSON_ROTATION) if key != id else Basis.IDENTITY)
 		else:
 			var sprite := icon(id).get_image()
 			sprite.resize(16, 16, Image.INTERPOLATE_LANCZOS)
-			_meshes[id] = _extrude(sprite, Vector2(11, 12))
-	mesh = _meshes[id]
+			_meshes[key] = _extrude(sprite, Vector2(11, 12))
+	mesh = _meshes[key]
 
 ## Build in handle-local coordinates, then tilt around the existing hand grip.
-static func _stone_tool(id: String) -> ArrayMesh:
+static func _stone_tool(id: String, view_basis := Basis.IDENTITY) -> ArrayMesh:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var tilt := Basis(Vector3.BACK, 0.55)
@@ -55,6 +67,17 @@ static func _stone_tool(id: String) -> ArrayMesh:
 	_add_wrap(surface, tilt, 0.265, 0.027, 0.043, Color("#a36843"))
 	_add_wrap(surface, tilt, -0.06, 0.032, 0.039, Color("#865135"))
 	_add_wrap(surface, tilt, 0.375, 0.027, 0.067, Color("#8f5336"), 0.68)
+	_add_wrap(surface, tilt, -0.092, 0.024, 0.043, Color("#c79356"))
+	_add_wrap(surface, tilt, 0.29, 0.013, 0.049, Color("#c19669"), -0.16)
+	if id == "stone_hoe":
+		# A hoe is a long handle with a flat blade. In the viewmodel the blade
+		# is laid out in camera space so it points ahead of the player; the
+		# villager version keeps the simpler handle-local head.
+		if view_basis == Basis.IDENTITY:
+			_hoe_blade(surface, tilt)
+		else:
+			_hoe_blade_forward(surface, tilt, view_basis)
+		return surface.commit()
 	var rim := PackedVector2Array([
 		Vector2(-0.24, -0.12), Vector2(-0.17, 0.012), Vector2(-0.06, 0.064),
 		Vector2(0.08, 0.055), Vector2(0.18, 0.008), Vector2(0.22, -0.09),
@@ -72,15 +95,80 @@ static func _stone_tool(id: String) -> ArrayMesh:
 		var b := Vector3(next.x, next.y + 0.365, 0)
 		for sign_z: float in [-1.0, 1.0]:
 			var ridge := Vector3(-0.035, 0.39, 0.058 * sign_z)
-			var normal := (b - a).cross(ridge - a).normalized()
-			if normal.z * sign_z < 0:
-				normal = -normal
-			var shade := clampf(0.52 + 0.34 * normal.y - 0.14 * normal.x, 0, 1)
-			surface.set_color(Color("#706573").lerp(Color("#cfbfb1"), shade))
-			for vertex: Vector3 in [a, b if sign_z > 0 else ridge, ridge if sign_z > 0 else b]:
-				surface.set_normal(tilt * normal)
-				surface.add_vertex(tilt * vertex)
+			# A narrow chipped bevel catches the light around the working edge.
+			var inner_a := a.lerp(ridge, 0.19)
+			var inner_b := b.lerp(ridge, 0.19)
+			inner_a.z += sign_z * 0.009
+			inner_b.z += sign_z * 0.009
+			var face := Color("#998b8b")
+			var edge := Color("#bbada4") if i%3 != 1 else Color("#ac9c97")
+			if sign_z > 0:
+				FacetedMesh.triangle(surface, tilt*a, tilt*inner_b, tilt*b, edge)
+				FacetedMesh.triangle(surface, tilt*a, tilt*inner_a, tilt*inner_b, edge)
+				FacetedMesh.triangle(surface, tilt*inner_a, tilt*ridge, tilt*inner_b, face)
+			else:
+				FacetedMesh.triangle(surface, tilt*a, tilt*b, tilt*inner_b, edge)
+				FacetedMesh.triangle(surface, tilt*a, tilt*inner_b, tilt*inner_a, edge)
+				FacetedMesh.triangle(surface, tilt*inner_a, tilt*inner_b, tilt*ridge, face)
 	return surface.commit()
+
+## Flat, wide blade across the handle: the silhouette that reads as a hoe.
+static func _hoe_blade(surface: SurfaceTool, tilt: Basis) -> void:
+	var face := Color("#9c9090")
+	var shadow := Color("#7d7378")
+	var edge := Color("#c8bab0")
+	var front := [
+		Vector3(-0.07, 0.35, 0.024), Vector3(0.27, 0.35, 0.024),
+		Vector3(0.27, 0.46, 0.024), Vector3(-0.07, 0.46, 0.024),
+	]
+	var back := [
+		Vector3(-0.07, 0.35, -0.024), Vector3(0.27, 0.35, -0.024),
+		Vector3(0.27, 0.46, -0.024), Vector3(-0.07, 0.46, -0.024),
+	]
+	for i in range(4):
+		var next := (i + 1) % 4
+		FacetedMesh.triangle(surface, tilt * front[i], tilt * front[next], tilt * back[i], edge)
+		FacetedMesh.triangle(surface, tilt * front[next], tilt * back[next], tilt * back[i], shadow)
+	for triangle: Array in [[0, 1, 2], [0, 2, 3]]:
+		FacetedMesh.triangle(surface, tilt * front[triangle[0]], tilt * front[triangle[1]], tilt * front[triangle[2]], face)
+		FacetedMesh.triangle(surface, tilt * back[triangle[2]], tilt * back[triangle[1]], tilt * back[triangle[0]], face)
+
+## Viewmodel hoe: a flat, shallow blade that leaves the handle toward the
+## crosshair. Directions are defined in camera space and converted back to the
+## handle's authoring frame, so the plate never reads as an axe head.
+static func _hoe_blade_forward(surface: SurfaceTool, tilt: Basis, view: Basis) -> void:
+	var to_author := (view * tilt).inverse()
+	var ahead := to_author * Vector3.FORWARD
+	var up := to_author * Vector3.UP
+	var side := to_author * Vector3.RIGHT
+	var head := Vector3(0.0, 0.61, 0.0)
+	var width := 0.11
+	var reach := 0.28
+	var a := head - side * width - ahead * 0.03
+	var b := head + side * width - ahead * 0.03
+	var c := head + side * width + ahead * reach - up * 0.055
+	var d := head - side * width + ahead * reach - up * 0.055
+	var thick := up * 0.02
+	var top := [a + thick, b + thick, c + thick, d + thick]
+	var bottom := [a - thick, b - thick, c - thick, d - thick]
+	var face := Color("#9c9090")
+	var light := Color("#bcafa9")
+	var shadow := Color("#746c72")
+	var edge := Color("#c8bab0")
+	FacetedMesh.triangle(surface, tilt * top[0], tilt * top[1], tilt * top[2], light)
+	FacetedMesh.triangle(surface, tilt * top[0], tilt * top[2], tilt * top[3], light)
+	# A brighter strip along the leading edge keeps the flat blade legible from
+	# above, where the rest of the plate is strongly foreshortened.
+	var edge_start_c := c - ahead * 0.026 + thick
+	var edge_start_d := d - ahead * 0.026 + thick
+	FacetedMesh.triangle(surface, tilt * edge_start_c, tilt * top[2], tilt * edge_start_d, edge)
+	FacetedMesh.triangle(surface, tilt * top[2], tilt * top[3], tilt * edge_start_d, edge)
+	FacetedMesh.triangle(surface, tilt * bottom[2], tilt * bottom[1], tilt * bottom[0], shadow)
+	FacetedMesh.triangle(surface, tilt * bottom[3], tilt * bottom[2], tilt * bottom[0], shadow)
+	for i in range(4):
+		var j := (i + 1) % 4
+		FacetedMesh.triangle(surface, tilt * top[i], tilt * bottom[i], tilt * top[j], edge)
+		FacetedMesh.triangle(surface, tilt * top[j], tilt * bottom[i], tilt * bottom[j], face)
 
 static func _add_wrap(surface: SurfaceTool, tilt: Basis, y: float, height: float, radius: float, color: Color, angle := 0.0) -> void:
 	var ring := CylinderMesh.new()
@@ -122,3 +210,32 @@ static func _extrude(sprite: Image, grip: Vector2) -> ArrayMesh:
 					surface.set_normal(Vector3(normal))
 					surface.add_vertex((origin + corner * Vector3(1, 1, 1.6)) * PIXEL)
 	return surface.commit()
+
+## Open, tapered wooden staves. The same rim and handle frame both states.
+static func _bucket(filled: bool) -> ArrayMesh:
+	var s := SurfaceTool.new()
+	s.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rim := Vector3(-0.10, 0.12, 0)
+	var base := rim - Vector3.UP * 0.235
+	var wood := Color("#ac784a")
+	var iron := Color("#817976")
+	FacetedMesh.ring(s, base, rim, 0.13, 0.165, wood, 10)
+	FacetedMesh.ring(s, base, base, 0, 0.13, wood.darkened(0.2), 10)
+	FacetedMesh.ring(s, rim, rim, 0.165, 0.143, Color("#c69761"), 10)
+	FacetedMesh.ring(s, rim, base + Vector3.UP*0.016, 0.143, 0.114, wood.darkened(0.35), 10)
+	FacetedMesh.ring(s, base + Vector3.UP*0.016, base + Vector3.UP*0.016, 0.114, 0, wood.darkened(0.4), 10)
+	for h: float in [0.04, 0.183]:
+		var r := 0.134 + 0.035*h/0.235
+		FacetedMesh.ring(s, base + Vector3.UP*h, base + Vector3.UP*(h+0.023), r, r+0.004, iron, 10)
+	for side: float in [-1.0, 1.0]:
+		var lug := rim + Vector3(side*0.155, -0.032, 0)
+		var shoulder := rim + Vector3(side*0.14, 0.11, 0)
+		var grip := rim + Vector3(side*0.054, 0.164, 0)
+		FacetedMesh.ring(s, lug, shoulder, 0.014, 0.014, iron, 6)
+		FacetedMesh.ring(s, shoulder, grip, 0.014, 0.016, iron, 6)
+	FacetedMesh.fruit(s, rim + Vector3.UP*0.165, 0.055, 0.033, Color("#805738"))
+	if filled:
+		var level := rim - Vector3.UP * 0.025
+		FacetedMesh.ring(s, level, level, 0.141, 0, Color("#488fa3"), 10)
+		FacetedMesh.triangle(s, level+Vector3(-0.096,0.002,0.042), level+Vector3(-0.015,0.002,0.025), level+Vector3(-0.074,0.002,0.055), Color("#9ccbc5"))
+	return s.commit()

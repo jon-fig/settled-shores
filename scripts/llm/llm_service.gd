@@ -121,6 +121,8 @@ func set_controller_mode(villager: Villager, mode: String) -> Dictionary:
 	var state := _ensure_state(villager.npc_id)
 	var wants_llm := mode.to_lower() == "llm"
 	if wants_llm:
+		if villager.world != null and villager.world.sim_speed > 1:
+			return {"ok": false, "error": "Reset sim_speed to 1 before enabling an LLM controller."}
 		state.generation = _next_generation()
 		state.controller = "llm"
 		state.status = "idle"
@@ -523,6 +525,14 @@ func forget_actor(actor_id: String) -> void:
 
 ## Clears all per-actor session state and in-flight requests but keeps the
 ## machine-level provider configuration.
+func calendar_changed() -> void:
+	# A pending decision may describe yesterday's crop. Drop that decision,
+	# retaining the scheduler's real-time windows and each actor's cooldown.
+	_invalidate_all("idle")
+	for npc: Villager in manager.npcs:
+		if npc.controller is LlmVillagerController:
+			npc.controller.calendar_changed()
+
 func reset_session() -> void:
 	for state: Dictionary in _states.values():
 		state.generation = _next_generation()

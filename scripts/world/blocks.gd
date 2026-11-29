@@ -32,6 +32,11 @@ const SNOW := 18
 const MUD := 19
 const FLOW_FIRST := 20
 const FLOW_LAST := 27
+const FARMLAND := 28
+const WHEAT := 29
+const CARROT := 30
+const POTATO := 31
+const TOMATO := 32
 
 ## Block ids the player can select in the hotbar, in hotbar order.
 const PLACEABLE := [GRASS, DIRT, STONE, WOOD, LEAVES, PLANKS, COBBLESTONE, SAND, GRAVEL]
@@ -80,6 +85,11 @@ static func _definitions() -> Dictionary:
 	return result
 
 const BASE_DEFINITIONS := {
+	FARMLAND: {"id": FARMLAND, "name": "Tilled soil", "solid": true, "opaque": true, "placeable": false, "color": Color("#865e44")},
+	WHEAT: {"id": WHEAT, "name": "Wheat", "solid": false, "opaque": false, "decoration": true, "placeable": false, "color": Color("#cda343")},
+	CARROT: {"id": CARROT, "name": "Carrots", "solid": false, "opaque": false, "decoration": true, "placeable": false, "color": Color("#c77537")},
+	POTATO: {"id": POTATO, "name": "Potatoes", "solid": false, "opaque": false, "decoration": true, "placeable": false, "color": Color("#be9b63")},
+	TOMATO: {"id": TOMATO, "name": "Tomatoes", "solid": false, "opaque": false, "decoration": true, "placeable": false, "color": Color("#bb5039")},
 	SNOW: {"id": SNOW, "name": "Snow", "solid": true, "opaque": true, "placeable": false, "color": Color(0.94, 0.97, 1.0)},
 	MUD: {"id": MUD, "name": "Mud", "solid": true, "opaque": true, "placeable": false, "color": Color(0.32, 0.27, 0.19)},
 	LOOSE_STONE: {"id": LOOSE_STONE, "name": "Loose stone", "solid": false, "opaque": false, "placeable": false, "decoration": true, "color": Color.GRAY},
@@ -270,6 +280,9 @@ static func get_face_color(block_id: int, face_normal: Vector3i) -> Color:
 	if block_id == CRAFTING_TABLE and face_normal.y > 0:
 		return TABLE_TOP_COLOR
 	return get_color(block_id)
+
+static func is_crop(id: int) -> bool:
+	return id >= WHEAT and id <= TOMATO
 
 static func is_water(id: int) -> bool:
 	return id == SPRING or is_flowing_water(id)

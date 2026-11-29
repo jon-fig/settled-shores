@@ -202,7 +202,7 @@ func animate(delta: float, moving: bool, speed: float, activity := "", look_pitc
 	var idle := sin(_idle_time * 1.8) * 0.025 * (1.0 - _stride)
 	_arm_left.rotation = Vector3(-swing * 0.62 + idle, 0, -0.04)
 	_arm_right.rotation = Vector3(swing * 0.62 - idle, 0, 0.04)
-	if activity in ["wood", "stone", "food"]:
+	if activity in ["wood", "stone", "food"] or FarmActions.ACTIONS.has(activity):
 		_work_time += delta
 		var beat := Viewmodel.stroke(_work_time * Viewmodel.HARVEST_PERIOD / WORK_PERIOD)
 		# The whole body faces the target (Villager._process), while the head
@@ -216,9 +216,11 @@ func animate(delta: float, moving: bool, speed: float, activity := "", look_pitc
 		if activity == "wood" and Items.DEFINITIONS.get(shown_tool, {}).get("kind") == "axe":
 			_arm_right.rotation.x = 0.95 + 0.95 * beat.x - 0.45 * beat.y
 			_arm_right.rotation.z = -0.22 - 0.45 * beat.x + 0.30 * beat.y
-		elif activity == "stone":
+		elif activity in ["stone", "till"]:
 			_arm_right.rotation.x = 1.15 + 0.85 * beat.x - 0.55 * beat.y
 			_arm_right.rotation.z = 0.10 + 0.18 * beat.x - 0.22 * beat.y
+		elif activity == "water":
+			_arm_right.rotation = Vector3(0.86, -0.2, -0.38 - 0.48 * beat.y)
 		else:
 			_arm_right.rotation.x = 0.78 + 0.55 * beat.x - 0.30 * beat.y
 			_arm_right.rotation.z = 0.05

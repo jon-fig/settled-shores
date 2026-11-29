@@ -282,7 +282,7 @@ func _refresh_detail() -> void:
 		if _bag.equipped == id and _selected_slot == _bag.selected_slot:
 			_detail_meta.text = "Equipped · " + _detail_meta.text
 	_use_button.disabled = not _bag.cursor_stack().is_empty() or (
-		id not in ["food", "water", "empty_flask"] and not (Items.is_equippable(id) and _selected_slot < Inventory.HOTBAR_SIZE))
+		Items.DEFINITIONS.get(id, {}).get("category", "") not in ["food", "drink", "container"] and not (Items.is_equippable(id) and _selected_slot < Inventory.HOTBAR_SIZE))
 	_use_button.text = "Equip" if Items.is_equippable(id) else "Use selected"
 
 func select_recipe(id: String) -> void:
@@ -330,12 +330,12 @@ func _use_selected() -> void:
 		return
 	var id := String(_bag.slot_at(_selected_slot).get("item", ""))
 	var error := ""
-	match id:
+	match Items.DEFINITIONS.get(id, {}).get("category", ""):
 		"food":
 			error = player.survival.recover("eat", _selected_slot)
-		"water":
+		"drink":
 			error = player.survival.recover("drink", _selected_slot)
-		"empty_flask":
+		"container":
 			error = HarvestAction.refill(world, _bag, player.camera.global_position, _selected_slot)
 		_:
 			if not Items.is_equippable(id):

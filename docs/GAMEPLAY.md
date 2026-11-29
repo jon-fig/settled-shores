@@ -19,7 +19,7 @@ Pause → **AI settings** optionally enables external-model control for individu
 | I | Inventory, crafting, supplies and grounded rest |
 | 1–8 / wheel | Select one of eight hotbar slots |
 | Hold left click | Harvest aimed voxel or bed in survival |
-| Right click | Use selected food or flask, refill a flask, fill/pour a bucket, or place a selected item |
+| Right click | Use selected food or flask, refill a flask, fill/pour a bucket, water farmland with a filled bucket, plant seeds, or place a selected item |
 | E | Sleep in an aimed bed, wake, talk to a nearby villager, or handle a boat: board, stand up, sit down, step off |
 | T | Open player chat; Enter sends and Esc cancels |
 | Esc | Wake, close inventory, dialogue or chat, or pause |
@@ -42,7 +42,7 @@ Hold left click on a visible block to work until it breaks. Punch trunks for log
 
 ## Inventory and crafting
 
-The player bag has 24 real slots. Slots 0–7 form the hotbar. The inventory supports picking up, merging, swapping, splitting and transferring stacks with mouse or keyboard. Shift-click moves between the hotbar and backpack. Direct recipe crafting shows ingredients, missing quantities and batch output, and commits an atomic inventory exchange. The plank recipe yields four from one log, and sticks yield four from two planks. Stone axes and pickaxes each cost three stone and two sticks. An empty bucket costs three planks; a wooden boat costs five planks. Villagers gather logs, craft planks and sticks, and collect exposed stone clusters to make their first pickaxe. Generation version 4 adds these clusters to new worlds. Depletion is saved as a block edit. Legacy crafting tables remain loadable but do not unlock recipes.
+The player bag has 24 real slots. Slots 0–7 form the hotbar. The inventory supports picking up, merging, swapping, splitting and transferring stacks with mouse or keyboard. Shift-click moves between the hotbar and backpack. Direct recipe crafting shows ingredients, missing quantities and batch output, and commits an atomic inventory exchange. The plank recipe yields four from one log, and sticks yield four from two planks. Stone axes and pickaxes each cost three stone and two sticks. A stone hoe costs two stone and two sticks. An empty bucket costs three planks; a wooden boat costs five planks. Harvesting tall grass and flowers supplies the first seeds and plantable food; see [Agriculture](AGRICULTURE.md). Villagers gather logs, craft planks and sticks, and collect exposed stone clusters to make their first pickaxe. Generation version 4 adds these clusters to new worlds. Depletion is saved as a block edit. Legacy crafting tables remain loadable but do not unlock recipes.
 
 Craft a **Bed** from four planks and two sticks. Select it in the hotbar and right-click a solid floor. Both cells of the bed need support, clear headroom and room around actors. Aim at a nearby bed and press **E** to sleep. The screen darkens and energy recovers over simulated world time at about 12 points per in-game hour, so substantial recovery takes 5–8 hours. Changing simulation speed changes real sleeping time consistently. The player wakes automatically at full energy or immediately with **E** or **Esc**; removing the bed also wakes them safely. Hold left click to remove the bed, then collect its single pickup. A villager may already have reserved a shared bed.
 
@@ -154,7 +154,9 @@ both bucket states survive saves.
 
 Developer commands `water_info`, `water_stats`, `water_cell X Y Z`,
 `water_source X Y Z [remove]` and `boats` support controlled tests; see [water
-system](WATER_SYSTEM.md).
+system](WATER_SYSTEM.md). Farming inspection uses `farm_info X Y Z`,
+`farm_stats`, `crop_list`, `sim_speed` and `time_advance`; see
+[Agriculture](AGRICULTURE.md) and [developer testing](DEVELOPER_TESTING.md).
 
 Walking or jumping beyond a boat's deck automatically releases its interaction
 state in place. No extra E press is required and leaving physically never pulls

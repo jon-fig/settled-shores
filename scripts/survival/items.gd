@@ -26,6 +26,13 @@ const DEFINITIONS := {
 	"cobblestone": {"name": "Cobblestone", "category": "block", "stack": 32, "block": Blocks.COBBLESTONE},
 	"sand": {"name": "Sand", "category": "block", "stack": 32, "block": Blocks.SAND},
 	"gravel": {"name": "Gravel", "category": "block", "stack": 32, "block": Blocks.GRAVEL},
+	"stone_hoe": {"name": "Stone hoe", "category": "tool", "kind": "hoe", "speed": 1.0, "stack": 1},
+	"wheat_seed": {"name": "Wheat seeds", "category": "seed", "stack": 32},
+	"wheat": {"name": "Wheat", "category": "material", "stack": 24},
+	"carrot": {"name": "Carrot", "category": "food", "stack": 16, "recovery": 22.0},
+	"potato": {"name": "Potato", "category": "food", "stack": 16, "recovery": 16.0},
+	"tomato_seed": {"name": "Tomato seeds", "category": "seed", "stack": 32},
+	"tomato": {"name": "Tomato", "category": "food", "stack": 16, "recovery": 18.0},
 }
 
 const HARVEST := {
@@ -41,11 +48,12 @@ const HARVEST := {
 	# Legacy tables can be removed from old worlds, but never return a crafting-table item.
 	Blocks.CRAFTING_TABLE: {"seconds": 0.8, "tool": "axe"},
 	Blocks.PLANKS: {"item": "plank", "seconds": 0.6, "tool": "axe"},
-	Blocks.COBBLESTONE: {"item": "cobblestone", "seconds": 1.2, "tool": "pickaxe", "required": true}, Blocks.TALL_GRASS: {"seconds": 0.15},
+	Blocks.COBBLESTONE: {"item": "cobblestone", "seconds": 1.2, "tool": "pickaxe", "required": true}, Blocks.TALL_GRASS: {"item": "wheat_seed", "seconds": 0.15},
 	Blocks.SAND: {"item": "sand", "seconds": 0.45},
 	Blocks.GRAVEL: {"item": "gravel", "seconds": 0.65, "tool": "pickaxe"},
-	Blocks.FLOWER_RED: {"seconds": 0.15}, Blocks.FLOWER_BLUE: {"seconds": 0.15},
-	Blocks.FLOWER_YELLOW: {"seconds": 0.15},
+	Blocks.FLOWER_RED: {"item": "tomato_seed", "seconds": 0.15}, Blocks.FLOWER_BLUE: {"item": "potato", "seconds": 0.15},
+	Blocks.FLOWER_YELLOW: {"item": "carrot", "seconds": 0.15},
+	Blocks.FARMLAND: {"item": "dirt", "seconds": 0.45},
 }
 
 static func placeable_block(id: String) -> int:
@@ -53,6 +61,10 @@ static func placeable_block(id: String) -> int:
 
 static func description(id: String) -> String:
 	var item: Dictionary = DEFINITIONS.get(id, {})
+	if id == "stone_hoe":
+		return "Right-click clear grass or dirt to till a plot."
+	if Crops.from_seed(id) != "":
+		return "Right-click tilled soil to plant." + (" Use from the bag to eat." if item.category == "food" else "")
 	match item.get("category", ""):
 		"furniture":
 			return "Right-click a clear floor with the bed selected. Aim at a placed bed and press E to sleep."
@@ -64,7 +76,7 @@ static func description(id: String) -> String:
 			return "Restores hydration and returns an empty flask."
 		"bucket":
 			if id == "bucket_water":
-				return "Right-click a clear cell to pour a water source."
+				return "Right-click tilled soil or a crop to water it. Right-click another surface to pour a source."
 			return "Right-click a full water source to fill this bucket."
 		"boat":
 			return "Right-click water to place. Aim at it and press E to board, or hold left click to recover it."

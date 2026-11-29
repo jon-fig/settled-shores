@@ -184,7 +184,11 @@ func _plan(cost: Dictionary, gain: Dictionary, debit_slot := -1) -> Dictionary:
 		if left != 0:
 			return {"error": "Need %d × %s." % [cost[id], Items.label(id)]}
 	for id: String in gain:
-		if _fill_range(next, range(capacity), id, gain[id]) != 0:
+		var remaining := int(gain[id])
+		# A bucket changes state in the hand even if earlier hotbar slots are empty.
+		if debit_slot >= 0 and id in ["bucket_empty", "bucket_water"] and Items.DEFINITIONS.get(_slots[debit_slot].get("item", ""), {}).get("category") == "bucket":
+			remaining -= _fill(next, debit_slot, id, remaining)
+		if remaining > 0 and _fill_range(next, range(capacity), id, remaining) != 0:
 			return {"error": "Inventory is full."}
 	return {"error": "", "slots": next}
 

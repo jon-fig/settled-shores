@@ -159,3 +159,34 @@ also records `npc_tick` and counts `npc_replans` / `npc_stuck_strikes`, so a
 future gameplay spike can be attributed without guessing. Sustained water edits
 coalesce per chunk and the queue drains; a 30-cycle, four-chunk regression test
 verifies the backlog is bounded and no stale result survives.
+
+## Agriculture and observation speed
+
+Headless measurements on the development host, using synthetic plots planted
+through `world.set_block` and 100 growth steps of 15 calendar minutes with
+`flush_visuals(2)` after each step:
+
+| Plots | Average step | Worst step | Save rows | Save validation |
+| ---: | ---: | ---: | ---: | --- |
+| 25 | 0.084 ms | 0.129 ms | 25 | ok |
+| 100 | 0.202 ms | 0.354 ms | 100 | ok |
+| 500 | 0.212 ms | 0.318 ms | 500 | ok |
+
+The 500-plot case stays near the 100-plot case because growth settles a rotating
+slice of at most 64 plots per bucket instead of scanning every plot. A developer
+calendar jump explicitly settles every plot once, which is bounded by the plot
+count and not a per-frame path.
+
+A headless session with three villagers and 120 physics frames per speed
+measured:
+
+| Speed | Frame average | Frame worst | `simulation` average / worst | Steps |
+| ---: | ---: | ---: | ---: | ---: |
+| 1x | 16.61 ms | 20.83 ms | 0.11 / 0.27 ms | 1 |
+| 4x | 16.65 ms | 23.05 ms | 4.72 / 22.01 ms | 4 |
+| 16x | 16.71 ms | 35.03 ms | 8.07 / 30.41 ms | 16 |
+
+The 7 ms observation budget stops a multiplier early when a step exceeds it;
+16x was still reached in this sample. No rendered frame-time claim is made from
+these headless numbers. Windowed captures of crop stages and first-person tools
+were reviewed on Compatibility/OpenGL; see `output.md`.

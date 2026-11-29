@@ -373,6 +373,14 @@ tolerance releases the occupant in place and never teleports the player back.
 Paddle animation follows seated occupancy and current rowing input rather than
 residual hull speed, so coasting can continue while the paddles return to rest.
 
+## Agriculture irrigation
+
+Farmland within three horizontal blocks and one vertical block of source or
+appropriate flowing water is irrigated through `Agriculture.blocks_changed()`,
+which is driven by the same authoritative `set_blocks()` path as water flow.
+Irrigation never creates a source and watering farmland with a water bucket
+consumes the bucket without placing a water voxel. See [agriculture](AGRICULTURE.md).
+
 ## Rendering and performance handoff
 
 `test_water_surface.gd` now also checks tapered weak-flow tips, that a full

@@ -12,6 +12,7 @@ func run(tf: TestFramework, main) -> void:
 	await _spectator(tf, main)
 	await _bridge(tf, main)
 	await _water_crossing(tf, main)
+	await _simulation_controls(tf, main)
 
 # ---------------------------------------------------------------------------
 # Console surface
@@ -151,7 +152,9 @@ func _spectator(tf: TestFramework, main) -> void:
 	# Hold the target still: a walking villager adds a small follow lag to the
 	# distance measurement, which is not what the boom-length check tests.
 	console.execute("npc_control vlg_1 on")
-	for _frame in range(20):
+	console.execute("npc_cancel vlg_1")
+	villager.stop_moving()
+	for _frame in range(30):
 		await tree.physics_frame
 	# Programmatic orbit, as the external bridge uses it.
 	console.execute("spectate_orbit 1.2 -0.35 3.0")
@@ -354,6 +357,54 @@ func _water_crossing(tf: TestFramework, main) -> void:
 	tf.check(not villager.tasks.manual_control, "manual control is released at the end of the scenario")
 	main.npc_manager.remove_npc("swimmer")
 	tf.check(main.npc_manager.get_by_id("swimmer") == null, "the test villager is removed again")
+
+func _simulation_controls(tf: TestFramework, main) -> void:
+	tf.begin_suite("Developer simulation controls")
+	var console = main.dev_console
+	var world: VoxelWorld = main.world
+	for name: String in ["farm_info", "farm_stats", "crop_list", "sim_speed", "time_advance"]:
+		tf.check(console.registry.has_command(name), "the console registers %s" % name)
+	var listed: Variant = JSON.parse_string(console.execute("crop_list"))
+	tf.check(listed is Dictionary and (listed as Dictionary).size() == 4, "crop_list reports four crops")
+	var stats: Variant = JSON.parse_string(console.execute("farm_stats"))
+	tf.check(stats is Dictionary and (stats as Dictionary).has("plots"), "farm_stats returns structured plot counts")
+
+	# A farmland cell can be inspected without settling or mutating its growth.
+	var cell := Vector3i(8, 20, 8)
+	for y in range(18, 26):
+		if world.get_block(Vector3i(8, y - 1, 8)) != Blocks.AIR and world.get_block(Vector3i(8, y, 8)) == Blocks.AIR:
+			cell = Vector3i(8, y - 1, 8)
+			break
+	world.set_block(cell, Blocks.FARMLAND)
+	var info: Variant = JSON.parse_string(console.execute("farm_info %d %d %d" % [cell.x, cell.y, cell.z]))
+	tf.check(info is Dictionary and (info as Dictionary).get("crop", "x") == "", "farm_info describes the empty plot")
+
+	tf.check(console.execute("sim_speed 3").begins_with("Error"), "unsupported speeds are refused")
+	tf.check(console.execute("sim_speed 4").contains("4"), "sim_speed 4 is accepted")
+	tf.equal(world.sim_speed, 4, "the world records the requested speed")
+	var clock_before := world.clock.total_minutes
+	var energy_before: float = main.player.survival.needs.energy
+	var position_before: Vector3 = main.player.global_position
+	for _i in range(10):
+		await tree.physics_frame
+	tf.check(world.clock.total_minutes > clock_before, "the clock advances during observation")
+	tf.check(world.last_sim_steps > 1, "several bounded steps run per frame")
+	tf.check(absf(main.player.survival.needs.energy - energy_before) < 0.01,
+		"the stationary player does not lose survival resources")
+	tf.check(main.player.global_position.distance_to(position_before) < 0.05,
+		"the stationary player does not move")
+
+	var before_minutes := world.clock.total_minutes
+	var before_active := world.clock.active_seconds
+	tf.check(not console.execute("time_advance 1d").begins_with("Error"), "time_advance 1d is accepted")
+	tf.equal(int(world.clock.total_minutes - before_minutes), int(SimulationClock.DAY_MINUTES),
+		"a day advances the calendar exactly once")
+	tf.check(absf(world.clock.active_seconds - before_active) < 0.01,
+		"calendar jumps leave real-time observation clocks unchanged")
+	tf.check(not console.execute("time_advance 3d").begins_with("Error"), "multi-day calendar jumps stay bounded")
+	tf.check(console.execute("time_advance 999d").begins_with("Error"), "calendar jumps beyond 365 days are refused")
+	tf.check(console.execute("sim_speed reset").contains("1"), "sim_speed reset returns to 1x")
+	tf.equal(world.sim_speed, 1, "normal speed is restored")
 
 ## Carves a deterministic three-block-deep river across the whole world so the
 ## scenario does not depend on whether this seed generated a deep lake, and so a

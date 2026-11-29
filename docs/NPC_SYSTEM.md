@@ -114,6 +114,20 @@ Needs latch below 35 and release at 65. A reserve at 12 or below can interrupt o
 
 `SpeechBubbleLayer` is the shared presentation consumer for speech events. It shows at most eight pooled camera-facing bubbles, replaces a speaker's previous line, hides speakers beyond 20 blocks, and retires bubbles on expiry or actor removal. The player's bubble is lifted behind the first-person camera; a compact HUD `You: ...` line provides immediate local confirmation until a third-person player model exists. The activity feed is the persistent textual record. `get_social_context()` returns an actor's nearby, unexpired pending events and current task for a future controller without global map knowledge. Chat input rejects empty or overlong messages and enforces a one-second player cooldown; text is stored and displayed as plain data, never parsed as commands or rich text.
 
+## Agriculture
+
+Villagers till, plant, water and harvest through the same validated task
+executor used by player actions and the developer bridge. `VillagerTasks`
+accepts `till`, `plant`, `water`, `harvest` and `fill_bucket`; `VillagerFarming`
+resolves a soil cell, claims a plot, equips the hoe or bucket, navigates to a
+reachable adjacent work cell and calls `FarmActions.perform`. Reservations use
+weak references and are released when a task ends or an actor is removed. Two
+villagers cannot claim the same plot at once. Deterministic gardening is bounded
+to four local plots and eight village-wide, avoids waiting beside immature crops
+and prefers planting material already carried. LLM controllers expose the same
+actions with compact farm observations (nearby plots, maturity, moisture,
+irrigation, tillable cells, materials and tools). See [Agriculture](AGRICULTURE.md).
+
 ## Limits
 
 Wandering candidates are accepted only when bounded navigation finds routes both to the candidate and back to the villager's origin. This filters one-way ledges and drops during ordinary wandering. Resource and bed searches use fixed budgets, so distant, disconnected or enclosed sites may fail. A physically enclosed villager may need a terrain edit. Swimming is surface-only: there is no diving, underwater gathering, oxygen or drowning, and villagers do not operate boats. A swimmer that cannot find a shoreline exit reports a blocked route instead of circling indefinitely. Bed preference grants no ownership. Hearing and bubble visibility use distance without wall occlusion. Speech bubbles are presentation only: they are capped, nearby-only and not an off-screen conversation indicator. Social history, inboxes, conversations and bubbles reset on reload. LLM controller assignment and model memory are session state; AI provider/model/budget preferences are machine settings. Live Groq/NVIDIA compatibility is not covered by automated tests, which use the mock provider. External decisions use structured observations while Godot remains responsible for execution and validation.

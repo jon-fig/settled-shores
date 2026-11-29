@@ -53,6 +53,7 @@ func build() -> Dictionary:
 		"nearby_resources": _scan_resources(),
 		"remembered_resources": _remembered_resources(),
 		"features": _features(),
+		"farm": _farm(),
 		"speech": _speech(now_seconds),
 		"recent_events": _other_events(now_seconds),
 		"recent_outcomes": _recent_outcomes(),
@@ -197,6 +198,46 @@ func _remembered_resources() -> Array:
 			break
 	return result
 
+func _farm() -> Dictionary:
+	var origin := npc.get_cell()
+	var result := {"plots": [], "tillable": []}
+	var nearby := npc.world.farm.nearby(origin, RESOURCE_RADIUS, 3)
+	nearby.sort_custom(func(a: Agriculture.Plot, b: Agriculture.Plot) -> bool: return a.cell.distance_squared_to(origin) < b.cell.distance_squared_to(origin))
+	for plot: Agriculture.Plot in nearby:
+		if result.plots.size() >= 3:
+			break
+		var soil := plot.cell
+		if _surface_y(soil) > soil.y + (1 if plot.crop != "" else 0):
+			continue
+		npc.world.farm.settle(plot)
+		var remaining := 0
+		if plot.crop != "":
+			remaining = maxi(0, int(float(Crops.TYPES[plot.crop]["minutes"]) - plot.growth))
+		result.plots.append({
+			"soil": _coords(soil), "crop": plot.crop, "stage": plot.stage(),
+			"ripe": plot.mature(), "wet": plot.moisture > 0,
+			"moisture_minutes": int(plot.moisture), "irrigated": plot.irrigated,
+			"minutes_left": remaining,
+		})
+	for dir: Vector2i in VoxelNavigation.DIRS_4:
+		var soil := origin + Vector3i(dir.x, 0, dir.y)
+		soil.y = _surface_y(soil)
+		if npc.world.get_block(soil) in [Blocks.GRASS, Blocks.DIRT] and absi(soil.y - origin.y) <= 2 and FarmActions.clear_above(npc.world, soil):
+			result.tillable.append(_coords(soil))
+			if result.tillable.size() >= 3:
+				break
+	var materials := {}
+	for id: String in ["wheat_seed", "carrot", "potato", "tomato_seed"]:
+		var count := npc.survival.inventory.count(id)
+		if count > 0:
+			materials[id] = count
+	result["planting_materials"] = materials
+	result["tools"] = {
+		"stone_hoe": npc.survival.inventory.count("stone_hoe"),
+		"bucket_water": npc.survival.inventory.count("bucket_water"),
+	}
+	return result
+
 func _features() -> Dictionary:
 	var beds: Array = []
 	var origin := npc.get_world_position()
@@ -268,6 +309,8 @@ func _classify(block: int) -> String:
 			return "food"
 		Blocks.SPRING:
 			return "water"
+		Blocks.TALL_GRASS, Blocks.FLOWER_RED, Blocks.FLOWER_BLUE, Blocks.FLOWER_YELLOW:
+			return Items.HARVEST[block].item
 	return ""
 
 func _coords(cell: Vector3i) -> Array:

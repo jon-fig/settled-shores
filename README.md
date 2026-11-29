@@ -29,11 +29,12 @@ The HUD shows the three survival reserves, selected item and world time. The inv
 - Direct inventory crafting, equipment, timed gathering and food, water and energy reserves.
 - Placeable beds with collision, persistence and simulated-time energy recovery. Villagers reserve beds or rest on the ground when needed, show animated `Zzz` while bed sleeping, and keep daily routine offsets.
 - Wading and swimming villagers with a blended swim stroke, water-aware weighted navigation, refillable flasks from source or flowing water, craftable buckets and player-rowed boats with original models, a walkable deck, paddle animation and persistence.
+- Renewable farming with four staged crops, a stone hoe, manual bucket watering, passive irrigation, data-driven growth calendars and villager gardening through the shared task executor. See [Agriculture](docs/AGRICULTURE.md).
 - Deterministic villager controllers, bounded voxel pathfinding, resource searches, work and survival priorities.
 - Optional per-villager LLM controllers using Groq, NVIDIA NIM or a mock provider, with validated high-level actions, bounded observations and deterministic fallback.
 - Unified speech events with local hearing, bounded perception inboxes, conversation records, camera-facing speech bubbles and **T**-key player chat.
 - First person tool and consumption gestures, animated villagers, a modular HUD and a developer console.
-- Versioned saves that preserve terrain edits, inventory, needs, villager tasks and beds.
+- Versioned saves that preserve terrain edits, inventory, needs, villager tasks, beds and planted crops.
 
 ## Technology
 
@@ -94,6 +95,7 @@ assistance. Asset history is recorded in the [provenance notes](docs/ASSET_PROVE
 | Guide | Contents |
 | --- | --- |
 | [Gameplay](docs/GAMEPLAY.md) | Controls, survival, crafting, building, saves and console reference |
+| [Agriculture](docs/AGRICULTURE.md) | Crops, soil, watering, villager farming, persistence and growth architecture |
 | [Biomes](docs/BIOMES.md) | Version 7 climate, terrain, lake basins, sandy shores, debug map and compatibility |
 | [Architecture](docs/ARCHITECTURE.md) | System responsibilities, world data, rendering, simulation and persistence |
 | [NPC system](docs/NPC_SYSTEM.md) | Controllers, navigation, tasks, needs, routines and social events |
