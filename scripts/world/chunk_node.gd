@@ -13,6 +13,7 @@ var mesh_instance: MeshInstance3D
 var static_body: StaticBody3D
 var collision_shape: CollisionShape3D
 
+var _farm_nodes := {}
 var _vegetation_nodes: Dictionary = {}
 
 func _init(p_chunk_pos: Vector2i = Vector2i.ZERO) -> void:
@@ -98,3 +99,20 @@ func clear_geometry() -> void:
 	for node: MultiMeshInstance3D in _vegetation_nodes.values():
 		node.multimesh = null
 		node.visible = false
+
+func set_farm_batches(batches: Dictionary) -> void:
+	for key: String in _farm_nodes.keys():
+		if not batches.has(key):
+			var old: MultiMeshInstance3D = _farm_nodes[key]
+			remove_child(old)
+			old.free()
+			_farm_nodes.erase(key)
+	for key: String in batches:
+		var node: MultiMeshInstance3D = _farm_nodes.get(key)
+		if node == null:
+			node = MultiMeshInstance3D.new()
+			node.material_override = FarmArt.material()
+			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(node)
+			_farm_nodes[key] = node
+		node.multimesh = batches[key]

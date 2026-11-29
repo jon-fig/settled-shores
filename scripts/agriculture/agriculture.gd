@@ -231,3 +231,18 @@ func restore(rows: Array) -> void:
 		var plot := plots[cell]
 		plot.growth = row[4]
 		plot.moisture = MOIST_MINUTES if plot.irrigated else float(row[5])
+
+## Coalesce repeated stage changes and upload only a few dirty chunks per frame.
+func flush_visuals(limit := 2) -> void:
+	var started := Time.get_ticks_usec() if world.profiler.enabled else 0
+	var count := 0
+	for coord: Vector2i in dirty_chunks.keys():
+		var node: ChunkNode = world.chunk_nodes.get(coord)
+		if node != null:
+			node.set_farm_batches(FarmArt.batches(by_chunk.get(coord, {})))
+		dirty_chunks.erase(coord)
+		count += 1
+		if count >= limit:
+			break
+	if count > 0 and world.profiler.enabled:
+		world.profiler.record("farm_visuals", Time.get_ticks_usec() - started)

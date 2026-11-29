@@ -4,8 +4,8 @@ const SHEET: Texture2D = preload("res://assets/items/family.svg")
 const CELLS := ["stone_pickaxe", "stone_axe", "food", "water", "empty_flask",
 	"stone", "log", "plank", "stick", "dirt", "leaves", "cobblestone",
 	"sand", "gravel", "crafting_table", "bed",
-	"bucket_empty", "bucket_water", "boat"]
-const CONSUMABLE_CELLS := {"food": true, "water": true, "empty_flask": true}
+	"bucket_empty", "bucket_water", "boat", "stone_hoe", "wheat_seed", "wheat", "carrot", "potato", "tomato_seed", "tomato"]
+const CONSUMABLE_CELLS := {"food": true, "water": true, "empty_flask": true, "carrot": true, "potato": true, "tomato": true}
 const PIXEL := 0.036
 static var _icons: Dictionary = {}
 static var _meshes: Dictionary = {}
@@ -31,13 +31,18 @@ static func icon(id: String) -> Texture2D:
 		_icons[id] = tile
 	return _icons[id]
 
+static func has_model(id: String) -> bool:
+	return Items.is_equippable(id) or CONSUMABLE_CELLS.has(id) or id in ["bucket_empty", "bucket_water", "wheat_seed", "tomato_seed", "wheat"]
+
 func equip(id: String) -> void:
-	visible = Items.is_equippable(id) or CONSUMABLE_CELLS.has(id)
+	visible = has_model(id)
 	if not visible:
 		mesh = null
 		return
 	if not _meshes.has(id):
-		if Items.is_equippable(id):
+		if id in ["bucket_empty", "bucket_water"]:
+			_meshes[id] = _bucket(id == "bucket_water")
+		elif Items.is_equippable(id):
 			_meshes[id] = _stone_tool(id)
 		else:
 			var sprite := icon(id).get_image()
@@ -55,6 +60,8 @@ static func _stone_tool(id: String) -> ArrayMesh:
 	_add_wrap(surface, tilt, 0.265, 0.027, 0.043, Color("#a36843"))
 	_add_wrap(surface, tilt, -0.06, 0.032, 0.039, Color("#865135"))
 	_add_wrap(surface, tilt, 0.375, 0.027, 0.067, Color("#8f5336"), 0.68)
+	_add_wrap(surface, tilt, -0.092, 0.024, 0.043, Color("#c79356"))
+	_add_wrap(surface, tilt, 0.29, 0.013, 0.049, Color("#c19669"), -0.16)
 	var rim := PackedVector2Array([
 		Vector2(-0.24, -0.12), Vector2(-0.17, 0.012), Vector2(-0.06, 0.064),
 		Vector2(0.08, 0.055), Vector2(0.18, 0.008), Vector2(0.22, -0.09),
@@ -66,20 +73,33 @@ static func _stone_tool(id: String) -> ArrayMesh:
 			Vector2(-0.07, 0.083), Vector2(0.10, 0.05), Vector2(0.09, -0.02),
 			Vector2(-0.075, -0.016),
 		])
+	elif id == "stone_hoe":
+		rim = PackedVector2Array([
+			Vector2(-0.20, -0.14), Vector2(-0.19, 0.026), Vector2(-0.12, 0.074),
+			Vector2(0.10, 0.048), Vector2(0.095, -0.013), Vector2(-0.11, 0.003),
+			Vector2(-0.13, -0.13),
+		])
 	for i in range(rim.size()):
 		var a := Vector3(rim[i].x, rim[i].y + 0.365, 0)
 		var next := rim[(i + 1) % rim.size()]
 		var b := Vector3(next.x, next.y + 0.365, 0)
 		for sign_z: float in [-1.0, 1.0]:
 			var ridge := Vector3(-0.035, 0.39, 0.058 * sign_z)
-			var normal := (b - a).cross(ridge - a).normalized()
-			if normal.z * sign_z < 0:
-				normal = -normal
-			var shade := clampf(0.52 + 0.34 * normal.y - 0.14 * normal.x, 0, 1)
-			surface.set_color(Color("#706573").lerp(Color("#cfbfb1"), shade))
-			for vertex: Vector3 in [a, b if sign_z > 0 else ridge, ridge if sign_z > 0 else b]:
-				surface.set_normal(tilt * normal)
-				surface.add_vertex(tilt * vertex)
+			# A narrow chipped bevel catches the light around the working edge.
+			var inner_a := a.lerp(ridge, 0.19)
+			var inner_b := b.lerp(ridge, 0.19)
+			inner_a.z += sign_z * 0.009
+			inner_b.z += sign_z * 0.009
+			var face := Color("#998b8b")
+			var edge := Color("#bbada4") if i%3 != 1 else Color("#ac9c97")
+			if sign_z > 0:
+				FacetedMesh.triangle(surface, tilt*a, tilt*inner_b, tilt*b, edge)
+				FacetedMesh.triangle(surface, tilt*a, tilt*inner_a, tilt*inner_b, edge)
+				FacetedMesh.triangle(surface, tilt*inner_a, tilt*ridge, tilt*inner_b, face)
+			else:
+				FacetedMesh.triangle(surface, tilt*a, tilt*b, tilt*inner_b, edge)
+				FacetedMesh.triangle(surface, tilt*a, tilt*inner_b, tilt*inner_a, edge)
+				FacetedMesh.triangle(surface, tilt*inner_a, tilt*inner_b, tilt*ridge, face)
 	return surface.commit()
 
 static func _add_wrap(surface: SurfaceTool, tilt: Basis, y: float, height: float, radius: float, color: Color, angle := 0.0) -> void:
@@ -122,3 +142,32 @@ static func _extrude(sprite: Image, grip: Vector2) -> ArrayMesh:
 					surface.set_normal(Vector3(normal))
 					surface.add_vertex((origin + corner * Vector3(1, 1, 1.6)) * PIXEL)
 	return surface.commit()
+
+## Open, tapered wooden staves. The same rim and handle frame both states.
+static func _bucket(filled: bool) -> ArrayMesh:
+	var s := SurfaceTool.new()
+	s.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rim := Vector3(-0.10, 0.12, 0)
+	var base := rim - Vector3.UP * 0.235
+	var wood := Color("#ac784a")
+	var iron := Color("#817976")
+	FacetedMesh.ring(s, base, rim, 0.13, 0.165, wood, 10)
+	FacetedMesh.ring(s, base, base, 0, 0.13, wood.darkened(0.2), 10)
+	FacetedMesh.ring(s, rim, rim, 0.165, 0.143, Color("#c69761"), 10)
+	FacetedMesh.ring(s, rim, base + Vector3.UP*0.016, 0.143, 0.114, wood.darkened(0.35), 10)
+	FacetedMesh.ring(s, base + Vector3.UP*0.016, base + Vector3.UP*0.016, 0.114, 0, wood.darkened(0.4), 10)
+	for h: float in [0.04, 0.183]:
+		var r := 0.134 + 0.035*h/0.235
+		FacetedMesh.ring(s, base + Vector3.UP*h, base + Vector3.UP*(h+0.023), r, r+0.004, iron, 10)
+	for side: float in [-1.0, 1.0]:
+		var lug := rim + Vector3(side*0.155, -0.032, 0)
+		var shoulder := rim + Vector3(side*0.14, 0.11, 0)
+		var grip := rim + Vector3(side*0.054, 0.164, 0)
+		FacetedMesh.ring(s, lug, shoulder, 0.014, 0.014, iron, 6)
+		FacetedMesh.ring(s, shoulder, grip, 0.014, 0.016, iron, 6)
+	FacetedMesh.fruit(s, rim + Vector3.UP*0.165, 0.055, 0.033, Color("#805738"))
+	if filled:
+		var level := rim - Vector3.UP * 0.025
+		FacetedMesh.ring(s, level, level, 0.141, 0, Color("#488fa3"), 10)
+		FacetedMesh.triangle(s, level+Vector3(-0.096,0.002,0.042), level+Vector3(-0.015,0.002,0.025), level+Vector3(-0.074,0.002,0.055), Color("#9ccbc5"))
+	return s.commit()

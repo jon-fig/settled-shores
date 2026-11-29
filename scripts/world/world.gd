@@ -121,6 +121,8 @@ func _physics_process(delta: float) -> void:
 ## Records real frame intervals for `profile report`. The profiler is off by
 ## default, so this is one branch in the unprofiled game.
 func _process(delta: float) -> void:
+	if not farm.dirty_chunks.is_empty():
+		farm.flush_visuals()
 	if profiler.enabled:
 		profiler.record_frame(int(delta * 1000000.0))
 
