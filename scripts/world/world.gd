@@ -73,6 +73,28 @@ var _rebuild_pending: Dictionary = {}
 var _rebuild_vegetation_flags: Dictionary = {}
 var _rebuild_max_pending := 0
 
+## Water-only rebuild scheduling. Voxel writes stay immediate; the visible
+## surface is coalesced per chunk, built on worker threads from a consistent
+## snapshot, and applied on the main thread only while the snapshot still
+## matches the world. `defer_water_rebuilds` is enabled in gameplay alongside
+## the terrain queue; direct unit-test worlds stay synchronous by default.
+var defer_water_rebuilds := false
+var water_rebuild_budget_ms := 3.0
+var _water_queue: Array[Vector2i] = []
+var _water_pending: Dictionary = {}
+var _water_jobs: Dictionary = {}
+var _water_max_pending := 0
+## Number of completed worker results dropped because the world or a chunk had
+## changed since their snapshot was taken.
+var water_stale_results := 0
+## Bumped whenever the whole world is replaced, so in-flight jobs from an old
+## world are never applied to a new one.
+var water_generation := 0
+## Per-chunk revision of the authoritative bytes. A water job validates both
+## its centre chunk and the eight neighbours used for shared corners.
+var _chunk_revisions: Dictionary = {}
+var _water_applied_revision: Dictionary = {}
+
 ## Opt-in main-thread timings (`profile on` in the developer console). Declared
 ## before `water` so it exists when the simulation is configured.
 var profiler := PerfProfiler.new()
@@ -82,6 +104,8 @@ var water := WaterSimulation.new()
 func _physics_process(delta: float) -> void:
 	if defer_runtime_rebuilds and not simulation_paused:
 		step_runtime_rebuilds(rebuild_budget_ms)
+	if defer_water_rebuilds and not simulation_paused:
+		step_water_rebuilds(water_rebuild_budget_ms)
 	if not _preparing and not simulation_paused:
 		if profiler.enabled:
 			var started := Time.get_ticks_usec()
@@ -92,6 +116,18 @@ func _physics_process(delta: float) -> void:
 			profiler.set_gauge("water_pending", water.pending_count())
 		else:
 			water.advance(delta)
+
+## Records real frame intervals for `profile report`. The profiler is off by
+## default, so this is one branch in the unprofiled game.
+func _process(delta: float) -> void:
+	if profiler.enabled:
+		profiler.record_frame(int(delta * 1000000.0))
+
+func _ready() -> void:
+	# Static face tables are shared by every worker build; initialise them on
+	# the main thread before the first task is dispatched.
+	WaterMesh.warm_up()
+	_ensure_environment()
 
 func contains_water(point: Vector3) -> bool:
 	var cell := Vector3i(floori(point.x), floori(point.y), floori(point.z))
@@ -214,6 +250,9 @@ func _clear_boats() -> void:
 
 func _init() -> void:
 	water.configure(get_block, is_inside, _apply_water_edits)
+	# Worker builds share these static tables, so initialise them on whichever
+	# thread creates the world (unit-test worlds never enter the scene tree).
+	WaterMesh.warm_up()
 
 func _apply_water_edits(edits: Array) -> void:
 	# One protected cell must not reject an entire independent flow batch. Beds
@@ -226,9 +265,6 @@ func _apply_water_edits(edits: Array) -> void:
 		allowed.append(edit)
 	if not allowed.is_empty():
 		set_blocks(allowed)
-
-func _ready() -> void:
-	_ensure_environment()
 
 # ---------------------------------------------------------------------------
 # Setup
@@ -577,11 +613,18 @@ func clear() -> void:
 	drops.clear()
 	cancel_preparation()
 	cancel_runtime_rebuilds()
+	cancel_water_rebuilds()
 	for node: Node in chunk_nodes.values():
 		_destroy_node(node)
 	chunk_nodes.clear()
 	chunks.clear()
 	placed_resources.clear()
+	_chunk_revisions.clear()
+	_water_applied_revision.clear()
+
+func _exit_tree() -> void:
+	# A worker must never outlive the job it writes into.
+	cancel_water_rebuilds()
 
 func _create_chunk_nodes() -> void:
 	for chunk_pos: Vector2i in chunks.keys():
@@ -780,16 +823,11 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 			vegetation_dirty[chunk_pos] = true
 		if (previous == Blocks.AIR or Blocks.is_decoration(previous)) and (block == Blocks.AIR or Blocks.is_decoration(block)):
 			continue
+		# Any transition involving water can change a shared corner, including
+		# water <-> solid (which also needs a terrain rebuild below).
+		if Blocks.is_water(previous) or Blocks.is_water(block):
+			_mark_water_dirty(water_dirty, chunk_pos, local)
 		if (previous == Blocks.AIR or Blocks.is_water(previous)) and (block == Blocks.AIR or Blocks.is_water(block)):
-			water_dirty[chunk_pos] = true
-			if local.x == 0:
-				_add_if_loaded(water_dirty, chunk_pos + Vector2i.LEFT)
-			if local.x == CHUNK_SIZE - 1:
-				_add_if_loaded(water_dirty, chunk_pos + Vector2i.RIGHT)
-			if local.z == 0:
-				_add_if_loaded(water_dirty, chunk_pos + Vector2i.UP)
-			if local.z == CHUNK_SIZE - 1:
-				_add_if_loaded(water_dirty, chunk_pos + Vector2i.DOWN)
 			continue
 		dirty[chunk_pos] = true
 		if Blocks.is_opaque(previous) == Blocks.is_opaque(block) and not Blocks.is_water(previous) and not Blocks.is_water(block):
@@ -804,6 +842,12 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 			_add_if_loaded(dirty, chunk_pos + Vector2i.UP)
 		elif local.z == CHUNK_SIZE - 1:
 			_add_if_loaded(dirty, chunk_pos + Vector2i.DOWN)
+
+	# A chunk revision changes only when its own bytes change. A background
+	# build that read an older revision (or an old neighbour revision) is stale.
+	for change: Dictionary in changed:
+		var chunk_pos := WorldConfig.world_to_chunk(change["position"])
+		_chunk_revisions[chunk_pos] = int(_chunk_revisions.get(chunk_pos, 0)) + 1
 
 	var mesh_us := 0
 	var collision_us := 0
@@ -830,9 +874,22 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 			queue_runtime_rebuild(chunk_pos, true)
 		else:
 			vegetation_us += _rebuild_vegetation(chunk_pos)
-	for chunk_pos: Vector2i in water_dirty:
-		if not dirty.has(chunk_pos) and chunk_nodes.has(chunk_pos):
+	if defer_water_rebuilds:
+		# Water is queued even when a terrain rebuild is also pending: the
+		# surface then catches up without waiting for the terrain queue.
+		for chunk_pos: Vector2i in water_dirty:
+			queue_water_rebuild(chunk_pos)
+	else:
+		for chunk_pos: Vector2i in water_dirty:
+			if dirty.has(chunk_pos) or not chunk_nodes.has(chunk_pos):
+				continue
+			var water_started := Time.get_ticks_usec()
 			chunk_nodes[chunk_pos].water_instance.mesh = WaterMesh.build(chunks, chunk_pos)
+			_water_applied_revision[chunk_pos] = int(_chunk_revisions.get(chunk_pos, 0))
+			if profiler.enabled:
+				# The immediate water-only path used to be invisible to the profiler.
+				profiler.record("water_mesh", Time.get_ticks_usec() - water_started)
+				profiler.add_count("water_chunks_built", 1)
 	var edit_elapsed_us := Time.get_ticks_usec() - edit_started_us
 	edit_profiler.record(
 		edit_elapsed_us, mesh_us, collision_us, mesh_chunks,
@@ -840,7 +897,7 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 	)
 	if profiler.enabled:
 		profiler.record("edit", edit_elapsed_us)
-		profiler.set_gauge("dirty_chunks", _rebuild_pending.size() + water_dirty.size())
+		profiler.set_gauge("dirty_chunks", _rebuild_pending.size() + _water_pending.size())
 
 	for position: Vector3i in changed_positions:
 		water.changed(position)
@@ -879,6 +936,29 @@ func _add_if_loaded(dirty: Dictionary, chunk_pos: Vector2i) -> void:
 	if chunk_nodes.has(chunk_pos):
 		dirty[chunk_pos] = true
 
+## A water edit at a chunk border changes corner heights in the four
+## orthogonal neighbours and, at a chunk corner, in the diagonal one too.
+func _mark_water_dirty(water_dirty: Dictionary, chunk_pos: Vector2i, local: Vector3i) -> void:
+	water_dirty[chunk_pos] = true
+	var left := local.x == 0
+	var right := local.x == CHUNK_SIZE - 1
+	var up := local.z == 0
+	var down := local.z == CHUNK_SIZE - 1
+	if left:
+		_add_if_loaded(water_dirty, chunk_pos + Vector2i.LEFT)
+	elif right:
+		_add_if_loaded(water_dirty, chunk_pos + Vector2i.RIGHT)
+	if up:
+		_add_if_loaded(water_dirty, chunk_pos + Vector2i.UP)
+	elif down:
+		_add_if_loaded(water_dirty, chunk_pos + Vector2i.DOWN)
+	if left or right:
+		var dx := -1 if left else 1
+		if up:
+			_add_if_loaded(water_dirty, chunk_pos + Vector2i(dx, -1))
+		elif down:
+			_add_if_loaded(water_dirty, chunk_pos + Vector2i(dx, 1))
+
 ## Adds one chunk to the bounded runtime queue. Repeated edits only update the
 ## existing entry, so the eventual build always uses current voxel bytes.
 func queue_runtime_rebuild(chunk_pos: Vector2i, with_vegetation := false) -> void:
@@ -902,7 +982,9 @@ func step_runtime_rebuilds(budget_ms := 5.0) -> int:
 		var chunk_pos: Vector2i = _rebuild_queue.pop_front()
 		if not _rebuild_pending.erase(chunk_pos):
 			continue
-		_rebuild_chunk(chunk_pos, _rebuild_vegetation_flags.erase(chunk_pos))
+		# During gameplay the water queue owns the surface, so a terrain rebuild
+		# does not duplicate that work or block on it.
+		_rebuild_chunk(chunk_pos, _rebuild_vegetation_flags.erase(chunk_pos), not defer_water_rebuilds)
 		completed += 1
 		if Time.get_ticks_usec() - started >= budget_us:
 			break
@@ -924,6 +1006,119 @@ func cancel_runtime_rebuilds() -> void:
 	_rebuild_vegetation_flags.clear()
 	_rebuild_max_pending = 0
 
+# ---------------------------------------------------------------------------
+# Water-only rebuild queue
+# ---------------------------------------------------------------------------
+
+## Coalesces repeated requests for one chunk. A running job is deliberately not
+## duplicated: when its result arrives, stale-revision detection re-queues it
+## from current bytes.
+func queue_water_rebuild(chunk_pos: Vector2i) -> void:
+	if not chunk_nodes.has(chunk_pos):
+		return
+	if _water_pending.has(chunk_pos) or _water_jobs.has(chunk_pos):
+		return
+	_water_pending[chunk_pos] = geometry_revision
+	_water_queue.append(chunk_pos)
+	_water_max_pending = maxi(_water_max_pending, _water_pending.size())
+
+## Applies finished geometry and dispatches queued snapshots within a per-frame
+## budget. CPU construction happens on workers; only mesh creation and scene
+## assignment happen here. Returns the number of surfaces applied this step.
+func step_water_rebuilds(budget_ms := 3.0) -> int:
+	var started := Time.get_ticks_usec()
+	var budget_us := maxi(0, int(maxf(0.0, budget_ms) * 1000.0))
+	var applied := 0
+	for chunk_pos: Vector2i in _water_jobs.keys():
+		var entry: Dictionary = _water_jobs[chunk_pos]
+		var task_id := int(entry["task_id"])
+		if not WorkerThreadPool.is_task_completed(task_id):
+			continue
+		WorkerThreadPool.wait_for_task_completion(task_id)
+		_water_jobs.erase(chunk_pos)
+		var job: WaterMesh.Job = entry["job"]
+		var snapshot: WaterMesh.Snapshot = entry["snapshot"]
+		if not snapshot.matches(_chunk_revisions, water_generation) or not chunk_nodes.has(chunk_pos):
+			# A newer edit, a terrain rebuild or a different world owns this
+			# surface now. Drop the stale result and build from fresh bytes.
+			water_stale_results += 1
+			if profiler.enabled:
+				profiler.add_count("water_stale_results", 1)
+			if int(_water_applied_revision.get(chunk_pos, -1)) < int(_chunk_revisions.get(chunk_pos, 0)):
+				queue_water_rebuild(chunk_pos)
+			continue
+		_apply_water_geometry(chunk_pos, job, entry)
+		applied += 1
+		if applied >= 1 and Time.get_ticks_usec() - started >= budget_us:
+			break
+
+	var dispatched := 0
+	while not _water_queue.is_empty():
+		if dispatched > 0 and Time.get_ticks_usec() - started >= budget_us:
+			break
+		var chunk_pos: Vector2i = _water_queue.pop_front()
+		if not _water_pending.erase(chunk_pos) or not chunk_nodes.has(chunk_pos):
+			continue
+		var revision := int(_chunk_revisions.get(chunk_pos, 0))
+		if int(_water_applied_revision.get(chunk_pos, -1)) >= revision:
+			continue
+		var snapshot := WaterMesh.make_snapshot(chunks, chunk_pos, _chunk_revisions, water_generation)
+		if snapshot == null or not snapshot.has_water:
+			# A drained chunk clears a stale mesh without a worker round trip.
+			chunk_nodes[chunk_pos].water_instance.mesh = null
+			_water_applied_revision[chunk_pos] = revision
+			continue
+		var job := WaterMesh.Job.new()
+		job.snapshot = snapshot
+		var task_id := WorkerThreadPool.add_task(
+			Callable(job, "build"), false, "water_mesh_%d_%d" % [chunk_pos.x, chunk_pos.y])
+		_water_jobs[chunk_pos] = {
+			"job": job, "snapshot": snapshot, "task_id": task_id, "revision": revision,
+		}
+		dispatched += 1
+
+	if profiler.enabled:
+		profiler.set_gauge("water_pending_chunks", _water_pending.size() + _water_jobs.size())
+		profiler.set_gauge("max_water_pending", _water_max_pending)
+		profiler.set_gauge("water_active_builds", _water_jobs.size())
+	return applied
+
+func _apply_water_geometry(chunk_pos: Vector2i, job: WaterMesh.Job, entry: Dictionary) -> void:
+	var started := Time.get_ticks_usec()
+	var node: ChunkNode = chunk_nodes.get(chunk_pos)
+	if node != null:
+		node.water_instance.mesh = WaterMesh.mesh_from_geometry(job.geometry)
+	_water_applied_revision[chunk_pos] = int(entry["revision"])
+	if profiler.enabled:
+		profiler.record("water_mesh", Time.get_ticks_usec() - started)
+		profiler.record("water_mesh_build", int(job.elapsed_us))
+		profiler.add_count("water_chunks_built", 1)
+
+## Drains every pending build synchronously. Used by tests and by teardown.
+## Completion is always observed through `is_task_completed` first: waiting on a
+## task invalidates its ID, so the step that applies it must own that wait.
+func finish_water_rebuilds() -> void:
+	var guard := 0
+	while guard < 10000 and (not _water_queue.is_empty() or not _water_jobs.is_empty()):
+		guard += 1
+		step_water_rebuilds(1000000000.0)
+		if not _water_jobs.is_empty():
+			OS.delay_msec(1)
+
+func pending_water_rebuilds() -> int:
+	return _water_pending.size() + _water_jobs.size()
+
+## Waits for outstanding workers before dropping their jobs. Bumping the world
+## generation makes any result that was already in flight stale.
+func cancel_water_rebuilds() -> void:
+	for entry: Dictionary in _water_jobs.values():
+		WorkerThreadPool.wait_for_task_completion(int(entry["task_id"]))
+	_water_jobs.clear()
+	_water_queue.clear()
+	_water_pending.clear()
+	_water_max_pending = 0
+	water_generation += 1
+
 ## Rebuilds one chunk's render mesh + collision (and optionally its vegetation).
 ## Returns timing data.
 ## Rebuilds only the instanced decorations of one chunk.
@@ -938,7 +1133,7 @@ func _rebuild_vegetation(chunk_pos: Vector2i) -> int:
 	chunk_rebuilt.emit(chunk_pos)
 	return elapsed_us
 
-func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false) -> Dictionary:
+func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false, build_water := true) -> Dictionary:
 	var chunk: Chunk = chunks.get(chunk_pos)
 	var node: ChunkNode = chunk_nodes.get(chunk_pos)
 	if chunk == null or node == null:
@@ -947,13 +1142,17 @@ func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false) -> Diction
 			"mesh_build_us": 0, "mesh_assign_us": 0,
 		}
 	var started_us := Time.get_ticks_usec()
-	node.water_instance.mesh = WaterMesh.build(chunks, chunk_pos)
-	var water_us := Time.get_ticks_usec() - started_us
+	var water_us := 0
+	if build_water:
+		node.water_instance.mesh = WaterMesh.build(chunks, chunk_pos)
+		_water_applied_revision[chunk_pos] = int(_chunk_revisions.get(chunk_pos, 0))
+		water_us = Time.get_ticks_usec() - started_us
 	var geometry := ChunkMesher.build_chunk_geometry(chunks, chunk_pos, false, _ao)
 	var mesh_build_us := Time.get_ticks_usec() - started_us
 	var timings := node.set_geometry(geometry["mesh"], _material, geometry["faces"])
 	if profiler.enabled:
-		profiler.record("water_mesh", water_us)
+		if build_water:
+			profiler.record("water_mesh", water_us)
 		profiler.record("terrain_mesh", maxi(0, mesh_build_us - water_us))
 		profiler.record("collision", int(timings["collision_us"]))
 		profiler.record("chunk_rebuild", Time.get_ticks_usec() - started_us)
@@ -973,6 +1172,7 @@ func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false) -> Diction
 func rebuild_all() -> void:
 	cancel_preparation()
 	cancel_runtime_rebuilds()
+	cancel_water_rebuilds()
 	for chunk_pos: Vector2i in chunks.keys():
 		_rebuild_chunk(chunk_pos, true)
 
@@ -1295,6 +1495,9 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 					protected_cells[WorldConfig.chunk_origin(chunk_pos) + local] = true
 		var generated := chunk.blocks.duplicate()
 		chunk.replace_all(loaded[chunk_pos])
+		# Loading replaces voxel bytes outside set_blocks(), so bump the chunk
+		# revision that background builds are validated against.
+		_chunk_revisions[chunk_pos] = int(_chunk_revisions.get(chunk_pos, 0)) + 1
 		for i in range(chunk.blocks.size()):
 			if Blocks.is_water(chunk.blocks[i]) or generated[i] != chunk.blocks[i]:
 				var local := Vector3i(i % CHUNK_SIZE, i / (CHUNK_SIZE * CHUNK_SIZE), (i / CHUNK_SIZE) % CHUNK_SIZE)

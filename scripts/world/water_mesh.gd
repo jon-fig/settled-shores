@@ -2,10 +2,12 @@ class_name WaterMesh
 extends RefCounted
 ## Builds a chunk's water surface mesh.
 ##
-## Every edit rebuilds the water mesh of the touched chunks on the main thread,
-## so this path is allocation-light: face normals and corner offsets live in
-## static packed tables, neighbour blocks are read through direct index math,
-## and the eight surrounding chunk payloads are fetched once per build.
+## Geometry construction reads a snapshot, not live chunk bytes, so it can run on
+## a worker thread while the world keeps editing voxels. `make_snapshot()` copies
+## the centre chunk and the eight neighbours used for shared edges, with the
+## revisions they were read at. `build_geometry()` is the CPU-only phase;
+## `mesh_from_geometry()` creates the GPU resource and must run on the main thread.
+## `build()` is the synchronous convenience path used by generation and tests.
 ##
 ## A cell's flow level stays the authoritative value in voxel data. The mesh
 ## gives a cell an effective height for drawing: water with water directly above
@@ -15,16 +17,23 @@ extends RefCounted
 ## Surface corners are shared two ways. Within a layer they take one height
 ## averaged from the water cells touching that corner. When the neighbouring
 ## column's surface sits one block higher or lower, the corner also considers
-## that column, so a stream cascading down terrain steps reads as a ramp instead
-## of a staircase. Flat lakes stay flat, and neighbouring tiles always share the
-## exact same corner. Cells with water above keep layer-only corners so the
-## falling curtain never gets pulled down by a lower neighbour.
+## that column, so a stream cascading down terrain steps reads as a slope instead
+## of a staircase. Flat lakes stay flat, and adjacent tiles share the exact same
+## corner. Cells with water above keep layer-only corners so the falling curtain
+## never gets pulled down by a lower neighbour.
+##
+## A weak flow that stops on supported dry ground tapers its leading corners to
+## the terrain instead of ending in a square lip. The taper uses only neighbour
+## voxels, so both sides of a chunk seam compute the same corner. Springs, flat
+## lakes, upstream edges and falling columns are untouched.
 ##
 ## Faces are emitted only where they can be seen: against non-water, non-solid
 ## space. Water-to-water seams need no face because the shared corner heights
 ## already form a continuous surface. A face never extends below its own cell.
 
 const QUAD_ORDER := ChunkMesher.QUAD_ORDER
+const TIP_LEVELS := 2
+const TIP_HEIGHT := 0.08
 
 static var _tables_ready := false
 static var _normals: Array[Vector3i] = []
@@ -36,34 +45,156 @@ static var _corners: Array[PackedVector3Array] = []
 static func height(id: int) -> float:
 	return float(Blocks.water_level(id)) / 8.0
 
-static func build(chunks: Dictionary, coord: Vector2i) -> ArrayMesh:
+## One worker unit of work. The task owns its snapshot and its result, so a
+## completed result is safe to poll from the main thread and a stale result can
+## simply be dropped after the world or a chunk revision changes.
+class Job extends RefCounted:
+	var snapshot: Snapshot
+	var geometry: Dictionary = {}
+	var elapsed_us := 0
+
+	func build() -> void:
+		# The tables are warmed on the main thread before dispatch; this only
+		# guards direct use of a job outside that path.
+		WaterMesh.warm_up()
+		var started := Time.get_ticks_usec()
+		geometry = WaterMesh.build_geometry(snapshot)
+		elapsed_us = Time.get_ticks_usec() - started
+
+## Consistent copy of one chunk and the eight neighbours whose blocks can affect
+## its shared corners. Revisions are recorded with the bytes so a completed job
+## can be checked against the world before its geometry is applied.
+class Snapshot extends RefCounted:
+	var coord: Vector2i
+	var center: PackedByteArray
+	var right: PackedByteArray
+	var left: PackedByteArray
+	var front: PackedByteArray
+	var back: PackedByteArray
+	var right_front: PackedByteArray
+	var right_back: PackedByteArray
+	var left_front: PackedByteArray
+	var left_back: PackedByteArray
+	var size: int
+	var stride: int
+	var max_y: int
+	var has_water: bool
+	var world_generation := 0
+	var checked_coords: Array[Vector2i] = []
+	var checked_revisions: Array[int] = []
+
+	func matches(revisions: Dictionary, generation: int) -> bool:
+		if generation != world_generation:
+			return false
+		for i in checked_coords.size():
+			if int(revisions.get(checked_coords[i], 0)) != checked_revisions[i]:
+				return false
+		return true
+
+	func _array(dx: int, dz: int) -> PackedByteArray:
+		if dx == 0 and dz == 0:
+			return center
+		if dx == 1 and dz == 0:
+			return right
+		if dx == -1 and dz == 0:
+			return left
+		if dx == 0 and dz == 1:
+			return front
+		if dx == 0 and dz == -1:
+			return back
+		if dx == 1 and dz == 1:
+			return right_front
+		if dx == 1 and dz == -1:
+			return right_back
+		if dx == -1 and dz == 1:
+			return left_front
+		return left_back
+
+	func block(x: int, y: int, z: int) -> int:
+		# The overwhelming majority of reads are inside this chunk; those go
+		# straight to the byte buffer instead of mapping a neighbour chunk.
+		if x >= 0 and x < size and z >= 0 and z < size:
+			var local_index: int = y * stride + z * size + x
+			if local_index >= 0 and local_index < center.size():
+				return int(center[local_index])
+			return Blocks.AIR
+		var dx := 0
+		var dz := 0
+		var lx := x
+		var lz := z
+		if lx < 0:
+			dx = -1
+			lx += size
+		elif lx >= size:
+			dx = 1
+			lx -= size
+		if lz < 0:
+			dz = -1
+			lz += size
+		elif lz >= size:
+			dz = 1
+			lz -= size
+		var source := _array(dx, dz)
+		var index := y * stride + lz * size + lx
+		if index < 0 or index >= source.size():
+			return Blocks.AIR
+		return int(source[index])
+
+static func neighbor_coords(coord: Vector2i) -> Array[Vector2i]:
+	return [
+		coord,
+		coord + Vector2i.RIGHT,
+		coord + Vector2i.LEFT,
+		coord + Vector2i.DOWN,
+		coord + Vector2i.UP,
+		coord + Vector2i(1, 1),
+		coord + Vector2i(1, -1),
+		coord + Vector2i(-1, 1),
+		coord + Vector2i(-1, -1),
+	]
+
+## Captures the bytes a water build will read. `revisions` maps chunk positions
+## to the world's current per-chunk revision; `world_generation` changes whenever
+## the whole world is replaced. Both are stored on the snapshot for later checks.
+static func make_snapshot(chunks: Dictionary, coord: Vector2i,
+		revisions: Dictionary = {}, world_generation := 0) -> Snapshot:
 	var chunk: Chunk = chunks.get(coord)
-	if chunk == null or not chunk.has_water():
+	if chunk == null:
 		return null
+	var snapshot := Snapshot.new()
+	snapshot.coord = coord
+	snapshot.size = WorldConfig.CHUNK_SIZE
+	snapshot.stride = snapshot.size * snapshot.size
+	snapshot.max_y = chunk.get_max_non_air_y()
+	snapshot.has_water = chunk.has_water()
+	snapshot.world_generation = world_generation
+	snapshot.center = chunk.blocks.duplicate()
+	snapshot.right = _copy_blocks(chunks, coord + Vector2i.RIGHT)
+	snapshot.left = _copy_blocks(chunks, coord + Vector2i.LEFT)
+	snapshot.front = _copy_blocks(chunks, coord + Vector2i.DOWN)
+	snapshot.back = _copy_blocks(chunks, coord + Vector2i.UP)
+	snapshot.right_front = _copy_blocks(chunks, coord + Vector2i(1, 1))
+	snapshot.right_back = _copy_blocks(chunks, coord + Vector2i(1, -1))
+	snapshot.left_front = _copy_blocks(chunks, coord + Vector2i(-1, 1))
+	snapshot.left_back = _copy_blocks(chunks, coord + Vector2i(-1, -1))
+	for checked: Vector2i in neighbor_coords(coord):
+		snapshot.checked_coords.append(checked)
+		snapshot.checked_revisions.append(int(revisions.get(checked, 0)))
+	return snapshot
+
+## CPU phase: raw geometry only. Safe to call from a worker thread.
+static func build_geometry(snapshot: Snapshot) -> Dictionary:
+	if snapshot == null or not snapshot.has_water or snapshot.max_y < 0:
+		return {}
 	_ensure_tables()
 
-	var size := WorldConfig.CHUNK_SIZE
-	var stride := size * size
-	var source := _Source.new()
-	source.center = chunk.blocks
-	source.size = size
-	source.stride = stride
-	# Chunk rows advance along +Z, so a chunk's y coordinate maps to world Z.
-	source.right = _chunk_blocks(chunks, coord + Vector2i.RIGHT)
-	source.left = _chunk_blocks(chunks, coord + Vector2i.LEFT)
-	source.front = _chunk_blocks(chunks, coord + Vector2i.DOWN)
-	source.back = _chunk_blocks(chunks, coord + Vector2i.UP)
-	source.right_front = _chunk_blocks(chunks, coord + Vector2i(1, 1))
-	source.right_back = _chunk_blocks(chunks, coord + Vector2i(1, -1))
-	source.left_front = _chunk_blocks(chunks, coord + Vector2i(-1, 1))
-	source.left_back = _chunk_blocks(chunks, coord + Vector2i(-1, -1))
-
-	var max_y := chunk.get_max_non_air_y()
-	if max_y < 0:
-		return null
-	var origin_vector := Vector3(WorldConfig.chunk_origin(coord))
+	var size := snapshot.size
+	var stride := snapshot.stride
+	var max_y := snapshot.max_y
+	var origin_vector := Vector3(WorldConfig.chunk_origin(snapshot.coord))
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
 
 	# Padded -1..size grids, with one layer held either side of every water
 	# layer so a corner can compare neighbouring columns one block up or down.
@@ -78,14 +209,16 @@ static func build(chunks: Dictionary, coord: Vector2i) -> ArrayMesh:
 	layer_has_water.resize(layer_count)
 	var needed := PackedByteArray()
 	needed.resize(layer_count)
-	_find_water_layers(chunk, max_y, size, stride, layer_has_water, needed)
-	_fill_layers(source, needed, padded, layer_cells, flags, effective)
+	_find_water_layers(snapshot, max_y, size, stride, layer_has_water, needed)
+	_fill_layers(snapshot, needed, padded, layer_cells, flags, effective)
 
 	var side := size + 1
 	var layer_corners := PackedFloat32Array()
 	layer_corners.resize(side * side)
 	var smooth_corners := PackedFloat32Array()
 	smooth_corners.resize(side * side)
+	# Springs and full lakes never taper, so their builds skip the extra scan.
+	var may_taper := _has_weak_flow(snapshot)
 
 	for y in range(max_y + 1):
 		# Only layers with water in this chunk emit faces; neighbouring layers
@@ -95,18 +228,20 @@ static func build(chunks: Dictionary, coord: Vector2i) -> ArrayMesh:
 		var base := y * layer_cells
 		_fill_layer_corners(base, padded, side, flags, effective, layer_corners)
 		_fill_smooth_corners(y, max_y, layer_cells, padded, side, flags, effective, smooth_corners)
+		if may_taper:
+			_taper_corners(snapshot, y, padded, layer_cells, side, smooth_corners)
 
 		for z in range(size):
 			for x in range(size):
 				var center_index := y * stride + z * size + x
-				if not Blocks.is_water(source.center[center_index]):
+				if not Blocks.is_water(snapshot.center[center_index]):
 					continue
 				var slot: int = base + (z + 1) * padded + (x + 1)
 				var has_above := flags[slot + layer_cells] == 1
 				var cell := origin_vector + Vector3(float(x), float(y), float(z))
 				for face_index in range(6):
 					var normal: Vector3i = _normals[face_index]
-					var neighbor := source.block(x + normal.x, y + normal.y, z + normal.z)
+					var neighbor := snapshot.block(x + normal.x, y + normal.y, z + normal.z)
 					if Blocks.is_solid(neighbor) or Blocks.is_water(neighbor):
 						continue
 					var face_corners: PackedVector3Array = _corners[face_index]
@@ -129,21 +264,36 @@ static func build(chunks: Dictionary, coord: Vector2i) -> ArrayMesh:
 							corner.y = 0.0
 						vertices.append(cell + corner)
 						normals.append(Vector3(normal))
+						# UV.y carries the corner's height above its own cell so
+						# the shader can localise the waterfall impact accent.
+						uvs.append(Vector2(corner.x, corner.y))
 
+	if vertices.is_empty():
+		return {}
+	return {"vertices": vertices, "normals": normals, "uvs": uvs}
+
+## GPU phase: ArrayMesh creation stays on the main thread.
+static func mesh_from_geometry(geometry: Dictionary) -> ArrayMesh:
+	var vertices: PackedVector3Array = geometry.get("vertices", PackedVector3Array())
 	if vertices.is_empty():
 		return null
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_NORMAL] = geometry["normals"]
+	arrays[Mesh.ARRAY_TEX_UV] = geometry["uvs"]
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
 
+## Synchronous path for generation, save loading and tests.
+static func build(chunks: Dictionary, coord: Vector2i) -> ArrayMesh:
+	return mesh_from_geometry(build_geometry(make_snapshot(chunks, coord)))
+
 ## Effective height of one cell: a full block when water sits above it, else the
 ## cell's own flow level. Reading the cell above is what connects a falling
 ## stream; the flow level itself is untouched so reach on landing is unchanged.
-static func _effective_height(source: _Source, x: int, y: int, z: int, id: int) -> float:
+static func _effective_height(source: Snapshot, x: int, y: int, z: int, id: int) -> float:
 	if Blocks.is_water(source.block(x, y + 1, z)):
 		return 1.0
 	return height(id)
@@ -151,9 +301,9 @@ static func _effective_height(source: _Source, x: int, y: int, z: int, id: int) 
 ## Marks the layers that actually hold water and the one above and below them.
 ## Only those layers need padded data; scanning the chunk's own bytes is much
 ## cheaper than mapping every padded cell of an empty layer.
-static func _find_water_layers(chunk: Chunk, max_y: int, size: int, stride: int,
+static func _find_water_layers(source: Snapshot, max_y: int, size: int, stride: int,
 		layer_has_water: PackedByteArray, needed: PackedByteArray) -> void:
-	var data := chunk.blocks
+	var data := source.center
 	for y in range(max_y + 1):
 		var base := y * stride
 		var found := false
@@ -173,7 +323,7 @@ static func _find_water_layers(chunk: Chunk, max_y: int, size: int, stride: int,
 			if y + 1 < needed.size():
 				needed[y + 1] = 1
 
-static func _fill_layers(source: _Source, needed: PackedByteArray, padded: int,
+static func _fill_layers(source: Snapshot, needed: PackedByteArray, padded: int,
 		layer_cells: int, flags: PackedByteArray, effective: PackedFloat32Array) -> void:
 	var size := source.size
 	for y in range(needed.size()):
@@ -241,6 +391,56 @@ static func _fill_smooth_corners(y: int, max_y: int, layer_cells: int, padded: i
 						count += 1
 			out[gz * side + gx] = sum / float(count) if count > 0 else 0.0
 
+## Weak flow on supported ground tapers the corner where it meets dry, supported
+## ground. Only corners touching such a tip are pulled down; the upstream side
+## keeps its shared height, so the join is unbroken even across a chunk seam.
+static func _has_weak_flow(source: Snapshot) -> bool:
+	for id: int in source.center:
+		if Blocks.is_flowing_water(id) and Blocks.water_level(id) <= TIP_LEVELS:
+			return true
+	return false
+
+static func _taper_corners(source: Snapshot, y: int, padded: int, layer_cells: int,
+		side: int, out: PackedFloat32Array) -> void:
+	# Mark candidate cells once per layer, then touch only the corners around
+	# them. A full lake or a falling curtain never enters this path.
+	var tips := PackedByteArray()
+	tips.resize(layer_cells)
+	for z in range(-1, source.size + 1):
+		for x in range(-1, source.size + 1):
+			if _is_tip_cell(source, x, y, z):
+				tips[(z + 1) * padded + (x + 1)] = 1
+	for gz in range(side):
+		for gx in range(side):
+			for dz: int in [-1, 0]:
+				for dx: int in [-1, 0]:
+					var cx := gx + dx
+					var cz := gz + dz
+					if tips[(cz + 1) * padded + (cx + 1)] != 1:
+						continue
+					var ox := 1 if gx > cx else -1
+					var oz := 1 if gz > cz else -1
+					if _dry_supported(source, cx + ox, y, cz) or _dry_supported(source, cx, y, cz + oz):
+						var slot := gz * side + gx
+						out[slot] = minf(out[slot], float(y) + TIP_HEIGHT)
+
+static func _is_tip_cell(source: Snapshot, x: int, y: int, z: int) -> bool:
+	var id := source.block(x, y, z)
+	if not Blocks.is_flowing_water(id) or Blocks.water_level(id) > TIP_LEVELS:
+		return false
+	if Blocks.is_water(source.block(x, y + 1, z)):
+		return false
+	if not Blocks.is_solid(source.block(x, y - 1, z)):
+		return false
+	return _dry_supported(source, x + 1, y, z) or _dry_supported(source, x - 1, y, z) \
+		or _dry_supported(source, x, y, z + 1) or _dry_supported(source, x, y, z - 1)
+
+static func _dry_supported(source: Snapshot, x: int, y: int, z: int) -> bool:
+	var id := source.block(x, y, z)
+	if Blocks.is_water(id) or Blocks.is_solid(id):
+		return false
+	return Blocks.is_solid(source.block(x, y - 1, z))
+
 static func _ensure_tables() -> void:
 	if _tables_ready:
 		return
@@ -255,77 +455,12 @@ static func _ensure_tables() -> void:
 		_corners.append(corners)
 
 ## Builds the face tables ahead of the first chunk so the first water edit does
-## not carry the one-time setup cost.
+## not carry the one-time setup cost, and workers never race the static tables.
 static func warm_up() -> void:
 	_ensure_tables()
 
-static func _chunk_blocks(chunks: Dictionary, coord: Vector2i) -> PackedByteArray:
+static func _copy_blocks(chunks: Dictionary, coord: Vector2i) -> PackedByteArray:
 	var chunk: Chunk = chunks.get(coord)
 	if chunk == null:
 		return PackedByteArray()
-	return chunk.blocks
-
-## The chunk's own bytes plus the eight neighbours needed for a one-cell border
-## around it. Reads use local x/z in -1..size and map out-of-range coordinates
-## to the matching chunk, so chunk seams never fall back to air.
-class _Source:
-	var center: PackedByteArray
-	var right: PackedByteArray
-	var left: PackedByteArray
-	var front: PackedByteArray
-	var back: PackedByteArray
-	var right_front: PackedByteArray
-	var right_back: PackedByteArray
-	var left_front: PackedByteArray
-	var left_back: PackedByteArray
-	var size: int
-	var stride: int
-
-	func _array(dx: int, dz: int) -> PackedByteArray:
-		if dx == 0 and dz == 0:
-			return center
-		if dx == 1 and dz == 0:
-			return right
-		if dx == -1 and dz == 0:
-			return left
-		if dx == 0 and dz == 1:
-			return front
-		if dx == 0 and dz == -1:
-			return back
-		if dx == 1 and dz == 1:
-			return right_front
-		if dx == 1 and dz == -1:
-			return right_back
-		if dx == -1 and dz == 1:
-			return left_front
-		return left_back
-
-	func block(x: int, y: int, z: int) -> int:
-		# The overwhelming majority of reads are inside this chunk; those go
-		# straight to the byte buffer instead of mapping a neighbour chunk.
-		if x >= 0 and x < size and z >= 0 and z < size:
-			var local_index: int = y * stride + z * size + x
-			if local_index >= 0 and local_index < center.size():
-				return int(center[local_index])
-			return Blocks.AIR
-		var dx := 0
-		var dz := 0
-		var lx := x
-		var lz := z
-		if lx < 0:
-			dx = -1
-			lx += size
-		elif lx >= size:
-			dx = 1
-			lx -= size
-		if lz < 0:
-			dz = -1
-			lz += size
-		elif lz >= size:
-			dz = 1
-			lz -= size
-		var source := _array(dx, dz)
-		var index := y * stride + lz * size + lx
-		if index < 0 or index >= source.size():
-			return Blocks.AIR
-		return int(source[index])
+	return chunk.blocks.duplicate()

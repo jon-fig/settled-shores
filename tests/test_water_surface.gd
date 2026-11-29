@@ -13,6 +13,9 @@ func run(tf: TestFramework) -> void:
 	_flat_lake(tf)
 	_no_internal_faces(tf)
 	_chunk_border_corners(tf)
+	_tapered_weak_flow(tf)
+	_spring_edge_stays_flat(tf)
+	_shared_tapered_corner(tf)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -218,3 +221,77 @@ func _chunk_border_corners(tf: TestFramework) -> void:
 		if absf(vertex.x) < EPS and absf(vertex.z) < EPS and _near(vertex.y, 7.0):
 			full_corners += 1
 	tf.check(full_corners >= 1, "the diagonal chunk corner keeps a full-height corner")
+
+# ---------------------------------------------------------------------------
+# Tapered leading edges
+# ---------------------------------------------------------------------------
+
+func _tapered_weak_flow(tf: TestFramework) -> void:
+	tf.begin_suite("Water surface: tapered weak flow")
+	var flow_two := Blocks.FLOW_FIRST + 2 - 1
+	var chunks := _chunk_with({
+		Vector3i(4, 9, 8): Blocks.STONE,
+		Vector3i(5, 9, 8): Blocks.STONE,
+		Vector3i(6, 9, 8): Blocks.STONE,
+		Vector3i(4, 10, 8): flow_two,
+		Vector3i(5, 10, 8): flow_two,
+	})
+	var mesh := WaterMesh.build(chunks, Vector2i.ZERO)
+	tf.check(mesh != null, "the weak stream produces a water mesh")
+	if mesh == null:
+		return
+	var top := _vertices(mesh, Vector3.UP)
+	var tapered := false
+	var square_lip := false
+	var upstream_joined := false
+	for vertex: Vector3 in top:
+		if _near(vertex.x, 6.0):
+			if _near(vertex.y, 10.0 + WaterMesh.TIP_HEIGHT):
+				tapered = true
+			elif _near(vertex.y, 10.25):
+				square_lip = true
+		if _near(vertex.x, 4.0) and _near(vertex.y, 10.25):
+			upstream_joined = true
+	tf.check(tapered, "the leading corner tapers down to the supported dry ground")
+	tf.check(not square_lip, "the tip keeps no square, full-height lip")
+	tf.check(upstream_joined, "the upstream edge stays joined at its own height")
+
+func _spring_edge_stays_flat(tf: TestFramework) -> void:
+	tf.begin_suite("Water surface: spring edge stays flat")
+	var chunks := _chunk_with({
+		Vector3i(5, 9, 8): Blocks.STONE,
+		Vector3i(6, 9, 8): Blocks.STONE,
+		Vector3i(5, 10, 8): Blocks.SPRING,
+	})
+	var mesh := WaterMesh.build(chunks, Vector2i.ZERO)
+	tf.check(mesh != null, "the spring produces a water mesh")
+	if mesh == null:
+		return
+	for vertex: Vector3 in _vertices(mesh, Vector3.UP):
+		if _near(vertex.x, 6.0):
+			tf.check(_near(vertex.y, 11.0), "a full spring is never tapered at a dry neighbour")
+
+func _shared_tapered_corner(tf: TestFramework) -> void:
+	tf.begin_suite("Water surface: shared tapered corner")
+	# Two weak streams on either side of a chunk seam both meet the same dry
+	# supported cell at the seam. Each chunk must derive the same tapered corner
+	# from its own snapshot plus the neighbouring bytes.
+	var flow_two := Blocks.FLOW_FIRST + 2 - 1
+	var left := Chunk.new(Vector2i(0, 0))
+	left.set_block(Vector3i(15, 9, 8), Blocks.STONE)
+	left.set_block(Vector3i(15, 10, 8), flow_two)
+	var right := Chunk.new(Vector2i(1, 0))
+	right.set_block(Vector3i(0, 9, 7), Blocks.STONE)
+	right.set_block(Vector3i(0, 10, 7), flow_two)
+	right.set_block(Vector3i(0, 9, 8), Blocks.STONE)
+	var chunks := {Vector2i(0, 0): left, Vector2i(1, 0): right}
+	var left_mesh := WaterMesh.build(chunks, Vector2i.ZERO)
+	var right_mesh := WaterMesh.build(chunks, Vector2i.RIGHT)
+	tf.check(left_mesh != null and right_mesh != null, "both sides of the seam build water meshes")
+	if left_mesh == null or right_mesh == null:
+		return
+	var seam := Vector3(float(WorldConfig.CHUNK_SIZE), 10.0 + WaterMesh.TIP_HEIGHT, 8.0)
+	tf.check(_has_vertex(_vertices(left_mesh, Vector3.UP), seam),
+		"the left chunk tapers the shared corner")
+	tf.check(_has_vertex(_vertices(right_mesh, Vector3.UP), seam),
+		"the right chunk tapers the same shared corner")
