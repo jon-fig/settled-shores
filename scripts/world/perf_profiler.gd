@@ -12,7 +12,7 @@ const SPIKE_MS := 8.0
 const MAX_SPIKES := 32
 const SECTIONS := [
 	"water_tick", "water_mesh", "water_mesh_build", "terrain_mesh", "collision",
-	"chunk_rebuild", "edit", "pathfinding", "boat", "save", "preparation",
+	"chunk_rebuild", "edit", "pathfinding", "npc_tick", "boat", "save", "preparation",
 ]
 
 var enabled := false

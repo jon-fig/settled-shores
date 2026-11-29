@@ -148,6 +148,11 @@ func _spectator(tf: TestFramework, main) -> void:
 	var camera_block := _block_at(main.world, spectator.camera.global_position)
 	tf.check(not Blocks.is_solid(camera_block), "the camera is not inside solid terrain")
 
+	# Hold the target still: a walking villager adds a small follow lag to the
+	# distance measurement, which is not what the boom-length check tests.
+	console.execute("npc_control vlg_1 on")
+	for _frame in range(20):
+		await tree.physics_frame
 	# Programmatic orbit, as the external bridge uses it.
 	console.execute("spectate_orbit 1.2 -0.35 3.0")
 	tf.check(absf(spectator.camera.yaw - 1.2) < 0.001, "spectate_orbit applies the yaw")
@@ -163,6 +168,7 @@ func _spectator(tf: TestFramework, main) -> void:
 	for _frame in range(20):
 		await tree.physics_frame
 	tf.check(not Blocks.is_solid(_block_at(main.world, spectator.camera.global_position)), "terrain avoidance keeps the lens clear at a steep pitch")
+	console.execute("npc_control vlg_1 off")
 
 	# An actor that disappears ends the spectate cleanly.
 	var extra: Dictionary = main.npc_manager.spawn_extra(player.global_position + Vector3(2.0, 0.0, 0.0))
