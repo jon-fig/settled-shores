@@ -20,9 +20,11 @@ Rules:
 - The "intent" field is a short player-readable reason. The optional "reply" field is a short spoken line.
 
 Actions:
-- {"action":"gather","resource":"wood|stone|food","quantity":1-8}
-- {"action":"craft","recipe":"plank|stick|stone_axe|stone_pickaxe|bed","quantity":1-4}
+- {"action":"gather","resource":"wood|stone|food|wheat_seed|carrot|potato|tomato_seed","quantity":1-8}
+- {"action":"craft","recipe":"plank|stick|stone_axe|stone_pickaxe|stone_hoe|bed|bucket_empty|boat","quantity":1-4}
 - {"action":"move","destination":[x,y,z]}
+- {"action":"till|water|harvest","soil":[x,y,z]} / {"action":"fill_bucket"}
+- {"action":"plant","crop":"wheat|carrot|potato|tomato","soil":[x,y,z]}
 - {"action":"eat"} / {"action":"drink"} / {"action":"rest"}
 - {"action":"speak","text":"short line","target":"optional villager id or player"}
 - {"action":"inspect","target":"optional resource or villager id"}
@@ -35,9 +37,14 @@ static func user_prompt(identity: String, observation_json: String) -> String:
 
 static func action_catalog() -> Array:
 	return [
-		{"action": "gather", "arguments": {"resource": ["wood", "stone", "food"], "quantity": [1, 8]}},
+		{"action": "gather", "arguments": {"resource": VillagerTasks.RESOURCES.keys(), "quantity": [1, 8]}},
 		{"action": "craft", "arguments": {"recipe": Recipes.DEFINITIONS.keys(), "quantity": [1, 4]}},
 		{"action": "move", "arguments": {"destination": "world standing cell [x,y,z]"}},
+		{"action": "till", "arguments": {"soil": "[x,y,z]"}},
+		{"action": "plant", "arguments": {"soil": "[x,y,z]", "crop": Crops.TYPES.keys()}},
+		{"action": "water", "arguments": {"soil": "[x,y,z]"}},
+		{"action": "harvest", "arguments": {"soil": "[x,y,z]"}},
+		{"action": "fill_bucket", "arguments": {}},
 		{"action": "eat", "arguments": {}},
 		{"action": "drink", "arguments": {}},
 		{"action": "rest", "arguments": {}},

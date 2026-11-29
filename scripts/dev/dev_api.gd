@@ -11,8 +11,13 @@ extends RefCounted
 ## Actions a developer may dispatch, in the order `npc_actions` lists them.
 const ACTIONS := [
 	{"action": "move", "arguments": "x y z", "description": "Walk to a standing voxel cell."},
-	{"action": "gather", "arguments": "wood|stone|food [1-32]", "description": "Harvest a nearby resource with the carried tool."},
+	{"action": "gather", "arguments": "resource [1-32]", "description": "Harvest a nearby resource with the carried tool."},
 	{"action": "craft", "arguments": "recipe [1-32]", "description": "Craft a defined recipe from the villager's bag."},
+	{"action": "till", "arguments": "x y z", "description": "Hoe clear grass or dirt."},
+	{"action": "plant", "arguments": "crop x y z", "description": "Plant carried seed in a clear plot."},
+	{"action": "water", "arguments": "x y z", "description": "Use a filled bucket on soil."},
+	{"action": "fill_bucket", "arguments": "", "description": "Collect a reachable water source with an empty bucket."},
+	{"action": "harvest", "arguments": "x y z", "description": "Pick a mature crop."},
 	{"action": "eat", "arguments": "", "description": "Eat carried food, gathering berries first if needed."},
 	{"action": "drink", "arguments": "", "description": "Drink carried water, refilling a flask at water if needed."},
 	{"action": "rest", "arguments": "", "description": "Rest on the ground or in a reserved bed."},
@@ -182,21 +187,24 @@ func build_request(action_name: String, args: PackedStringArray) -> Dictionary:
 	var action := action_name.to_lower()
 	var request: Dictionary = {"action": action}
 	match action:
-		"move":
+		"move", "till", "plant", "water", "harvest":
+			if action == "plant" and not args.is_empty():
+				request.crop = args[0].to_lower()
+				args = args.slice(1)
 			if args.size() != 3:
-				return {"ok": false, "error": "usage: npc_action ID move X Y Z"}
+				return {"ok": false, "error": "usage: npc_action ID %s %sX Y Z" % [action, "CROP " if action == "plant" else ""]}
 			var destination: Array = []
 			for value: String in args:
 				if not value.is_valid_int():
 					return {"ok": false, "error": "\"%s\" is not a whole number." % value}
 				destination.append(value.to_int())
-			request["destination"] = destination
+			request["destination" if action == "move" else "soil"] = destination
 		"gather":
 			if args.size() < 1 or args.size() > 2:
-				return {"ok": false, "error": "usage: npc_action ID gather wood|stone|food [quantity]"}
+				return {"ok": false, "error": "usage: npc_action ID gather RESOURCE [quantity]"}
 			var resource := String(args[0]).to_lower()
 			if not VillagerTasks.RESOURCES.has(resource):
-				return {"ok": false, "error": "unknown resource \"%s\". Use wood, stone or food." % resource}
+				return {"ok": false, "error": "unknown gatherable resource \"%s\"." % resource}
 			request["resource"] = resource
 			if args.size() == 2:
 				if not String(args[1]).is_valid_int():
@@ -213,7 +221,7 @@ func build_request(action_name: String, args: PackedStringArray) -> Dictionary:
 				if not String(args[1]).is_valid_int():
 					return {"ok": false, "error": "quantity must be a whole number."}
 				request["quantity"] = String(args[1]).to_int()
-		"eat", "drink", "rest":
+		"eat", "drink", "rest", "fill_bucket":
 			if not args.is_empty():
 				return {"ok": false, "error": "%s takes no arguments." % action}
 		_:

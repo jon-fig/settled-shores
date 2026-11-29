@@ -4,6 +4,7 @@ extends WanderController
 ## Each failed job gets a break before the next resource search.
 
 var _work_in := 4.0
+var _last_failed_plot := BedSites.NONE
 
 func setup(seed_value: int, p_home: Vector3i) -> void:
 	super.setup(seed_value, p_home)
@@ -19,7 +20,18 @@ func update(npc: Node, delta: float) -> void:
 		_work_in = rng.randf_range(8.0, 16.0)
 		var bag := villager.survival.inventory
 		var request := {}
-		if bag.count("food") < 2:
+		var gardener := villager.npc_id in ["vlg_1", "vlg_5"]
+		if gardener and villager.survival.meal_slot() != -1:
+			var last := villager.tasks.last_result
+			if last.get("status") == "failed" and last.has("soil"):
+				_last_failed_plot = VillagerFarming.soil_of(last)
+			request = VillagerFarming.next_job(villager, _last_failed_plot)
+			if not request.is_empty():
+				var result := villager.request_task(request)
+				if result.status == "failed" and request.has("soil"):
+					_last_failed_plot = VillagerFarming.soil_of(request)
+				return
+		if bag.count("food") < 2 and (not gardener or villager.survival.meal_slot() == -1):
 			request = {"action": "gather", "resource": "food"}
 		elif bag.count("stone_pickaxe") == 0:
 			if bag.count("stick") >= 2 and bag.count("stone") < 3:

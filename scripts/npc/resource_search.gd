@@ -15,6 +15,7 @@ var _queue: Array[Vector3i] = []
 var _visited := {}
 var _walkable := {}
 var _next := 0
+var _full_source_only := false
 var _origin: Vector3i
 var _column := Vector2i.ZERO
 var _direction := Vector2i.RIGHT
@@ -68,7 +69,8 @@ func _surface_step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionar
 				break
 	return {}
 
-func _init(start: Vector3i) -> void:
+func _init(start: Vector3i, full_source_only := false) -> void:
+	_full_source_only = full_source_only
 	_origin = start
 	_queue.append(start)
 	_visited[start] = true
@@ -132,7 +134,9 @@ func diagnostics() -> Dictionary:
 
 ## A spring search also accepts every flowing level, so villagers can drink from
 ## shallow flowing water as well as full sources.
-static func _matches(material: int, wanted: int) -> bool:
+func _matches(material: int, wanted: int) -> bool:
+	if _full_source_only:
+		return material == Blocks.SPRING
 	return Blocks.is_water(material) if wanted == Blocks.SPRING else material == wanted
 
 static func _interaction_directions(block: int) -> Array[Vector2i]:

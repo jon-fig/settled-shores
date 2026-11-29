@@ -58,7 +58,7 @@ func _action_catalogue(tf: TestFramework) -> void:
 	for entry: Dictionary in report["actions"]:
 		names.append(String(entry["action"]))
 		tf.check(String(entry["description"]) != "", "%s documents itself" % String(entry["action"]))
-	for expected: String in ["move", "gather", "craft", "eat", "drink", "rest"]:
+	for expected: String in ["move", "gather", "craft", "eat", "drink", "rest", "plant", "till", "water", "harvest", "fill_bucket"]:
 		tf.check(names.has(expected), "npc_actions lists %s" % expected)
 	# Every catalogued action must survive request building, so the help text and
 	# the executor cannot drift apart.
@@ -66,7 +66,9 @@ func _action_catalogue(tf: TestFramework) -> void:
 		var action := String(entry["action"])
 		var sample := PackedStringArray()
 		match action:
-			"move":
+			"plant":
+				sample = PackedStringArray(["wheat", "1", "12", "1"])
+			"move", "till", "water", "harvest":
 				sample = PackedStringArray(["1", "12", "1"])
 			"gather":
 				sample = PackedStringArray(["wood"])

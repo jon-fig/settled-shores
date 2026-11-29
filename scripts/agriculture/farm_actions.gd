@@ -23,11 +23,11 @@ static func _occupied(world: VoxelWorld, above: Vector3i) -> bool:
 			return true
 	return false
 
-static func validate(world: VoxelWorld, bag: Inventory, action: String, soil: Vector3i, crop := "") -> String:
+static func validate(world: VoxelWorld, bag: Inventory, action: String, soil: Vector3i, crop := "", allow_carried_hoe := false) -> String:
 	if not world.is_inside(soil):
 		return "Soil is outside the world."
 	if action == "till":
-		if bag.equipped != "stone_hoe":
+		if bag.equipped != "stone_hoe" and not (allow_carried_hoe and bag.count("stone_hoe") > 0):
 			return "Equip a stone hoe first."
 		if world.get_block(soil) not in [Blocks.GRASS, Blocks.DIRT] or not clear_above(world, soil):
 			return "Till clear grass or dirt."

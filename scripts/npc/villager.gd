@@ -563,12 +563,12 @@ func _process(delta: float) -> void:
 		var horizontal_speed := Vector2(travelled.x, travelled.z).length()
 		var activity := tasks.visual_activity()
 		var pitch := 0.0
-		if activity in ["wood", "stone", "food"]:
+		if activity in ["wood", "stone", "food"] or FarmActions.ACTIONS.has(activity):
 			var target := tasks.work_position()
 			_face_towards(target)
 			var offset := target - (get_world_position() + Vector3.UP * 1.40)
 			pitch = clampf(atan2(offset.y, Vector2(offset.x, offset.z).length()), -0.52, 0.48)
-		model.show_tool(survival.inventory.equipped if activity in ["wood", "stone"] else "")
+		model.show_tool("bucket_water" if activity == "water" else (survival.inventory.equipped if activity in ["wood", "stone", "till"] else ""))
 		model.animate(delta, state == STATE_WANDERING and horizontal_speed > 0.15, horizontal_speed, activity, pitch, is_on_floor(), swimming)
 
 ## The lie-down blend follows simulation ticks, not render frames, so it is
@@ -623,3 +623,6 @@ func to_save_entry() -> Dictionary:
 		"position": [get_world_position().x, get_world_position().y, get_world_position().z],
 		"state": get_state_name(),
 	}
+
+func _exit_tree() -> void:
+	tasks.farming.release()

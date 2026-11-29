@@ -5,7 +5,7 @@ extends RefCounted
 ## This layer never changes the world. It only turns model text into a validated
 ## high-level intention that [VillagerTasks] still re-checks at execution time.
 
-const ALLOWED_ACTIONS := ["gather", "craft", "move", "eat", "drink", "rest", "speak", "inspect", "wait", "continue"]
+const ALLOWED_ACTIONS := ["gather", "craft", "move", "till", "plant", "water", "harvest", "fill_bucket", "eat", "drink", "rest", "speak", "inspect", "wait", "continue"]
 const MAX_QUANTITY := 8
 const MAX_BATCH := 4
 const MAX_INTENT := 160
@@ -35,6 +35,10 @@ static func evaluate(text: String, _actor_id: String) -> Dictionary:
 			allowed.append_array(["recipe", "quantity"])
 		"move":
 			allowed.append("destination")
+		"till", "water", "harvest":
+			allowed.append("soil")
+		"plant":
+			allowed.append_array(["soil", "crop"])
 		"speak":
 			allowed.append_array(["text", "target"])
 		"inspect":
@@ -57,7 +61,7 @@ static func evaluate(text: String, _actor_id: String) -> Dictionary:
 		"gather":
 			var resource := String(raw.get("resource", "")).strip_edges().to_lower()
 			if not VillagerTasks.RESOURCES.has(resource):
-				return _failure("Gather needs resource wood, stone or food.")
+				return _failure("Unknown gatherable resource.")
 			var quantity: Variant = raw.get("quantity", 1)
 			if not Items.whole(quantity, 1, MAX_QUANTITY):
 				return _failure("Gather quantity must be a whole number from 1 to %d." % MAX_QUANTITY)
@@ -80,7 +84,14 @@ static func evaluate(text: String, _actor_id: String) -> Dictionary:
 					return _failure("Move coordinates must be whole numbers inside the world.")
 				cells.append(int(axis))
 			request = {"action": "move", "destination": cells}
-		"eat", "drink", "rest":
+		"till", "plant", "water", "harvest":
+			request = {"action": action, "soil": raw.get("soil")}
+			if action == "plant":
+				request.crop = raw.get("crop")
+			var error := VillagerTasks.validate_request(request)
+			if error != "":
+				return _failure(error)
+		"eat", "drink", "rest", "fill_bucket":
 			request = {"action": action}
 		"speak":
 			var speech := String(raw.get("text", "")).strip_edges()
