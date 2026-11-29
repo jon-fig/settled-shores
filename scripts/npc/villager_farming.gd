@@ -75,21 +75,25 @@ func tick(npc: Villager, request: Dictionary, delta: float) -> Variant:
 		return null
 	return FarmActions.perform(npc.world, bag, eye, request.action, soil, request.get("crop", ""))
 
+## Walkable cells next to a plot, nearest first. dy=1 is ordinary level ground
+## beside the soil; the other offsets handle a step up or down. The cell directly
+## above the soil is the planting/harvest target and is never a work position.
+static func work_stands(world: VoxelWorld, soil: Vector3i, target: Vector3i, origin: Vector3i) -> Array[Vector3i]:
+	var result: Array[Vector3i] = []
+	for direction: Vector2i in VoxelNavigation.DIRS_4:
+		for dy: int in [1, 0, 2, -1]:
+			var stand := soil + Vector3i(direction.x, dy, direction.y)
+			if stand == target:
+				continue
+			if world.is_walkable(stand) and HarvestAction.can_reach(world, VoxelNavigation.center_of(stand) + Vector3.UP*1.35, target):
+				result.append(stand)
+	result.sort_custom(func(a: Vector3i, b: Vector3i) -> bool: return a.distance_squared_to(origin) < b.distance_squared_to(origin))
+	return result
+
 func _approach(npc: Villager, target: Vector3i) -> Variant:
 	if _stands.is_empty():
-		for direction: Vector2i in VoxelNavigation.DIRS_4:
-			# Standing on the cell above the soil would occupy the planting and
-			# harvesting target, so FarmActions would reject the work. Only
-			# neighbouring ground cells are valid work positions.
-			for dy: int in [0, 2, -1]:
-				var stand := soil + Vector3i(direction.x, dy, direction.y)
-				if stand == target:
-					continue
-				if npc.world.is_walkable(stand) and HarvestAction.can_reach(npc.world, VoxelNavigation.center_of(stand) + Vector3.UP*1.35, target):
-					_stands.append(stand)
-		var origin := npc.get_cell()
-		_stands.sort_custom(func(a: Vector3i, b: Vector3i) -> bool: return a.distance_squared_to(origin) < b.distance_squared_to(origin))
-	if _next_stand >= mini(8, _stands.size()):
+		_stands = work_stands(npc.world, soil, target, npc.get_cell())
+	if _next_stand >= _stands.size():
 		return "No reachable work position beside this plot."
 	var stand := _stands[_next_stand]
 	_next_stand += 1
