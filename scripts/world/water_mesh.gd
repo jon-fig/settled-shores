@@ -165,7 +165,13 @@ static func make_snapshot(chunks: Dictionary, coord: Vector2i,
 	snapshot.coord = coord
 	snapshot.size = WorldConfig.CHUNK_SIZE
 	snapshot.stride = snapshot.size * snapshot.size
-	snapshot.max_y = chunk.get_max_non_air_y()
+	# Shared corners must see the same layers on both sides of a seam, so the
+	# scan height comes from the centre and all eight neighbours.
+	snapshot.max_y = -1
+	for checked: Vector2i in neighbor_coords(coord):
+		var neighbor: Chunk = chunks.get(checked)
+		if neighbor != null:
+			snapshot.max_y = maxi(snapshot.max_y, neighbor.get_max_non_air_y())
 	snapshot.has_water = chunk.has_water()
 	snapshot.world_generation = world_generation
 	snapshot.center = chunk.blocks.duplicate()
@@ -210,15 +216,13 @@ static func build_geometry(snapshot: Snapshot) -> Dictionary:
 	var needed := PackedByteArray()
 	needed.resize(layer_count)
 	_find_water_layers(snapshot, max_y, size, stride, layer_has_water, needed)
-	_fill_layers(snapshot, needed, padded, layer_cells, flags, effective)
+	# The padded fill already visits every neighbour byte used for shared corners,
+	# so it can report weak-flow tips without a second, centre-only scan.
+	var may_taper := _fill_layers(snapshot, needed, padded, layer_cells, flags, effective)
 
 	var side := size + 1
-	var layer_corners := PackedFloat32Array()
-	layer_corners.resize(side * side)
 	var smooth_corners := PackedFloat32Array()
 	smooth_corners.resize(side * side)
-	# Springs and full lakes never taper, so their builds skip the extra scan.
-	var may_taper := _has_weak_flow(snapshot)
 
 	for y in range(max_y + 1):
 		# Only layers with water in this chunk emit faces; neighbouring layers
@@ -226,7 +230,6 @@ static func build_geometry(snapshot: Snapshot) -> Dictionary:
 		if layer_has_water[y] != 1:
 			continue
 		var base := y * layer_cells
-		_fill_layer_corners(base, padded, side, flags, effective, layer_corners)
 		_fill_smooth_corners(y, max_y, layer_cells, padded, side, flags, effective, smooth_corners)
 		if may_taper:
 			_taper_corners(snapshot, y, padded, layer_cells, side, smooth_corners)
@@ -245,6 +248,8 @@ static func build_geometry(snapshot: Snapshot) -> Dictionary:
 					if Blocks.is_solid(neighbor) or Blocks.is_water(neighbor):
 						continue
 					var face_corners: PackedVector3Array = _corners[face_index]
+					var quad_vertices := PackedVector3Array()
+					var quad_uvs := PackedVector2Array()
 					for corner_index: int in QUAD_ORDER:
 						var corner := face_corners[corner_index]
 						if corner.y > 0.0:
@@ -252,21 +257,35 @@ static func build_geometry(snapshot: Snapshot) -> Dictionary:
 							var gz := z + int(corner.z)
 							var corner_slot := gz * side + gx
 							if has_above:
-								# A falling or submerged cell must meet the cell
-								# above at the top of its block, whatever the
-								# lower neighbouring columns are doing.
-								corner.y = layer_corners[corner_slot]
+								# A falling cell meets the one above at a full
+								# block, whatever the lower columns are doing.
+								corner.y = 1.0
 							else:
 								# Smoothed corners are absolute world heights;
 								# turn them back into an offset from this cell.
 								corner.y = maxf(smooth_corners[corner_slot] - float(y), 0.0)
 						else:
 							corner.y = 0.0
-						vertices.append(cell + corner)
-						normals.append(Vector3(normal))
-						# UV.y carries the corner's height above its own cell so
-						# the shader can localise the waterfall impact accent.
-						uvs.append(Vector2(corner.x, corner.y))
+						quad_vertices.append(cell + corner)
+						# UV.x marks a falling curtain so foam stays off dry
+						# tapered tongues; UV.y is the corner height in its cell.
+						quad_uvs.append(Vector2(1.0 if has_above and normal.y == 0 else 0.0, corner.y))
+					# Axis-aligned face normals made every sloped top look flat to
+					# the shader, so its directional animation never ran. Derive
+					# the real quad normal once from the emitted corner heights.
+					var face_normal := Vector3(normal)
+					if quad_vertices.size() >= 3:
+						var cross := (quad_vertices[1] - quad_vertices[0]).cross(
+							quad_vertices[2] - quad_vertices[0])
+						if cross.length_squared() > 0.000001:
+							cross = cross.normalized()
+							if cross.dot(Vector3(normal)) < 0.0:
+								cross = -cross
+							face_normal = cross
+					for vertex_index in quad_vertices.size():
+						vertices.append(quad_vertices[vertex_index])
+						normals.append(face_normal)
+						uvs.append(quad_uvs[vertex_index])
 
 	if vertices.is_empty():
 		return {}
@@ -324,8 +343,9 @@ static func _find_water_layers(source: Snapshot, max_y: int, size: int, stride: 
 				needed[y + 1] = 1
 
 static func _fill_layers(source: Snapshot, needed: PackedByteArray, padded: int,
-		layer_cells: int, flags: PackedByteArray, effective: PackedFloat32Array) -> void:
+		layer_cells: int, flags: PackedByteArray, effective: PackedFloat32Array) -> bool:
 	var size := source.size
+	var weak_flow := false
 	for y in range(needed.size()):
 		if needed[y] != 1:
 			continue
@@ -337,24 +357,9 @@ static func _fill_layers(source: Snapshot, needed: PackedByteArray, padded: int,
 				if Blocks.is_water(id):
 					flags[slot] = 1
 					effective[slot] = _effective_height(source, x, y, z, id)
-
-## Corners for one layer only, used by cells that have water above them. Those
-## cells must keep the full-height curtain even when an adjacent column steps
-## down, so their corners are not smoothed across layers.
-static func _fill_layer_corners(base: int, padded: int, side: int,
-		flags: PackedByteArray, effective: PackedFloat32Array,
-		out: PackedFloat32Array) -> void:
-	for gz in range(side):
-		for gx in range(side):
-			var sum := 0.0
-			var count := 0
-			for dz: int in [-1, 0]:
-				for dx: int in [-1, 0]:
-					var slot: int = base + (gz + dz + 1) * padded + (gx + dx + 1)
-					if flags[slot] == 1:
-						sum += effective[slot]
-						count += 1
-			out[gz * side + gx] = sum / float(count) if count > 0 else 0.0
+					if Blocks.is_flowing_water(id) and Blocks.water_level(id) <= TIP_LEVELS:
+						weak_flow = true
+	return weak_flow
 
 ## Surface corners for level tiles. Each of the four columns around a corner
 ## contributes the surface height of its nearest water cell, looking one layer
@@ -394,12 +399,6 @@ static func _fill_smooth_corners(y: int, max_y: int, layer_cells: int, padded: i
 ## Weak flow on supported ground tapers the corner where it meets dry, supported
 ## ground. Only corners touching such a tip are pulled down; the upstream side
 ## keeps its shared height, so the join is unbroken even across a chunk seam.
-static func _has_weak_flow(source: Snapshot) -> bool:
-	for id: int in source.center:
-		if Blocks.is_flowing_water(id) and Blocks.water_level(id) <= TIP_LEVELS:
-			return true
-	return false
-
 static func _taper_corners(source: Snapshot, y: int, padded: int, layer_cells: int,
 		side: int, out: PackedFloat32Array) -> void:
 	# Mark candidate cells once per layer, then touch only the corners around
@@ -412,6 +411,17 @@ static func _taper_corners(source: Snapshot, y: int, padded: int, layer_cells: i
 				tips[(z + 1) * padded + (x + 1)] = 1
 	for gz in range(side):
 		for gx in range(side):
+			# A full spring or a curtain cell sharing this corner must keep its
+			# height; lowering it would crack a flat lake or a falling sheet.
+			var eligible := true
+			for dz: int in [-1, 0]:
+				for dx: int in [-1, 0]:
+					var cx := gx + dx
+					var cz := gz + dz
+					if Blocks.is_water(source.block(cx, y, cz)) and tips[(cz + 1) * padded + (cx + 1)] != 1:
+						eligible = false
+			if not eligible:
+				continue
 			for dz: int in [-1, 0]:
 				for dx: int in [-1, 0]:
 					var cx := gx + dx
