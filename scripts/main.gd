@@ -767,6 +767,7 @@ func _physics_process(delta: float) -> void:
 	if world == null or player == null or npc_manager == null or world.simulation_paused or world.is_preparing():
 		return
 	var minutes := world.clock.advance(delta)
+	world.farm.advance(minutes)
 	player.advance_needs(minutes)
 	for npc: Villager in npc_manager.npcs:
 		npc.advance_needs(minutes)

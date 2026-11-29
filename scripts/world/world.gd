@@ -100,6 +100,7 @@ var _water_applied_revision: Dictionary = {}
 var profiler := PerfProfiler.new()
 
 var water := WaterSimulation.new()
+var farm: Agriculture
 
 func _physics_process(delta: float) -> void:
 	if defer_runtime_rebuilds and not simulation_paused:
@@ -249,6 +250,7 @@ func _clear_boats() -> void:
 	_next_boat_id = 1
 
 func _init() -> void:
+	farm = Agriculture.new(self)
 	water.configure(get_block, is_inside, _apply_water_edits)
 	# Worker builds share these static tables, so initialise them on whichever
 	# thread creates the world (unit-test worlds never enter the scene tree).
@@ -604,6 +606,7 @@ func _take_drop(cell: Vector3i, remaining: int) -> bool:
 	return true
 
 func clear() -> void:
+	farm = Agriculture.new(self)
 	water.clear()
 	_ao_revision += 1
 	_clear_boats()
@@ -798,6 +801,7 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 
 	# Decorations cannot float: removing whatever supported one removes it too.
 	_remove_dangling_decorations(changed, changed_positions)
+	farm.blocks_changed(changed)
 	if built:
 		# A shelter can incorporate an existing log. Its ownership changes
 		# even when that particular post already had the requested voxel ID.
@@ -819,7 +823,7 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 		var block: int = change["block"]
 		var chunk_pos := WorldConfig.world_to_chunk(change["position"])
 		var decoration_change := Blocks.is_decoration(previous) or Blocks.is_decoration(block)
-		if decoration_change:
+		if decoration_change and ((Blocks.is_decoration(previous) and not Blocks.is_crop(previous)) or (Blocks.is_decoration(block) and not Blocks.is_crop(block))):
 			vegetation_dirty[chunk_pos] = true
 		if (previous == Blocks.AIR or Blocks.is_decoration(previous)) and (block == Blocks.AIR or Blocks.is_decoration(block)):
 			continue
@@ -907,14 +911,16 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 ## Removes decorations whose supporting block was just removed, so plants never
 ## hang in the air after an edit.
 func _remove_dangling_decorations(changed: Array[Dictionary], changed_positions: Array[Vector3i]) -> void:
-	var dangling: Array[Vector3i] = []
+	var dangling := {}
 	for change: Dictionary in changed:
-		if Blocks.is_solid(change["block"]):
-			continue
-		var position: Vector3i = change["position"]
+		var position: Vector3i = change.position
 		var above := position + Vector3i.UP
-		if is_inside(above) and Blocks.is_decoration(get_block(above)):
-			dangling.append(above)
+		var plant := get_block(above)
+		var support := get_block(position)
+		if Blocks.is_decoration(plant) and (not Blocks.is_solid(support) or (Blocks.is_crop(plant) and support != Blocks.FARMLAND)):
+			dangling[above] = true
+		if Blocks.is_crop(support) and get_block(position + Vector3i.DOWN) != Blocks.FARMLAND:
+			dangling[position] = true
 
 	for position: Vector3i in dangling:
 		var chunk: Chunk = chunks.get(WorldConfig.world_to_chunk(position))
@@ -1401,6 +1407,7 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 	payload.ground_items = []
 	for cell: Vector3i in drops:
 		payload.ground_items.append([cell.x, cell.y, cell.z, drops[cell].get_meta("item"), drops[cell].get_meta("count")])
+	payload.agriculture = farm.save_data()
 	payload.clock = clock.save_data()
 	var player_state := actor if actor != null else SurvivalState.new(Inventory.PLAYER_CAPACITY)
 	if player_state.inventory.capacity != Inventory.PLAYER_CAPACITY:
@@ -1445,6 +1452,9 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 		if chunk_index.y < 0 or chunk_index.y >= int(payload["chunks_z"]):
 			return "save contains a chunk outside the world"
 
+	var farm_error := Agriculture.validate_saved(payload, loaded)
+	if farm_error != "":
+		return farm_error
 	var bed_error := BedSites.validate_saved(payload, loaded)
 	if bed_error != "":
 		return bed_error
@@ -1503,6 +1513,7 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 				var local := Vector3i(i % CHUNK_SIZE, i / (CHUNK_SIZE * CHUNK_SIZE), (i / CHUNK_SIZE) % CHUNK_SIZE)
 				water.changed(WorldConfig.chunk_origin(chunk_pos) + local)
 
+	farm.restore(payload.get("agriculture", []))
 	for location: Vector3i in saved_drops:
 		spawn_drop(location, saved_drops[location][0], saved_drops[location][1])
 	_clear_boats()

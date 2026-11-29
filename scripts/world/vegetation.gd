@@ -47,7 +47,7 @@ static func build_chunk_vegetation(chunks: Dictionary, chunk_pos: Vector2i) -> D
 			var row := layer + z * size
 			for x in range(size):
 				var block_id := int(data[row + x])
-				if block_id < Blocks.TALL_GRASS or not Blocks.is_decoration(block_id):
+				if block_id < Blocks.TALL_GRASS or not Blocks.is_decoration(block_id) or Blocks.is_crop(block_id):
 					continue
 				var cell := Vector3i(origin.x + x, y, origin.z + z)
 				var angle := _hash01(cell.x, cell.y * 31 + cell.z, 7) * TAU
