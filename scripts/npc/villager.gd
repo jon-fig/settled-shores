@@ -31,6 +31,20 @@ const BUOYANCY := 8.0
 const TURN_SPEED := 12.0
 const GRAVITY := 24.0
 const STEP_JUMP_VELOCITY := 8.0
+## A step-up is one impulse, not a per-tick velocity overwrite: reapplying 8.0
+## while already rising cancels gravity and launches the villager ~2 blocks up.
+const STEP_JUMP_COOLDOWN := 0.35
+## Navigation prices 1-2 deep water as wading and 3+ as swimming. Buoyancy is
+## for *any* water depth; only the animation/state uses these thresholds.
+const WATER_PROBE_UP := 2
+const WATER_PROBE_DOWN := 3
+const SWIM_DEPTH := 3
+const SWIM_EXIT_DEPTH := 2
+const SWIM_ENTER_HEIGHT := 0.9
+const SWIM_EXIT_HEIGHT := 1.2
+## Above this much of the surface the body has left the water, so gravity and
+## dry-land stepping resume even if a water block is still in the probe window.
+const WATER_CONTACT_HEIGHT := 0.4
 const WAYPOINT_RADIUS := 0.30
 const MAX_REPLANS_PER_GOAL := 2
 const STUCK_INTERVAL := 0.7
@@ -57,6 +71,8 @@ var state := STATE_IDLE
 var swimming := false
 ## Water blocks under the feet at the last physics tick (0 when dry).
 var swim_depth := 0
+## Surface height at the last physics tick, shared with waypoint tolerance.
+var water_surface_y := -INF
 var destination := Vector3i.ZERO
 var path: Array[Vector3i] = []
 var last_failure := ""
@@ -72,6 +88,7 @@ var _stuck_time := 0.0
 var _stuck_waypoint := -1
 var _stuck_distance := INF
 var _stuck_strikes := 0
+var _step_cooldown := 0.0
 var _dialogue_lines: Array[String] = []
 var _dialogue_index := 0
 var _rng := RandomNumberGenerator.new()
@@ -315,6 +332,7 @@ func _label_text() -> String:
 func _physics_process(delta: float) -> void:
 	if world == null or world.simulation_paused or is_queued_for_deletion():
 		return
+	var tick_started := Time.get_ticks_usec() if world.profiler.enabled else 0
 	if state != STATE_INTERACTING:
 		tasks.tick(self, delta)
 		if tasks.current.is_empty() and controller != null:
@@ -324,13 +342,25 @@ func _physics_process(delta: float) -> void:
 	# local surface, so a villager cannot sink or be launched out of a lake.
 	# One- and two-block water is waded: only deeper water uses the swim pose, so
 	# a villager standing in a puddle no longer animates as if swimming.
-	var surface := _water_surface()
-	swim_depth = VoxelNavigation.water_depth(world, get_cell()) if surface > -INF else 0
-	swimming = surface > -INF and swim_depth >= 2 and global_position.y <= surface + 0.9
+	# Buoyancy is a property of being in water, not of the swim *animation*.
+	# Gating it on `swimming` made a wading villager sink to the bed, where the
+	# water-depth probe read zero and buoyancy could never re-engage.
+	var water_state := _water_state()
+	var surface: float = water_state["surface"]
+	water_surface_y = surface
+	swim_depth = int(water_state["depth"])
+	var in_water := surface > -INF and global_position.y <= surface + WATER_CONTACT_HEIGHT
+	# Separate enter/exit thresholds stop a jump from flipping the state (and
+	# the pose, pace and buoyancy) on every frame at the surface.
 	if swimming:
+		swimming = in_water and swim_depth >= SWIM_EXIT_DEPTH and global_position.y <= surface + SWIM_EXIT_HEIGHT
+	else:
+		swimming = in_water and swim_depth >= SWIM_DEPTH and global_position.y <= surface + SWIM_ENTER_HEIGHT
+	if in_water:
 		velocity.y = move_toward(velocity.y, (surface + 0.02 - global_position.y) * BUOYANCY, 20.0 * delta)
 	elif not is_on_floor():
 		velocity.y -= GRAVITY * delta
+	_step_cooldown = maxf(0.0, _step_cooldown - delta)
 
 	if state == STATE_WANDERING:
 		_tick_walk(delta)
@@ -343,6 +373,8 @@ func _physics_process(delta: float) -> void:
 
 	if state == STATE_WANDERING:
 		_tick_stuck(delta)
+	if world.profiler.enabled:
+		world.profiler.record("npc_tick", Time.get_ticks_usec() - tick_started)
 
 func _tick_walk(delta: float) -> void:
 	if not _path_valid:
@@ -364,8 +396,13 @@ func _tick_walk(delta: float) -> void:
 	var dx := float(target.x) + 0.5 - global_position.x
 	var dz := float(target.z) + 0.5 - global_position.z
 	var distance := sqrt(dx * dx + dz * dz)
+	# A water node is the cell above the water; flowing levels draw below the
+	# integer cell top, so compare against the actual surface height instead.
+	var target_y := float(target.y)
+	if water_surface_y > -INF and VoxelNavigation.is_water_node(world, target):
+		target_y = water_surface_y
 
-	if distance < WAYPOINT_RADIUS and absf(float(target.y) - global_position.y) < 0.45:
+	if distance < WAYPOINT_RADIUS and absf(target_y - global_position.y) < 0.45:
 		_path_index += 1
 		if _path_index >= path.size():
 			_arrive()
@@ -386,33 +423,50 @@ func _tick_walk(delta: float) -> void:
 	var swim_pace := SWIM_SPEED if swimming else SPEED
 	var pace := swim_pace * clampf(alignment * 1.5, 0.0, 1.0)
 
-	# A one-block rise is climbed with a small hop, matching what the navigation
-	# graph allowed. A swimmer also hops out onto a one-block bank.
+	# A one-block rise is climbed with one small hop, not a velocity overwrite
+	# every tick: the latter cancels gravity and launches the villager ~2 blocks
+	# up, which is the repeated jump seen while wading toward a water waypoint.
 	if (
 		float(target.y) > global_position.y + 0.2
 		and (is_on_floor() or swimming)
 		and distance < 1.15
 		and pace > 0.1
+		and velocity.y <= 0.1
+		and _step_cooldown <= 0.0
 	):
 		velocity.y = STEP_JUMP_VELOCITY
+		_step_cooldown = STEP_JUMP_COOLDOWN
 
 	velocity.x = direction.x * pace
 	velocity.z = direction.y * pace
 
-## Water surface under the feet, or -INF when the villager is not in water.
-## Only a three-cell downward window is probed, so this stays cheap.
-func _water_surface() -> float:
+## Topmost water surface near the body and the water blocks beneath it, or
+## {-INF, 0} when dry. Scanning from above the feet means a villager that sank
+## into a puddle still sees the water and receives buoyancy, instead of reading
+## depth zero from inside the water and falling forever. The window is six cells
+## tall, so the query stays as cheap as the old three-cell probe.
+func _water_state() -> Dictionary:
 	if world == null:
-		return -INF
+		return {"surface": -INF, "depth": 0}
 	var cell := get_cell()
-	for probe in range(0, 3):
-		var search := cell - Vector3i(0, probe, 0)
-		var id := world.get_block(search)
-		if Blocks.is_water(id):
-			return float(search.y) + WaterMesh.height(id)
+	for probe in range(WATER_PROBE_UP, -WATER_PROBE_DOWN - 1, -1):
+		var y := cell.y + probe
+		if y < 0 or y >= WorldConfig.WORLD_HEIGHT:
+			continue
+		var column := Vector3i(cell.x, y, cell.z)
+		var id := world.get_block(column)
 		if Blocks.is_solid(id):
-			return -INF
-	return -INF
+			return {"surface": -INF, "depth": 0}
+		if not Blocks.is_water(id):
+			continue
+		var depth := 0
+		for below in range(y, maxi(-1, y - 8), -1):
+			if Blocks.is_water(world.get_block(Vector3i(cell.x, below, cell.z))):
+				depth += 1
+			else:
+				break
+		return {"surface": float(y) + WaterMesh.height(id), "depth": depth}
+	return {"surface": -INF, "depth": 0}
 
 func _tick_stuck(delta: float) -> void:
 	_stuck_time += delta
@@ -429,6 +483,8 @@ func _tick_stuck(delta: float) -> void:
 		_stuck_strikes = 0
 		return
 	_stuck_strikes += 1
+	if world.profiler.enabled:
+		world.profiler.add_count("npc_stuck_strikes", 1)
 	if _stuck_strikes < STUCK_STRIKES:
 		return
 	_stuck_strikes = 0
@@ -440,6 +496,8 @@ func _replan_current() -> bool:
 		return false
 	_stuck_waypoint = -1
 	replan_count += 1
+	if world.profiler.enabled:
+		world.profiler.add_count("npc_replans", 1)
 	if replan_count > MAX_REPLANS_PER_GOAL:
 		return false
 	var started_us := Time.get_ticks_usec() if world.profiler.enabled else 0

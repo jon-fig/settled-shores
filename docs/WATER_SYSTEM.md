@@ -124,20 +124,56 @@ level to a fraction of a block for gameplay queries (swimming, boats, the
 
 Water-to-water faces are omitted: shared corner heights already form a
 continuous surface, so no vertical step is drawn between two flow cells. Faces
-are still omitted against solid blocks, including across chunk boundaries. The
-shader keeps partial alpha with a small ripple term and disables shadow casting;
-it still uses ordinary alpha blending, so overlapping transparent surfaces can
-exhibit sorting artifacts. Crests drift diagonally across level surfaces and
-shift with height so a slope reads as flowing downhill; exposed sides carry
-streaks that descend a falling curtain. Waves animate color, not geometry, and
-there is no special waterfall material. `water_stats` reports water chunk and
-triangle counts.
+are still omitted against solid blocks, including across chunk boundaries.
+A weak flow that stops on supported dry ground tapers the corner touching that
+ground down to a shallow tongue; springs, flat lakes, upstream seams and
+falling curtains keep their full corners. The taper reads neighbour bytes, so
+two chunks sharing a corner derive the same height.
+
+The shader keeps ordinary alpha blending (`depth_draw_opaque`) and disables
+shadow casting. The previous `depth_draw_always` attempt wrote depth from a
+nearer face before farther faces were drawn, which cut off parts of overlapping
+waterfalls and occluded later transparent objects without guaranteeing correct
+compositing. Water instances now sort by their real AABB centre, so chunk meshes
+order back-to-front; blending still shows submerged terrain and overlapping
+sheets. Godot has no order-independent transparency on the Compatibility
+renderer, so extreme interpenetrating faces can still show order artifacts.
+
+Water faces carry the true quad normal, not the axis-aligned box normal, so
+stream crests follow the downhill direction and turn with a bend. Flat bodies
+keep a full-amplitude crossed-wave sway; flowing water mixes in a directional
+crest; falling curtains carry downward streaks and a small foam accent confined
+to the foot of a real curtain (`UV.x`). Low corners read as shallow water and are
+a little lighter. Waves animate color, not geometry, and there is no special
+waterfall material. `water_stats` reports water chunk, triangle and pending
+rebuild counts.
+
+## Rebuild queue and worker builds
+
+Voxel edits remain authoritative and immediate. A water-only edit queues one
+rebuild per chunk, coalescing repeated requests; terrain and collision are not
+rebuilt for it. During gameplay `main.gd` enables `defer_water_rebuilds` next to
+`defer_runtime_rebuilds`; unit-test worlds stay synchronous. `_physics_process`
+steps the queue with a 3 ms default budget, applying at least one finished
+surface per step.
+
+Construction runs on `WorkerThreadPool` from a snapshot containing the chunk and
+all eight neighbours used for shared corners, plus their revisions and the world
+generation. Only `ArrayMesh` creation and scene assignment happen on the main
+thread. A completed result is applied only when every recorded revision still
+matches and the world generation is unchanged; otherwise it is discarded and a
+fresh snapshot is queued. Cancelling or replacing a world waits for in-flight
+jobs before dropping them, so no stale surface can land on a different world.
+`profile report` records worker construction in `water_mesh_build`, main-thread
+application in `water_mesh`, and queue depth gauges in `water_pending_chunks`,
+`max_water_pending` and `water_active_builds`.
 
 The version 6 bank correction removed the visible vertical water sheets at
 generated shores. Runtime flow can still expose a face at the leading edge of a
 flowing cell; that face is a real cell boundary, not a mesh defect. Water-only
-edits rebuild water meshes; terrain and collision stay untouched. There is no
-per-frame remeshing.
+edits rebuild water meshes through the bounded queue described above; terrain
+and collision stay untouched. A weak-flow tip is the one runtime case where the
+leading face is intentionally lowered rather than removed.
 
 `VoxelWorld.contains_water(point)` compares against the actual cell surface.
 Player torso thresholds (0.85 m entering, 0.65 m leaving) provide hysteresis.
@@ -336,3 +372,36 @@ player motion. Walking, jumping, falling or swimming beyond a small rail
 tolerance releases the occupant in place and never teleports the player back.
 Paddle animation follows seated occupancy and current rowing input rather than
 residual hull speed, so coasting can continue while the paddles return to rest.
+
+## Rendering and performance handoff
+
+`test_water_surface.gd` now also checks tapered weak-flow tips, that a full
+spring edge stays flat, and that two chunks sharing a tapered corner derive the
+same height. `test_water_rebuild.gd` covers coalescing, water-only edits not
+queuing terrain, the corner-neighbour set, stale worker results, world
+replacement and the profiler sections. Real per-face normals, curtain joins,
+spring-beside-tip corners and sustained-edit backlogs are also covered. The
+required headless run reports **2,403 checks, zero failures** after import.
+
+A headless CPU benchmark repeated 90 pour/toggle edits at a lake cell on a chunk
+border in a 4×4 seed-4242 world. Before the queue, edit submission averaged
+29.49 ms (p95 30.12 ms, worst 32.92 ms) and the water tick averaged 17.45 ms
+(worst 31.90 ms); the immediate water-only mesh path was not profiled. After the
+change, edit submission averaged 0.11 ms (p95 0.13 ms, worst 0.87 ms), the water
+tick averaged 0.11 ms (worst 0.21 ms), worker construction averaged 26.41 ms
+(worst 28.60 ms) off-thread and main-thread application averaged 0.16 ms (worst
+0.80 ms). These are CPU timings on the development host, not rendered frames.
+The same build measured 23.22 ms median for the old mesher and 26.13 ms median
+for the new one on one lake chunk, so the taper corner pass costs about 3 ms
+there; the large win is removing that cost and the full water rebuild from the
+edit path.
+
+`tests/water_sort_capture.gd` builds a repeatable waterfall/pool/second-sheet
+scene with a chunk boundary through the overlap, captures a 24-view orbit sweep
+and six time-separated frames into the ignored `.godot` cache. A windowed run on
+Compatibility/OpenGL 3.3 (GTX 750 Ti) measured 16.7 ms/frame on the wide water
+view; a pixel comparison of two motion frames 0.4 s apart changed about 17% of
+the image, confirming visible animation. Orbit, lake-shore and overlap frames
+were inspected: the restored blending shows layered sheets and submerged
+terrain, with no repeated near-face cut-off. Flow direction in motion and the
+owner's gameplay sessions still need a human review.

@@ -942,9 +942,9 @@ func _cmd_water_stats(_args: PackedStringArray) -> String:
 	if world == null:
 		return NO_SESSION
 	var mesh := world.water_mesh_stats()
-	return "Pending=%d processed=%d budget=%d interval=%.2fs water_chunks=%d water_triangles=%d" % [
+	return "Pending=%d processed=%d budget=%d interval=%.2fs rebuild_pending=%d water_chunks=%d water_triangles=%d" % [
 		world.water.pending.size(), world.water.processed, world.water.budget, world.water.interval,
-		int(mesh["chunks"]), int(mesh["triangles"]),
+		world.pending_water_rebuilds(), int(mesh["chunks"]), int(mesh["triangles"]),
 	]
 
 ## Enables, inspects or clears the world's aggregated profiling counters. The

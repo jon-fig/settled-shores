@@ -11,6 +11,7 @@ func run(tf: TestFramework, main) -> void:
 	tree = main.get_tree()
 	await _boat_lifecycle(tf, main)
 	await _npc_water_crossing(tf)
+	await _shallow_wading(tf)
 
 # ---------------------------------------------------------------------------
 # Boat lifecycle with the real player
@@ -140,7 +141,7 @@ func _boat_lifecycle(tf: TestFramework, main) -> void:
 
 ## Flat land with a full-width three-block-deep channel. Land and the water
 ## surface are both at feet height 12, so only the swimming state changes.
-func _build_crossing_world() -> VoxelWorld:
+func _build_crossing_world(depth := 3) -> VoxelWorld:
 	var world := VoxelWorld.new()
 	world.chunks_x = 2
 	world.chunks_z = 2
@@ -157,7 +158,7 @@ func _build_crossing_world() -> VoxelWorld:
 				var id := Blocks.STONE
 				if y == 11:
 					id = Blocks.GRASS
-				if x >= 12 and x <= 19 and y >= 9:
+				if x >= 12 and x <= 19 and y >= 12 - depth:
 					id = Blocks.SPRING
 				_put(chunk_at(chunks, x, z), x, y, z, id)
 	world.spawn_position = Vector3(4.5, 12.0, 16.5)
@@ -198,6 +199,8 @@ func _npc_water_crossing(tf: TestFramework) -> void:
 	tf.check(villager.move_to_cell(goal), "the villager accepts the cross-lake destination")
 
 	var swam := false
+	var was_swimming := false
+	var swim_flips := 0
 	var swim_pose := 0.0
 	var arm_samples: Array[float] = []
 	var max_x: float = villager.global_position.x
@@ -205,6 +208,9 @@ func _npc_water_crossing(tf: TestFramework) -> void:
 	for _i in range(2400):
 		await tree.physics_frame
 		max_x = maxf(max_x, villager.global_position.x)
+		if villager.swimming != was_swimming:
+			swim_flips += 1
+			was_swimming = villager.swimming
 		if villager.swimming:
 			swam = true
 			swim_pose = maxf(swim_pose, villager.model._swim_weight)
@@ -223,6 +229,7 @@ func _npc_water_crossing(tf: TestFramework) -> void:
 	tf.check(arrived, "the villager finishes the crossing on the far bank")
 	tf.check(absf(villager.global_position.y - 12.0) < 0.3, "the villager ends at land height (y=%.2f)" % villager.global_position.y)
 	tf.check(not villager.swimming, "the villager stops swimming after leaving the water")
+	tf.check(swim_flips <= 2, "the swim state enters and exits once, without oscillation (flips %d)" % swim_flips)
 	for _i in range(30):
 		await tree.physics_frame
 	tf.check(villager.model._swim_weight < 0.6, "the swim pose blends out on land")
@@ -242,3 +249,44 @@ func _npc_water_crossing(tf: TestFramework) -> void:
 
 	tree.root.remove_child(world)
 	world.free()
+
+## Shallow water is waded with buoyancy, not repeated step jumps. The old code
+## tied buoyancy to the swim state, so a villager sank into a one-block channel
+## and then hopped at every water waypoint (~65 impulses per crossing).
+func _shallow_wading(tf: TestFramework) -> void:
+	for depth in [1, 2]:
+		tf.begin_suite("NPC wade through %d-block water" % depth)
+		var world := _build_crossing_world(depth)
+		var start := Vector3i(4, 12, 16)
+		var goal := Vector3i(28, 12, 16)
+		var villager = preload("res://scenes/villager.tscn").instantiate()
+		world.add_child(villager)
+		villager.setup(world, "wader_%d" % depth, "Wader", {}, 5, start)
+		villager.set_controller(null)
+		villager.global_position = Vector3(float(start.x) + 0.5, float(start.y), float(start.z) + 0.5)
+		await tree.physics_frame
+		tf.check(villager.move_to_cell(goal), "the villager accepts the crossing")
+		var jumps := 0
+		var swim_frames := 0
+		var max_y: float = villager.global_position.y
+		var arrived := false
+		for _i in range(1800):
+			await tree.physics_frame
+			var vy := float(villager.get("velocity").y)
+			if vy > 3.0:
+				jumps += 1
+			if villager.swimming:
+				swim_frames += 1
+			max_y = maxf(max_y, villager.global_position.y)
+			if villager.get_cell() == goal and villager.get_state_name() == "idle":
+				arrived = true
+				break
+			if villager.get_state_name() == "blocked":
+				break
+		tf.equal(jumps, 0, "no step-jump impulse is used while wading")
+		tf.equal(swim_frames, 0, "shallow water keeps the walking pose")
+		tf.check(max_y < 12.45, "the body stays at the water surface (max y %.2f)" % max_y)
+		tf.check(arrived, "the villager reaches the far bank")
+		tf.check(not villager.swimming, "the villager is dry after leaving the water")
+		tree.root.remove_child(world)
+		world.free()

@@ -107,3 +107,55 @@ The edits coalesced to one and two pending chunks; settling cost 27.518 ms and
 50.913 ms respectively. This improves input latency and repeated-edit
 coalescing, not the cost of one mesh build. No claim is made that historical
 400 ms rendered spikes are eliminated.
+
+## Water-only rebuild queue and worker builds
+
+The same headless scene was measured before and after: 90 alternating pour /
+remove edits at a lake cell on a chunk border of a Small 4×4 seed-4242 world,
+with the water simulation ticking between edits. The immediate water-only mesh
+rebuild was added to the profiler as `water_mesh`; worker construction is
+`water_mesh_build` and the queue is exposed as `water_pending_chunks`,
+`max_water_pending` and `water_active_builds`.
+
+| Workload | Before | After |
+| --- | --- | --- |
+| Edit submission | 29.49 ms avg, 30.12 ms p95, 32.92 ms worst | 0.11 ms avg, 0.13 ms p95, 0.87 ms worst |
+| Water tick | 17.45 ms avg, 31.90 ms worst | 0.11 ms avg, 0.21 ms worst |
+| Water mesh construction | synchronous, unprofiled in this path | worker 26.41 ms avg, 28.60 ms worst |
+| Water mesh application | synchronous in the edit | main thread 0.16 ms avg, 0.80 ms worst |
+
+The new taper pass adds roughly 3 ms to a lake chunk build on this host (23.22 ms
+median for the old mesher versus 26.13 ms median for the new one on the same
+fixture) and is skipped when a chunk has no weak flow. Results are built from a
+snapshot of the chunk and all eight neighbours, and are applied only while every
+recorded revision still matches. All numbers are CPU measurements on the
+development host.
+
+A windowed Compatibility / OpenGL 3.3 run on the same host (GTX 750 Ti) of the
+waterfall/pool capture scene measured 16.7 ms/frame over 120 frames on a wide
+water view, with no noticeable change from the transparency-mode switch.
+
+## NPC water movement and frame spikes
+
+A one-block-deep crossing with one villager produced 65 `STEP_JUMP_VELOCITY`
+impulses and a peak upward velocity of 8 m/s before the fix; after decoupling
+buoyancy from the swim state it produced zero impulses, stayed within 0.02 m of
+the surface and arrived normally. A headless stress scene with three villagers
+crossing shallow water while a nearby water cell was toggled every 60 frames
+measured:
+
+| Section | Before jump fix | After jump fix |
+| --- | --- | --- |
+| Frame interval | 16.35 ms avg, 22.05 ms p95, 37.54 ms worst | 16.34 ms avg, 21.29 ms p95, 34.20 ms worst |
+| Pathfinding | 3 samples, 3.13 ms avg, 3.22 ms worst | 3 samples, 3.44 ms avg, 3.57 ms worst |
+| Water tick | 199 samples, 13.21 ms avg, 37.04 ms worst | 199 samples, 12.94 ms avg, 33.66 ms worst |
+| Water mesh main-thread application | 480 samples, 4.78 ms avg, 12.59 ms worst | 480 samples, 4.72 ms avg, 12.22 ms worst |
+
+The reported ~300 ms gameplay spike was **not reproduced** in this headless
+scene. Repeated A* was not the bottleneck: only three bounded searches ran and
+none were replans. The dominant sampled cost was the water simulation tick and
+the synchronous edits it issued while water was being toggled. The profiler now
+also records `npc_tick` and counts `npc_replans` / `npc_stuck_strikes`, so a
+future gameplay spike can be attributed without guessing. Sustained water edits
+coalesce per chunk and the queue drains; a 30-cycle, four-chunk regression test
+verifies the backlog is bounded and no stale result survives.

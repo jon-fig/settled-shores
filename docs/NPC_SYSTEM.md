@@ -57,11 +57,22 @@ The shared scheduler allows one request at a time and enforces 12 requests and 1
 
 `Villager` executes those routes with buoyancy instead of gravity while in water, swims at 1.8 m/s, hops onto a one-block bank to exit, and resumes walking on the next land cell. No separate swimming tool or LLM instruction is required. Terrain edits that remove the crossing invalidate the route and trigger the existing bounded replan or a blocked result, rather than sinking or walking on water.
 
-Swimming is a **deep-water** state. Each physics tick the villager measures
-`VoxelNavigation.water_depth()` at its feet and sets `swimming` only when the
-water is two or more blocks deep, so a one-block puddle is waded with the normal
-walk cycle instead of switching to a swim pose. `swim_depth` is exposed for
-`npc_info` and tests.
+Buoyancy is a property of **being in water**, not of the swim pose. A short
+probe from above the feet finds the topmost water block and counts the column
+beneath it, so a villager that has sunk into a puddle still sees the surface and
+is held there instead of falling to the bed and losing the water probe. The
+navigation cost split is one- or two-deep water as wading and three or more as
+swimming; `swimming` (the pose and pace) enters at depth three and exits at two,
+with separate height thresholds, so a step-up cannot oscillate the state.
+`swim_depth` is exposed for `npc_info` and tests.
+
+A one-block rise is still climbed with a single step impulse, but the impulse is
+applied only when the body is not already rising and at most once per 0.35 s.
+Previously it was rewritten every tick, cancelling gravity and launching the
+villager about two blocks up; in a one-deep crossing this happened 65 times.
+Water waypoints compare against the real water surface, so flowing levels below
+the integer cell top are accepted. `npc_tick`, `npc_replans` and
+`npc_stuck_strikes` are available in `profile report` for spike attribution.
 
 `VillagerModel` blends an original prone stroke in and out with
 `SWIM_BLEND` (0.22 per second of blend). While swimming the torso pitches
@@ -78,7 +89,10 @@ are procedural, so there is no state machine to desynchronise.
 destination across a three-block-deep channel, walks to the water, enters it
 voluntarily, crosses while the swim pose blends in and animates, climbs the far
 bank, finishes at the goal at land height, stops swimming, blends back to
-walking, and then replans when a block is placed across its return route.
+walking, and then replans when a block is placed across its return route. It
+also checks that the swim state flips only twice (in and out) and that one- and
+two-block channels are waded with zero step-jump impulses, no swim pose and no
+vertical excursion above the water surface.
 
 `ResourceSearch` explores at most 900 reachable standing cells, 12 per tick. It also scans up to 64 loaded surface columns per tick in an outward spiral of radius 32, tests accessible adjacent work sites and can probe eight routes at 256 nodes each. A search is tied to its starting cell and restarts from the villager's new cell if it moves. Harvesting checks reach, line of sight, tools, ownership and capacity at the work site. Diagnostic results distinguish `SEARCH_BUDGET_EXHAUSTED`, inaccessible candidates, missing interaction positions and other search failures, and include origin, resource, candidates, explored cells, resource probes, path probes, and the last rejection. Equipment, changed targets and blocked routes have separate result details. `npc_info ID` shows the last task result and search diagnostics.
 

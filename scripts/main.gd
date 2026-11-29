@@ -227,6 +227,7 @@ func _create_session() -> bool:
 	# Runtime edits coalesce affected chunks and apply at most a bounded slice
 	# per physics frame. Initial generation/load still uses its preparation queue.
 	world.defer_runtime_rebuilds = true
+	world.defer_water_rebuilds = true
 	world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
 
 	player = PLAYER_SCENE.instantiate()

@@ -21,6 +21,9 @@ func _init(p_chunk_pos: Vector2i = Vector2i.ZERO) -> void:
 
 	water_instance = MeshInstance3D.new()
 	water_instance.name = "Water"
+	# Mesh vertices are in world coordinates and every chunk node sits at the
+	# origin, so sort water by its actual AABB centre instead of node position.
+	water_instance.sorting_use_aabb_center = true
 	var water_material := ShaderMaterial.new()
 	water_material.shader = preload("res://scripts/world/water.gdshader")
 	water_instance.material_override = water_material
