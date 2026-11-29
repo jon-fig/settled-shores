@@ -32,6 +32,8 @@ eaten when other food is available.
 ## Soil and tools
 
 - A stone hoe (`stone` 2 + `stick` 2) tills clear grass or dirt into `FARMLAND`.
+  Its first-person model has its own flat blade pointing away from the player;
+  the villager's held hoe keeps the simpler handle-local mesh.
 - Dry and moist farmland use different instanced overlays; crop stages reuse four
   shared meshes per crop. All are chunk-batched `MultiMesh` instances with one
   shared vertex-colour material — no per-plant nodes or shaders.

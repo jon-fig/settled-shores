@@ -61,9 +61,17 @@ func _hoe_model_and_icon(tf: TestFramework) -> void:
 	tf.check(hoe_mesh != null and axe_mesh != null, "both equippable tools build meshes")
 	if hoe_mesh != null and axe_mesh != null:
 		tf.check(hoe_mesh.get_aabb().size != axe_mesh.get_aabb().size,
-			"the hoe silhouette differs from the axe in first person")
+			"the hoe silhouette differs from the axe")
 		tf.check(hoe_mesh.get_aabb().size.y > axe_mesh.get_aabb().size.y,
 			"the hoe has its own flat blade rather than a stone axe head")
+	var viewed := ToolModelScript.new()
+	viewed.first_person = true
+	viewed.equip("stone_hoe")
+	var fp_mesh: ArrayMesh = viewed.mesh
+	tf.check(fp_mesh != null and fp_mesh != hoe_mesh, "the viewmodel hoe has a dedicated mesh")
+	if fp_mesh != null and axe_mesh != null:
+		tf.check(fp_mesh.get_aabb().size.z > axe_mesh.get_aabb().size.z,
+			"the first-person blade reaches toward the crosshair instead of lying broadside")
 
 func _sim_speed_reset(tf: TestFramework) -> void:
 	tf.begin_suite("Agriculture: observation speed is session-only")

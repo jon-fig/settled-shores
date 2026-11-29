@@ -13,8 +13,9 @@ const ToolModel := preload("res://scripts/player/tool_model.gd")
 const BASE_POSITION := Vector3(0.58, -0.435, -0.91)
 ## Grip point of a drawn tool: low and to the right, with the head up-left.
 const TOOL_POSITION := Vector3(0.72, -0.50, -0.86)
-## Turn the held item toward the camera at the right-hand grip.
-const TOOL_ROTATION := Vector3(-0.06, -0.78, 0.04)
+## Turn the held item toward the camera at the right-hand grip. Shared with
+## ToolModel so the first-person hoe blade is authored against this same basis.
+const TOOL_ROTATION := ToolModel.FIRST_PERSON_ROTATION
 const TOOL_SCALE := Vector3.ONE
 const HARVEST_PERIOD := 0.26
 const IMPACT_TIME := HARVEST_PERIOD * 0.5
@@ -115,6 +116,7 @@ func _show_tool(id: String) -> void:
 	_thumb.rotation.z = -0.14 if gripping else 0.06
 	if gripping and _held == null:
 		_held = ToolModel.new()
+		_held.first_person = true
 		_held.material_override = _overlay_material()
 		_held.position = Vector3.ZERO
 		_held.rotation = TOOL_ROTATION
