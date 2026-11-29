@@ -42,6 +42,13 @@ func setup(seed_value: int, home_cell: Vector3i) -> void:
 	if _pending_trigger == "":
 		_pending_trigger = "initial"
 
+func calendar_changed() -> void:
+	# A calendar shortcut only invalidates stale observations. It must not
+	# itself schedule an external request: the next ordinary idle reconsideration
+	# can still ask, subject to the real-time scheduler and cooldown.
+	_needs_decision = false
+	_pending_trigger = "calendar_changed"
+
 func controller_id() -> String:
 	return "llm"
 

@@ -37,6 +37,7 @@ var _last_control: Dictionary = {}
 var _last_cancel: Dictionary = {}
 var _last_spectate: Dictionary = {}
 var _last_orbit: Dictionary = {}
+var _last_farm := {}
 var _last_screenshot: Dictionary = {}
 
 func setup(p_main: Node) -> void:
@@ -68,6 +69,11 @@ func execute(line: String) -> Dictionary:
 
 func structured(command: String, args: PackedStringArray) -> Dictionary:
 	match command:
+		"farm_info", "farm_stats", "crop_list", "sim_speed", "time_advance":
+			# A failed command must not surface the previous success as its data.
+			if String(_last_farm.get("command", "")) != command or not bool(_last_farm.get("ok", false)):
+				return {}
+			return _last_farm.get("data", {})
 		"npc_list":
 			return npc_list()
 		"npc_status":
@@ -92,6 +98,66 @@ func structured(command: String, args: PackedStringArray) -> Dictionary:
 # ---------------------------------------------------------------------------
 # Villagers
 # ---------------------------------------------------------------------------
+
+func farm_command(command: String, args: PackedStringArray) -> Dictionary:
+	_last_farm = _farm_command(command, args)
+	_last_farm["command"] = command
+	return _last_farm
+
+func _farm_command(command: String, args: PackedStringArray) -> Dictionary:
+	var data := {}
+	if command == "crop_list":
+		return {"ok": true, "data": Crops.TYPES.duplicate(true)}
+	if main == null or not main.is_playing():
+		return _result("No active world.")
+	var world: VoxelWorld = main.world
+	match command:
+		"farm_info":
+			if args.size() != 3 or not args[0].is_valid_int() or not args[1].is_valid_int() or not args[2].is_valid_int():
+				return _result("Use farm_info X Y Z with whole coordinates.")
+			var cell := Vector3i(args[0].to_int(), args[1].to_int(), args[2].to_int())
+			if Blocks.is_crop(world.get_block(cell)):
+				cell += Vector3i.DOWN
+			data = world.farm.info(cell)
+			if data.is_empty():
+				return _result("There is no farmland here.")
+		"farm_stats":
+			# Read-only: do not settle plots here, because that would advance
+			# growth and mark chunks dirty merely because the developer looked.
+			data = {"plots": world.farm.plots.size(), "planted": 0, "mature": 0, "moist": 0, "farming_tasks": 0}
+			for plot: Agriculture.Plot in world.farm.plots.values():
+				data.planted += int(plot.crop != "")
+				data.mature += int(plot.mature())
+				data.moist += int(plot.moisture > 0)
+			var manager := _manager()
+			if manager != null:
+				for npc: Villager in manager.npcs:
+					var action: String = npc.tasks.current.get("request", {}).get("action", "")
+					data.farming_tasks += int(FarmActions.ACTIONS.has(action) or action == "fill_bucket")
+		"sim_speed":
+			var value := "status" if args.is_empty() else args[0]
+			if value != "status":
+				if value == "reset":
+					value = "1"
+				if not value.is_valid_int():
+					return _result("Use sim_speed status, reset, 1, 2, 4, 8 or 16.")
+				var error: String = main.set_sim_speed(value.to_int())
+				if error != "":
+					return _result(error)
+			data = {"requested": world.sim_speed, "last_tick_steps": world.last_sim_steps, "observing": world.sim_speed > 1}
+		"time_advance":
+			var value := args[0] if args.size() == 1 else ""
+			var amount := value.left(-1)
+			if (not value.ends_with("h") and not value.ends_with("d")) or not amount.is_valid_int() or amount.length() > 4:
+				return _result("Use whole hours or days, for example 6h or 3d (maximum 365d).")
+			var minutes := amount.to_int() * (60 if value.ends_with("h") else SimulationClock.DAY_MINUTES)
+			var error: String = main.advance_calendar(minutes)
+			if error != "":
+				return _result(error)
+			data = {"advanced_minutes": minutes, "calendar": world.clock.label(), "total_minutes": world.clock.total_minutes}
+		_:
+			return _result("Unknown command.")
+	return {"ok": true, "data": data}
 
 func npc_list() -> Dictionary:
 	var manager := _manager()

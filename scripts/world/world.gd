@@ -48,6 +48,9 @@ var beds := BedSites.new()
 var boats: Array[Boat] = []
 var _next_boat_id := 1
 var simulation_paused := false
+## Observation speed is local to this instance and never serialised.
+var sim_speed := 1
+var last_sim_steps := 1
 ## Resource blocks explicitly placed by a builder are excluded from NPC jobs.
 ## Player-built harvestable cells. True means placed for free in creative.
 var placed_resources: Dictionary = {}
@@ -107,16 +110,19 @@ func _physics_process(delta: float) -> void:
 		step_runtime_rebuilds(rebuild_budget_ms)
 	if defer_water_rebuilds and not simulation_paused:
 		step_water_rebuilds(water_rebuild_budget_ms)
-	if not _preparing and not simulation_paused:
-		if profiler.enabled:
-			var started := Time.get_ticks_usec()
-			var ticked := water.advance(delta)
-			if ticked:
-				profiler.record("water_tick", Time.get_ticks_usec() - started)
-				profiler.add_count("water_cells", water.processed)
-			profiler.set_gauge("water_pending", water.pending_count())
-		else:
-			water.advance(delta)
+	if sim_speed == 1 and not _preparing and not simulation_paused:
+		step_water(delta)
+
+func step_water(delta: float) -> void:
+	if profiler.enabled:
+		var started := Time.get_ticks_usec()
+		var ticked := water.advance(delta)
+		if ticked:
+			profiler.record("water_tick", Time.get_ticks_usec() - started)
+			profiler.add_count("water_cells", water.processed)
+		profiler.set_gauge("water_pending", water.pending_count())
+	else:
+		water.advance(delta)
 
 ## Records real frame intervals for `profile report`. The profiler is off by
 ## default, so this is one branch in the unprofiled game.
@@ -608,6 +614,8 @@ func _take_drop(cell: Vector3i, remaining: int) -> bool:
 	return true
 
 func clear() -> void:
+	sim_speed = 1
+	last_sim_steps = 1
 	farm = Agriculture.new(self)
 	water.clear()
 	_ao_revision += 1

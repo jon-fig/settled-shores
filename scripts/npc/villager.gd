@@ -330,8 +330,11 @@ func _label_text() -> String:
 # ---------------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
-	if world == null or world.simulation_paused or is_queued_for_deletion():
+	if world == null or world.simulation_paused or world.sim_speed > 1 or is_queued_for_deletion():
 		return
+	simulate_step(delta)
+
+func simulate_step(delta: float) -> void:
 	var tick_started := Time.get_ticks_usec() if world.profiler.enabled else 0
 	if state != STATE_INTERACTING:
 		tasks.tick(self, delta)
@@ -569,7 +572,7 @@ func _process(delta: float) -> void:
 			var offset := target - (get_world_position() + Vector3.UP * 1.40)
 			pitch = clampf(atan2(offset.y, Vector2(offset.x, offset.z).length()), -0.52, 0.48)
 		model.show_tool("bucket_water" if activity == "water" else (survival.inventory.equipped if activity in ["wood", "stone", "till"] else ""))
-		model.animate(delta, state == STATE_WANDERING and horizontal_speed > 0.15, horizontal_speed, activity, pitch, is_on_floor(), swimming)
+		model.animate(delta * world.last_sim_steps, state == STATE_WANDERING and horizontal_speed > 0.15, horizontal_speed, activity, pitch, is_on_floor(), swimming)
 
 ## The lie-down blend follows simulation ticks, not render frames, so it is
 ## deterministic in headless runs and cannot lag behind physics catch-up.

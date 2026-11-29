@@ -190,6 +190,11 @@ func _on_scroll_value(value: float) -> void:
 
 func _register_commands() -> void:
 	registry.register("help", "help [COMMAND]", "List commands or show usage for one command", 0, 1, _cmd_help)
+	registry.register("farm_info", "farm_info X Y Z", "Inspect a soil or crop cell", 3, 3, _cmd_farm.bind("farm_info"))
+	registry.register("farm_stats", "farm_stats", "Count plots, mature crops and farming tasks", 0, 0, _cmd_farm.bind("farm_stats"))
+	registry.register("crop_list", "crop_list", "List crop durations, yields and planting items", 0, 0, _cmd_farm.bind("crop_list"))
+	registry.register("sim_speed", "sim_speed status|reset|1|2|4|8|16", "Observe bounded accelerated simulation", 0, 1, _cmd_farm.bind("sim_speed"))
+	registry.register("time_advance", "time_advance 6h|1d", "Advance calendar and moisture-dependent growth", 1, 1, _cmd_farm.bind("time_advance"))
 	registry.register("time", "time [set HH:MM]", "Show the world clock or set its time of day", 0, 2, _cmd_time)
 	registry.register("day_length", "day_length [SECONDS]", "Show or set real seconds per simulated day", 0, 1, _cmd_day_length)
 	registry.register("mode", "mode survival|creative", "Choose player gathering or free building", 1, 1, _cmd_mode)
@@ -261,6 +266,12 @@ func _cmd_time(args: PackedStringArray) -> String:
 		world.update_daylight()
 		main.hud.refresh_stats()
 	return world.clock.label()
+
+func _cmd_farm(args: PackedStringArray, command: String) -> String:
+	var result := api.farm_command(command, args)
+	if not result.ok:
+		return "Error: " + String(result.error)
+	return JSON.stringify(result.data)
 
 func _cmd_day_length(args: PackedStringArray) -> String:
 	var world := _world()

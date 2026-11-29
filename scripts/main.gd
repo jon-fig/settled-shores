@@ -766,13 +766,73 @@ func _on_rest_requested() -> void:
 func _physics_process(delta: float) -> void:
 	if world == null or player == null or npc_manager == null or world.simulation_paused or world.is_preparing():
 		return
-	var minutes := world.clock.advance(delta)
-	world.farm.advance(minutes)
-	player.advance_needs(minutes)
-	for npc: Villager in npc_manager.npcs:
-		npc.advance_needs(minutes)
-		npc_manager.social.observe_needs(npc)
+	var observing: bool = world.sim_speed > 1
+	var started := Time.get_ticks_usec() if observing or world.profiler.enabled else 0
+	var steps := 0
+	for i in range(world.sim_speed):
+		var minutes := world.clock.advance(delta)
+		world.farm.advance(minutes)
+		if not observing:
+			player.advance_needs(minutes)
+		else:
+			world.step_water(delta)
+			for boat: Boat in world.boats:
+				if boat.occupied_by == null:
+					boat.track_surface(delta)
+		for npc: Villager in npc_manager.npcs:
+			npc.advance_needs(minutes)
+			npc_manager.social.observe_needs(npc)
+			if observing:
+				npc.simulate_step(delta)
+		steps += 1
+		# Finish an entire fixed step. Never accumulate a catch-up debt.
+		if observing and Time.get_ticks_usec() - started >= OBSERVATION_BUDGET_US:
+			break
+	world.last_sim_steps = steps
 	world.update_daylight()
+	if world.profiler.enabled:
+		world.profiler.record("simulation", Time.get_ticks_usec() - started)
+		world.profiler.set_gauge("sim_steps", steps)
+		world.profiler.set_gauge("sim_requested", world.sim_speed)
+
+const OBSERVATION_BUDGET_US := 7000
+const SIM_SPEEDS := [1, 2, 4, 8, 16]
+
+func set_sim_speed(speed: int) -> String:
+	if not is_playing() or not SIM_SPEEDS.has(speed):
+		return "Choose 1, 2, 4, 8 or 16 in an active world."
+	if speed > 1 and player.is_in_boat():
+		return "Leave the boat before starting observation mode."
+	if speed > 1 and npc_manager.llm != null:
+		if npc_manager.llm.pending_request_count() > 0:
+			return "Wait for outstanding LLM requests before accelerating."
+		for npc: Villager in npc_manager.npcs:
+			if npc_manager.llm.is_llm_controlled(npc.npc_id) or npc.controller is LlmVillagerController:
+				return "Switch LLM villagers to local control before accelerating."
+	world.sim_speed = speed
+	world.last_sim_steps = 1
+	player.building_tool.cancel_harvest()
+	if speed > 1:
+		player.velocity = Vector3.ZERO
+	return ""
+
+## A calendar jump contributes elapsed farm time exactly once. Social clocks,
+## physiology, movement, and the physics accumulator retain their current values.
+func advance_calendar(minutes: float) -> String:
+	if (not is_playing() or world.simulation_paused or world.is_preparing()
+		or not is_finite(minutes) or minutes <= 0 or minutes > 365 * SimulationClock.DAY_MINUTES):
+		return "Choose a positive duration in an active, unpaused world (maximum 365 days)."
+	if world.clock.total_minutes + minutes > 1e12:
+		return "That date is outside the supported calendar."
+	world.clock.total_minutes += minutes
+	world.farm.advance(minutes)
+	# A calendar shortcut must not leave a plot's growth pending for a later
+	# frame; normal observation deliberately settles plots in bounded slices.
+	world.farm.settle_all()
+	world.update_daylight()
+	if npc_manager.llm != null:
+		npc_manager.llm.calendar_changed()
+	return ""
 
 ## True while a world and player are active (used by the developer console).
 func is_playing() -> bool:
@@ -905,8 +965,8 @@ func _task_summary(result: Dictionary) -> String:
 func _process(delta: float) -> void:
 	if not is_playing() or hud == null:
 		return
-	if world.is_preparing():
-		hud.set_interaction_prompt("")
+	if world.is_preparing() or world.sim_speed > 1:
+		hud.set_interaction_prompt("Observing — speed %dx" % int(world.sim_speed) if world.sim_speed > 1 else "")
 		return
 	_prompt_timer -= delta
 	if _prompt_timer > 0.0:
@@ -985,6 +1045,8 @@ func _open_inventory() -> void:
 
 ## An aimed bed takes precedence over nearby villager dialogue.
 func _try_interact() -> void:
+	if world != null and world.sim_speed > 1:
+		return
 	if npc_manager == null or player == null or not player.is_controlling():
 		return
 	if player.is_sleeping():

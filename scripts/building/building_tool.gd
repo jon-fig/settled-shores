@@ -120,7 +120,7 @@ func _process(_delta: float) -> void:
 func _is_active() -> bool:
 	if world == null or player == null or not is_instance_valid(world) or not is_instance_valid(player):
 		return false
-	if player.get("boat") != null:
+	if world.sim_speed > 1 or player.get("boat") != null:
 		return false
 	return player.has_method("is_controlling") and player.is_controlling() and not player.is_sleeping()
 
