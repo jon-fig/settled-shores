@@ -55,8 +55,11 @@ static func label(key: String) -> String:
 
 ## Fog begins inside the rendered radius and is fully opaque just before the
 ## geometry ends, so the boundary reads as distance haze instead of a cliff.
+## Round 7 moved the start from 45% to 52% of the radius: the previous range
+## hazed terrain that was still close to the player. The end stays at 95%, which
+## still hides the last chunk boundary before geometry runs out.
 static func fog_start(key: String) -> float:
-	return blocks(key) * 0.45
+	return blocks(key) * 0.52
 
 static func fog_end(key: String) -> float:
 	return blocks(key) * 0.95

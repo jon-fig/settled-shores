@@ -10,7 +10,53 @@ extends RefCounted
 ## changed the terrain composition, so the settings format is versioned too and
 ## Round 1 prototype settings are rejected on load instead of being reinterpreted.
 
-const FORMAT_VERSION := 3
+## Version 4 added the optional [code]resources[/code] and [code]custom_base[/code]
+## fields for the Custom island mode. Version 3 settings (every save written
+## before Round 7) are still accepted and normalise to the same values, so an
+## existing world regenerates byte-identically.
+const FORMAT_VERSION := 4
+const MIN_FORMAT_VERSION := 3
+
+## The base environments a Custom island can start from. Each is an immutable
+## standard preset definition; Custom edits a copy of it.
+const CUSTOM_BASES := ["temperate", "tropical", "arid", "highland"]
+const CUSTOM_KEY := "custom"
+
+## Bounded, user-facing Custom controls. Defaults come from the selected base
+## preset, and the endpoints carry readable labels. Ranges are deliberately
+## narrower than the raw 0..1 schema so no combination can request an
+## unplayable or unreasonably expensive world: even the minimum keeps land,
+## trees and ground cover on the island, and the maximum stays within the
+## smallest and largest tested standard presets.
+const CUSTOM_CONTROLS := {
+	"land_coverage": {
+		"label": "Land coverage", "min": 0.30, "max": 0.85, "step": 0.05,
+		"low": "Small island", "high": "Large island",
+	},
+	"relief": {
+		"label": "Terrain elevation", "min": 0.0, "max": 0.70, "step": 0.05,
+		"low": "Flat", "high": "Hilly",
+	},
+	"mountains": {
+		"label": "Rocky terrain", "min": 0.0, "max": 0.70, "step": 0.05,
+		"low": "Smooth", "high": "Rugged",
+	},
+	"forest": {
+		"label": "Tree cover", "min": 0.05, "max": 0.75, "step": 0.05,
+		"low": "Barren", "high": "Deep woods",
+	},
+	"vegetation": {
+		"label": "Ground vegetation", "min": 0.05, "max": 1.0, "step": 0.05,
+		"low": "Bare", "high": "Lush",
+	},
+	"resources": {
+		"label": "Stone abundance", "min": 0.0, "max": 1.0, "step": 0.10,
+		"low": "Scarce", "high": "Plentiful",
+	},
+}
+const CUSTOM_CONTROL_ORDER := [
+	"land_coverage", "relief", "mountains", "forest", "vegetation", "resources",
+]
 
 const BIOME_IDS := ["plains", "temperate_forest", "wetlands", "desert", "snowy_highlands"]
 const BIOME_LABELS := {
@@ -37,6 +83,10 @@ const DEFAULTS := {
 	"forest": 0.28,
 	"vegetation": 0.30,
 	"water": "river",
+	# 0.5 is the neutral abundance multiplier, so every standard preset and every
+	# pre-Round-7 save produces exactly the original resource scatter.
+	"resources": 0.5,
+	"custom_base": "",
 }
 
 ## Coherent island types shown by the normal creation menu. The individual
@@ -105,19 +155,50 @@ static func normalized(raw: Variant) -> Dictionary:
 	var source: Dictionary = raw
 	if source.has("allowed_biomes"):
 		result["allowed_biomes"] = _normalize_biomes(source["allowed_biomes"])
-	for key: String in ["land_coverage", "relief", "mountains", "forest", "vegetation"]:
+	for key: String in ["land_coverage", "relief", "mountains", "forest", "vegetation", "resources"]:
 		if source.has(key) and _is_number(source[key]):
 			result[key] = clampf(float(source[key]), 0.0, 1.0)
 	if source.has("water") and source["water"] is String and WATER_FEATURES.has(String(source["water"])):
 		result["water"] = String(source["water"])
+	if source.has("custom_base") and source["custom_base"] is String:
+		var base := String(source["custom_base"])
+		if CUSTOM_BASES.has(base):
+			result["custom_base"] = base
 	return result
+
+## A fresh editable copy of a standard base environment for Custom mode. The
+## returned dictionary is always a deep copy: editing it can never change
+## [constant PRESETS] or a standard preset world.
+static func custom_from_base(base_key: String) -> Dictionary:
+	var key := base_key if CUSTOM_BASES.has(base_key) else CUSTOM_BASES[0]
+	var result := preset(key)
+	result["custom_base"] = key
+	return result
+
+## Clamps user Custom values into the safe UI ranges. Values outside a control's
+## range are pulled to the nearest endpoint rather than silently producing an
+## unexpected world; `normalized` still owns the 0..1 schema guarantee.
+static func clamp_custom(raw: Variant) -> Dictionary:
+	var result := normalized(raw)
+	for key: String in CUSTOM_CONTROL_ORDER:
+		var control: Dictionary = CUSTOM_CONTROLS[key]
+		result[key] = clampf(float(result[key]), float(control["min"]), float(control["max"]))
+	return result
+
+## True when the settings differ from the base environment they were copied
+## from, which is what the menu uses to label a Custom island as edited.
+static func is_customized(settings: Dictionary) -> bool:
+	var value := normalized(settings)
+	if not CUSTOM_BASES.has(String(value["custom_base"])):
+		return false
+	return value != custom_from_base(String(value["custom_base"]))
 
 ## Validates an already-serialised settings dictionary. Returns "" when valid.
 static func validate(raw: Variant) -> String:
 	if typeof(raw) != TYPE_DICTIONARY:
 		return "generation settings are malformed"
 	var source: Dictionary = raw
-	if not Items.whole(source.get("format_version", -1), FORMAT_VERSION, FORMAT_VERSION):
+	if not Items.whole(source.get("format_version", -1), MIN_FORMAT_VERSION, FORMAT_VERSION):
 		return "generation settings come from an incompatible terrain version"
 	var allowed: Variant = source.get("allowed_biomes", [])
 	if not allowed is Array or (allowed as Array).size() > BIOME_IDS.size():
@@ -133,6 +214,19 @@ static func validate(raw: Variant) -> String:
 		var value := float(source[key])
 		if not is_finite(value) or value < 0.0 or value > 1.0:
 			return "generation setting '%s' is out of range" % key
+	# Added in format 4, so older saves legitimately omit it.
+	if source.has("resources"):
+		if not _is_number(source["resources"]):
+			return "generation settings have an invalid resource abundance"
+		var abundance := float(source["resources"])
+		if not is_finite(abundance) or abundance < 0.0 or abundance > 1.0:
+			return "generation setting 'resources' is out of range"
+	if source.has("custom_base"):
+		if not source["custom_base"] is String:
+			return "generation settings have an invalid Custom base"
+		var base := String(source["custom_base"])
+		if base != "" and not CUSTOM_BASES.has(base):
+			return "generation settings have an unknown Custom base"
 	if not WATER_FEATURES.has(String(source.get("water", ""))):
 		return "generation settings have an unknown water feature"
 	return ""
@@ -186,6 +280,22 @@ static func choose_palette(settings: Dictionary, world_seed: int) -> Array:
 				break
 		palette.append(picked)
 	return palette
+
+## True for the desert identity. Standard Arid worlds use an explicit
+## desert-only palette; a Custom world is arid when it selects that palette, or
+## when the automatic palette is paired with desert-level ground cover. Arid
+## palms are selected by this predicate rather than by a separate saved flag, so
+## old and new Arid saves share one rule.
+static func is_arid(settings: Dictionary) -> bool:
+	var value := normalized(settings)
+	var allowed: Array = value["allowed_biomes"]
+	if allowed.size() == 1 and String(allowed[0]) == "desert":
+		return true
+	return (
+		allowed.is_empty()
+		and float(value["vegetation"]) <= 0.10
+		and float(value["forest"]) <= 0.10
+	)
 
 ## A readable summary for diagnostics and the developer overlay.
 static func describe(settings: Dictionary) -> String:

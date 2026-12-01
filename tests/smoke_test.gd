@@ -53,6 +53,7 @@ func _ready() -> void:
 	_console_checks(tf, main)
 	_input_isolation_checks(tf, main)
 	await _villager_checks(tf, main)
+	await _offscreen_villager(tf, main)
 	await preload("res://tests/survival_smoke.gd").new().run(tf, main)
 
 	await preload("res://tests/gameplay_fixes_smoke.gd").new().run(tf, main)
@@ -228,6 +229,139 @@ func _input_isolation_checks(tf: TestFramework, main) -> void:
 	main._unhandled_input(event)
 	tf.check(FileAccess.file_exists(path), "save hotkey works after the console closes")
 
+## Round 7: a villager working outside the player's draw distance must keep its
+## authoritative task state, its footing and its collision even though its chunk
+## is not rendered.
+func _offscreen_villager(tf: TestFramework, main) -> void:
+	tf.begin_suite("Villagers outside the draw distance")
+	var world = main.world
+	if world == null or main.npc_manager == null or main.npc_manager.npcs.is_empty():
+		tf.check(false, "a session with villagers exists for the off-screen check")
+		return
+	var npc = main.npc_manager.npcs[0]
+	world.enable_streaming(true)
+	world.set_draw_distance("low")
+
+	# Move the player two chunks west so the far shore is released, while the
+	# spawn-side test blocks used by earlier suites stay resident.
+	var player_cell := _dry_cell_in_chunk(world, Vector2i(mini(2, world.chunks_x - 1), world.chunks_z / 2))
+	if player_cell.x < 0:
+		player_cell = Vector3i(world.spawn_position.floor())
+	main.player.teleport_to(VoxelNavigation.center_of(player_cell))
+	var far := _far_dry_cell(world, WorldConfig.world_to_chunk(player_cell))
+	tf.check(far.x >= 0, "a dry walkable cell on the far shore exists")
+	if far.x < 0:
+		return
+	npc.set_controller(NpcController.new())
+	npc.tasks.cancel(npc)
+	npc.tasks.current = {}
+	npc.tasks.last_result = {}
+	npc.stop_moving()
+	npc.global_position = VoxelNavigation.center_of(far)
+	npc.velocity = Vector3.ZERO
+	npc.survival.needs.hydration = 100.0
+	npc.survival.needs.satiety = 100.0
+	npc.survival.needs.energy = 100.0
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var extras: Array[Vector3] = [npc.global_position]
+	world.set_stream_focus(main.player.global_position, extras)
+	world.step_streaming(1000000.0)
+
+	var npc_chunk := WorldConfig.world_to_chunk(Vector3i(npc.global_position.floor()))
+	var player_chunk := WorldConfig.world_to_chunk(Vector3i(main.player.global_position.floor()))
+	tf.check(
+		maxi(absi(npc_chunk.x - player_chunk.x), absi(npc_chunk.y - player_chunk.y)) >= 4,
+		"the villager is several chunks beyond the player"
+	)
+	tf.check(not world.is_chunk_resident(npc_chunk), "the working villager's chunk is not rendered")
+	tf.check(
+		world.chunk_nodes.has(npc_chunk) and world.chunk_nodes[npc_chunk].has_collision(),
+		"the off-screen villager keeps ground collision"
+	)
+
+	var start: Vector3 = npc.global_position
+	# Pick a nearby walkable destination with a real route, so the test measures
+	# off-screen execution rather than a bad fixture coordinate.
+	var home: Vector3i = npc.get_cell()
+	var goal := Vector3i(-1, -1, -1)
+	for offset: Vector3i in [Vector3i(-4, 0, -4), Vector3i(4, 0, -4), Vector3i(-4, 0, 4), Vector3i(4, 0, 4), Vector3i(-5, 0, 0)]:
+		var candidate := VoxelNavigation.snap_to_walkable(world, home + offset, 2, 4)
+		if not bool(candidate["ok"]):
+			continue
+		var cell: Vector3i = candidate["cell"]
+		if VoxelNavigation.find_path(world, home, cell, 600).ok:
+			goal = cell
+			break
+	tf.check(goal.x >= 0, "an off-screen destination is reachable")
+	if goal.x >= 0:
+		npc.tasks.submit(npc, {"action": "move", "destination": [goal.x, goal.y, goal.z]})
+		for _frame in range(300):
+			await get_tree().physics_frame
+			if npc.tasks.current.is_empty():
+				break
+		tf.equal(
+			String(npc.tasks.last_result.get("status", "")),
+			"completed",
+			"the off-screen task reaches a terminal completed state (%s)" % JSON.stringify(npc.tasks.last_result)
+		)
+		tf.check(npc.global_position.distance_to(start) > 0.5, "the villager walked while unrendered")
+
+	for _settle in range(6):
+		await get_tree().physics_frame
+	tf.check(world.is_walkable(npc.get_cell()), "the off-screen villager still stands on terrain")
+	tf.check(
+		world.chunk_nodes.has(npc_chunk) and world.chunk_nodes[npc_chunk].has_collision(),
+		"collision remains registered after the off-screen walk"
+	)
+	# Leave the session where the later suites expect it.
+	main.player.teleport_to(world.spawn_position)
+	world.set_draw_distance("medium")
+
+## Farthest dry, walkable cell from a chunk, in chunk distance. Used to place a
+## villager outside a Low draw radius on real ground.
+func _far_dry_cell(world, origin: Vector2i) -> Vector3i:
+	var width: int = world.chunks_x * WorldConfig.CHUNK_SIZE
+	var depth: int = world.chunks_z * WorldConfig.CHUNK_SIZE
+	var best := Vector3i(-1, -1, -1)
+	var best_distance := -1
+	for z in range(3, depth - 3, 2):
+		for x in range(3, width - 3, 2):
+			var cell := _dry_walkable_column(world, x, z)
+			if cell.x < 0:
+				continue
+			var chunk := WorldConfig.world_to_chunk(cell)
+			var distance := maxi(absi(chunk.x - origin.x), absi(chunk.y - origin.y))
+			if distance > best_distance:
+				best_distance = distance
+				best = cell
+	return best
+
+## A dry, walkable cell near the centre of a chunk, or (-1, -1, -1).
+func _dry_cell_in_chunk(world, chunk: Vector2i) -> Vector3i:
+	if not world.chunks.has(chunk):
+		return Vector3i(-1, -1, -1)
+	var corner := WorldConfig.chunk_origin(chunk)
+	for radius in range(0, 8):
+		for dz in range(-radius, radius + 1):
+			for dx in range(-radius, radius + 1):
+				if maxi(absi(dx), absi(dz)) != radius:
+					continue
+				var cell := _dry_walkable_column(world, corner.x + 8 + dx, corner.z + 8 + dz)
+				if cell.x >= 0:
+					return cell
+	return Vector3i(-1, -1, -1)
+
+func _dry_walkable_column(world, x: int, z: int) -> Vector3i:
+	for y in range(28, 13, -1):
+		var candidate := Vector3i(x, y, z)
+		if not world.is_walkable(candidate):
+			continue
+		if Blocks.is_water(world.get_block(candidate + Vector3i.DOWN)):
+			continue
+		return candidate
+	return Vector3i(-1, -1, -1)
+
 ## Villagers need real physics ticks, so this section is async.
 func _villager_checks(tf: TestFramework, main) -> void:
 	tf.begin_suite("Villagers in the scene")
@@ -259,16 +393,18 @@ func _villager_checks(tf: TestFramework, main) -> void:
 		"villager did not clip into terrain"
 	)
 
-	# Physics-level collision must include tree foliage at the voxel positions.
-	var leaf_cell := _find_leaf_column(main.world)
-	tf.check(leaf_cell != Vector3i(-1, 0, -1), "generated terrain contains a leaf column")
+	# Physics-level collision must include the natural tree at its voxel column.
+	# Current trees are marker columns rather than LEAVES voxels, so the column
+	# is found from the shared tree markers.
+	var leaf_cell := _find_tree_column(main.world)
+	tf.check(leaf_cell != Vector3i(-1, 0, -1), "generated terrain contains a natural tree column")
 	if leaf_cell != Vector3i(-1, 0, -1):
 		var query := PhysicsRayQueryParameters3D.create(
 			Vector3(leaf_cell.x + 0.5, 60.0, leaf_cell.z + 0.5),
 			Vector3(leaf_cell.x + 0.5, 5.0, leaf_cell.z + 0.5)
 		)
 		var hit: Dictionary = main.get_world_3d().direct_space_state.intersect_ray(query)
-		tf.check(not hit.is_empty(), "a downward physics ray hits solid foliage")
+		tf.check(not hit.is_empty(), "a downward physics ray hits the natural tree")
 
 	# Player-to-villager interaction.
 	var spot := PlayerSafety.find_safe_position(
@@ -332,13 +468,17 @@ func _empty_corner(main) -> Dictionary:
 			return found
 	return {"ok": false, "position": Vector3.ZERO}
 
-func _find_leaf_column(world) -> Vector3i:
+## Root marker of the first natural tree in the world.
+func _find_tree_column(world) -> Vector3i:
 	var width: int = world.chunks_x * WorldConfig.CHUNK_SIZE
 	var depth: int = world.chunks_z * WorldConfig.CHUNK_SIZE
-	for z in range(0, depth, 3):
-		for x in range(0, width, 3):
-			for y in range(20, 40):
-				if world.get_block(Vector3i(x, y, z)) == Blocks.LEAVES:
+	for z in range(0, depth):
+		for x in range(0, width):
+			for y in range(10, 44):
+				var block: int = world.get_block(Vector3i(x, y, z))
+				if not Blocks.is_tree(block):
+					continue
+				if not Blocks.is_tree(world.get_block(Vector3i(x, y - 1, z))):
 					return Vector3i(x, y, z)
 	return Vector3i(-1, 0, -1)
 

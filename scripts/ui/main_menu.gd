@@ -34,15 +34,18 @@ var _pending_settings: Dictionary = {}
 var _customize_toggle: CheckButton
 var _custom_panel: VBoxContainer
 var _preset_option: OptionButton
-var _biomes_auto: CheckButton
-var _biome_checks: Dictionary = {}
-var _land_slider: HSlider
-var _relief_slider: HSlider
-var _mountain_slider: HSlider
-var _forest_slider: HSlider
-var _vegetation_slider: HSlider
+## Advanced panel. Hidden for every standard island, so a standard selection
+## always shows that preset's fixed values and can never inherit a Custom edit.
+var _custom_group: VBoxContainer
+var _base_option: OptionButton
 var _water_option: OptionButton
+var _reset_button: Button
+var _sliders: Dictionary = {}
 var _value_labels: Dictionary = {}
+## Editable copy of the selected base environment. Never aliases
+## [constant GenerationSettings.PRESETS].
+var _custom_settings: Dictionary = {}
+var _last_standard_preset := GenerationSettings.PRESET_ORDER[0]
 var _syncing := false
 
 func _ready() -> void:
@@ -179,13 +182,15 @@ func _build_custom_panel(parent: VBoxContainer) -> void:
 	var row := HBoxContainer.new()
 	parent.add_child(row)
 	var preset_label := _make_label("Island type", 13)
-	preset_label.custom_minimum_size = Vector2(132, 0)
+	preset_label.custom_minimum_size = Vector2(150, 0)
 	row.add_child(preset_label)
 	_preset_option = OptionButton.new()
 	_preset_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for key: String in GenerationSettings.PRESET_ORDER:
 		_preset_option.add_item(String(GenerationSettings.PRESETS[key]["label"]))
 		_preset_option.set_item_metadata(_preset_option.item_count - 1, key)
+	_preset_option.add_item("Custom — advanced controls")
+	_preset_option.set_item_metadata(_preset_option.item_count - 1, GenerationSettings.CUSTOM_KEY)
 	_preset_option.item_selected.connect(_on_preset_selected)
 	row.add_child(_preset_option)
 
@@ -197,11 +202,79 @@ func _build_custom_panel(parent: VBoxContainer) -> void:
 	note.modulate = Color(0.68, 0.74, 0.8)
 	parent.add_child(note)
 
-func _add_slider_row(parent: VBoxContainer, text: String, minimum: int, maximum: int, step: int, value: int) -> HSlider:
+	# Advanced controls only. Everything here is a copy of a base environment,
+	# so selecting a standard island hides this panel and uses its fixed values.
+	_custom_group = VBoxContainer.new()
+	_custom_group.add_theme_constant_override("separation", 4)
+	parent.add_child(_custom_group)
+
+	var base_row := HBoxContainer.new()
+	_custom_group.add_child(base_row)
+	var base_label := _make_label("Base environment", 13)
+	base_label.custom_minimum_size = Vector2(150, 0)
+	base_row.add_child(base_label)
+	_base_option = OptionButton.new()
+	_base_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for key: String in GenerationSettings.CUSTOM_BASES:
+		_base_option.add_item(String(GenerationSettings.PRESETS[key]["label"]))
+		_base_option.set_item_metadata(_base_option.item_count - 1, key)
+	_base_option.item_selected.connect(_on_base_selected)
+	base_row.add_child(_base_option)
+
+	for key: String in GenerationSettings.CUSTOM_CONTROL_ORDER:
+		var control: Dictionary = GenerationSettings.CUSTOM_CONTROLS[key]
+		var slider := _add_slider_row(
+			_custom_group,
+			String(control["label"]),
+			roundi(float(control["min"]) * 100.0),
+			roundi(float(control["max"]) * 100.0),
+			maxi(1, roundi(float(control["step"]) * 100.0)),
+			roundi(float(control["min"]) * 100.0),
+			"%",
+			"%s ↔ %s" % [String(control["low"]), String(control["high"])]
+		)
+		_sliders[key] = slider
+
+	var water_row := HBoxContainer.new()
+	_custom_group.add_child(water_row)
+	var water_label := _make_label("Inland water", 13)
+	water_label.custom_minimum_size = Vector2(150, 0)
+	water_row.add_child(water_label)
+	_water_option = OptionButton.new()
+	_water_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for key: String in GenerationSettings.WATER_FEATURES:
+		_water_option.add_item(String(GenerationSettings.WATER_LABELS[key]))
+		_water_option.set_item_metadata(_water_option.item_count - 1, key)
+	_water_option.item_selected.connect(func(_index: int) -> void: _on_control_edited())
+	water_row.add_child(_water_option)
+
+	var actions := HBoxContainer.new()
+	_custom_group.add_child(actions)
+	var fill := Control.new()
+	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions.add_child(fill)
+	_reset_button = Button.new()
+	_reset_button.text = "Reset to base defaults"
+	_reset_button.tooltip_text = "Restore every control to the selected base environment"
+	_reset_button.pressed.connect(_on_reset_custom)
+	actions.add_child(_reset_button)
+
+	_custom_group.visible = false
+
+func _add_slider_row(
+	parent: VBoxContainer,
+	text: String,
+	minimum: int,
+	maximum: int,
+	step: int,
+	value: int,
+	suffix := "",
+	tooltip := ""
+) -> HSlider:
 	var row := HBoxContainer.new()
 	parent.add_child(row)
 	var label := _make_label(text, 13)
-	label.custom_minimum_size = Vector2(132, 0)
+	label.custom_minimum_size = Vector2(150, 0)
 	row.add_child(label)
 	var slider := HSlider.new()
 	slider.min_value = minimum
@@ -210,14 +283,16 @@ func _add_slider_row(parent: VBoxContainer, text: String, minimum: int, maximum:
 	slider.value = value
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if tooltip != "":
+		slider.tooltip_text = tooltip
 	row.add_child(slider)
-	var value_label := _make_label("%d" % value, 12)
-	value_label.custom_minimum_size = Vector2(38, 0)
+	var value_label := _make_label("%d%s" % [value, suffix], 12)
+	value_label.custom_minimum_size = Vector2(44, 0)
 	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	row.add_child(value_label)
 	_value_labels[slider] = value_label
 	slider.value_changed.connect(func(new_value: float) -> void:
-		value_label.text = "%d" % roundi(new_value)
+		value_label.text = "%d%s" % [roundi(new_value), suffix]
 		_on_control_edited())
 	return slider
 
@@ -225,56 +300,114 @@ func _on_preset_selected(index: int) -> void:
 	if _syncing:
 		return
 	var key := String(_preset_option.get_item_metadata(index))
-	if key != "custom":
+	if key == GenerationSettings.CUSTOM_KEY:
+		_enter_custom_mode()
+	else:
 		_apply_preset(key)
 
+## Applies a standard preset's fixed configuration and hides the Custom panel.
+## Standard worlds never read [member _custom_settings] again, so no edit can
+## leak into them.
 func _apply_preset(key: String) -> void:
+	if not GenerationSettings.PRESETS.has(key):
+		key = GenerationSettings.PRESET_ORDER[0]
+	_last_standard_preset = key
 	var settings := GenerationSettings.preset(key)
 	_syncing = true
 	var preset_index := GenerationSettings.PRESET_ORDER.find(key)
 	if preset_index >= 0 and _preset_option != null:
 		_preset_option.select(preset_index)
-	var allowed: Array = settings["allowed_biomes"]
-	var automatic := (allowed as Array).is_empty()
-	if _biomes_auto != null:
-		_biomes_auto.button_pressed = automatic
-	for id: String in _biome_checks:
-		var check: CheckBox = _biome_checks[id]
-		check.disabled = automatic
-		check.button_pressed = automatic or (allowed as Array).has(id)
-	if _land_slider != null:
-		_land_slider.value = roundi(float(settings["land_coverage"]) * 100.0)
-		_relief_slider.value = roundi(float(settings["relief"]) * 100.0)
-		_mountain_slider.value = roundi(float(settings["mountains"]) * 100.0)
-		_forest_slider.value = roundi(float(settings["forest"]) * 100.0)
-		_vegetation_slider.value = roundi(float(settings["vegetation"]) * 100.0)
-		var water_index := GenerationSettings.WATER_FEATURES.find(String(settings["water"]))
-		_water_option.select(maxi(0, water_index))
+	_sync_controls(settings)
+	if _custom_group != null:
+		_custom_group.visible = false
 	_syncing = false
 
-func _on_auto_biomes_toggled(pressed: bool) -> void:
-	for id: String in _biome_checks:
-		var check: CheckBox = _biome_checks[id]
-		check.disabled = pressed
-		if pressed:
-			check.button_pressed = true
-	_on_control_edited()
+## Custom mode starts from a copy of the last standard island, so the player's
+## first action is a real adjustment rather than a reset.
+func _enter_custom_mode() -> void:
+	var base := String(_custom_settings.get("custom_base", ""))
+	if not GenerationSettings.CUSTOM_BASES.has(base):
+		base = _last_standard_preset
+	if not GenerationSettings.CUSTOM_BASES.has(base):
+		base = GenerationSettings.CUSTOM_BASES[0]
+	_custom_settings = GenerationSettings.custom_from_base(base)
+	_syncing = true
+	_sync_controls(_custom_settings)
+	_custom_group.visible = true
+	_syncing = false
+
+func _on_base_selected(index: int) -> void:
+	if _syncing or _base_option == null:
+		return
+	var base := String(_base_option.get_item_metadata(index))
+	_custom_settings = GenerationSettings.custom_from_base(base)
+	_syncing = true
+	_sync_controls(_custom_settings)
+	_syncing = false
+
+func _on_reset_custom() -> void:
+	if _base_option == null or _base_option.selected < 0:
+		return
+	var base := String(_base_option.get_item_metadata(_base_option.selected))
+	_custom_settings = GenerationSettings.custom_from_base(base)
+	_syncing = true
+	_sync_controls(_custom_settings)
+	_syncing = false
+
+## Writes a settings dictionary into the widgets without emitting edits.
+func _sync_controls(settings: Dictionary) -> void:
+	for key: String in _sliders:
+		var slider: HSlider = _sliders[key]
+		slider.value = roundi(float(settings.get(key, 0.0)) * 100.0)
+		var label: Label = _value_labels.get(slider)
+		if label != null:
+			label.text = "%d%%" % roundi(slider.value)
+	if _water_option != null:
+		var water_index := GenerationSettings.WATER_FEATURES.find(String(settings.get("water", "river")))
+		_water_option.select(maxi(0, water_index))
+	if _base_option != null:
+		var base := String(settings.get("custom_base", ""))
+		_base_option.select(maxi(0, GenerationSettings.CUSTOM_BASES.find(base)))
 
 func _on_control_edited() -> void:
 	if _syncing or _preset_option == null:
 		return
-	# Any manual change moves the preset selector to Custom without changing
-	# the values the player just set.
-	var index := GenerationSettings.PRESET_ORDER.size()
-	if _preset_option.selected != index:
-		_syncing = true
-		_preset_option.select(index)
-		_syncing = false
+	# Editing any advanced control switches the island to Custom while keeping
+	# the values currently shown.
+	_custom_settings = _read_controls()
+	var custom_index := GenerationSettings.PRESET_ORDER.size()
+	_syncing = true
+	if _preset_option.selected != custom_index:
+		_preset_option.select(custom_index)
+	if _custom_group != null:
+		_custom_group.visible = true
+	_syncing = false
+
+## Rebuilds the editable settings from the widgets. The result is always a fresh
+## dictionary clamped to the documented safe ranges.
+func _read_controls() -> Dictionary:
+	var settings: Dictionary = _custom_settings.duplicate(true)
+	var base := String(settings.get("custom_base", ""))
+	if not GenerationSettings.CUSTOM_BASES.has(base):
+		base = _last_standard_preset
+	if not GenerationSettings.CUSTOM_BASES.has(base):
+		base = GenerationSettings.CUSTOM_BASES[0]
+	if not GenerationSettings.CUSTOM_BASES.has(String(settings.get("custom_base", ""))):
+		settings = GenerationSettings.custom_from_base(base)
+	for key: String in _sliders:
+		var slider: HSlider = _sliders[key]
+		settings[key] = slider.value / 100.0
+	if _water_option != null and _water_option.selected >= 0:
+		settings["water"] = String(_water_option.get_item_metadata(_water_option.selected))
+	return GenerationSettings.clamp_custom(settings)
 
 func get_generation_settings() -> Dictionary:
 	if _preset_option == null or _preset_option.selected < 0:
 		return GenerationSettings.defaults()
-	return GenerationSettings.preset(String(_preset_option.get_item_metadata(_preset_option.selected)))
+	var key := String(_preset_option.get_item_metadata(_preset_option.selected))
+	if key == GenerationSettings.CUSTOM_KEY:
+		return GenerationSettings.clamp_custom(_custom_settings)
+	return GenerationSettings.preset(key)
 
 func _on_new_world() -> void:
 	var seed_value := _parse_seed()

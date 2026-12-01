@@ -9,7 +9,8 @@ extends SceneTree
 ## created through the real menu; later cases use the same Main entry point.
 
 const OUTPUT_DIR := "res://.godot/natural_world"
-const CASES := [
+# Built at load time because Custom cases call GenerationSettings.custom_from_base().
+var CASES := [
 	{"name": "balanced-7777", "seed": 7777, "settings": {}, "preset": "small"},
 	{"name": "balanced-4242", "seed": 4242, "settings": {}, "preset": "small"},
 	{"name": "balanced-2026", "seed": 2026, "settings": {}, "preset": "small"},
@@ -21,7 +22,23 @@ const CASES := [
 		"forest": 0.08, "relief": 0.12, "vegetation": 0.22, "water": "none",
 		"allowed_biomes": ["plains", "temperate_forest"],
 	}, "preset": "small"},
-	{"name": "xlarge-4242", "seed": 4242, "settings": {}, "preset": "xlarge"},
+	{"name": "arid-medium", "seed": 4242, "settings": GenerationSettings.PRESETS["arid"], "preset": "medium"},
+	{"name": "custom-low", "seed": 4242, "settings": GenerationSettings.custom_from_base("temperate").merged({
+		"land_coverage": 0.45, "relief": 0.0, "mountains": 0.0,
+	}, true), "preset": "small"},
+	{"name": "custom-high", "seed": 4242, "settings": GenerationSettings.custom_from_base("temperate").merged({
+		"relief": 0.70, "mountains": 0.55,
+	}, true), "preset": "small"},
+	{"name": "custom-sparse", "seed": 4242, "settings": GenerationSettings.custom_from_base("temperate").merged({
+		"forest": 0.05, "vegetation": 0.05, "resources": 0.0,
+	}, true), "preset": "small"},
+	{"name": "custom-dense", "seed": 4242, "settings": GenerationSettings.custom_from_base("temperate").merged({
+		"forest": 0.75, "vegetation": 1.0, "resources": 1.0,
+	}, true), "preset": "small"},
+	{"name": "custom-wide", "seed": 4242, "settings": GenerationSettings.custom_from_base("tropical").merged({
+		"land_coverage": 0.85,
+	}, true), "preset": "small"},
+	{"name": "large-4242", "seed": 4242, "settings": {}, "preset": "large"},
 ]
 
 func _initialize() -> void:
@@ -95,6 +112,9 @@ func _capture() -> void:
 		await _capture_elevated(main, String(entry["name"]))
 		await _capture_walking(main, String(entry["name"]))
 		await _capture_coastal_views(main, String(entry["name"]))
+		if String(entry["name"]) == "large-4242":
+			await _capture_draw_distance(main, "large-4242", "low")
+			await _capture_draw_distance(main, "large-4242", "high")
 		if String(entry["name"]) in ["balanced-7777", "tropical"]:
 			await _capture_round5_views(main, String(entry["name"]))
 		if String(entry["name"]) == "tropical":
@@ -107,6 +127,14 @@ func _capture() -> void:
 
 func _capture_elevated(main: Node, name: String) -> void:
 	var world: VoxelWorld = main.world
+	# A Medium or Large island is wider than the fog radius, so an overview
+	# camera would photograph nothing but haze. Fog is a diagnostic setting
+	# here; the draw-distance captures below deliberately keep it.
+	var environment_node: WorldEnvironment = world.get_node_or_null("Environment")
+	var fog_was := false
+	if environment_node != null and environment_node.environment != null:
+		fog_was = environment_node.environment.fog_enabled
+		environment_node.environment.fog_enabled = false
 	var camera := Camera3D.new()
 	root.add_child(camera)
 	var center := Vector3(float(world.chunks_x) * 8.0, 0.0, float(world.chunks_z) * 8.0)
@@ -129,6 +157,8 @@ func _capture_elevated(main: Node, name: String) -> void:
 	await RenderingServer.frame_post_draw
 	_save_frame(name + "-elevated")
 	camera.queue_free()
+	if environment_node != null and environment_node.environment != null:
+		environment_node.environment.fog_enabled = fog_was
 
 func _capture_walking(main: Node, name: String) -> void:
 	var world: VoxelWorld = main.world
@@ -191,6 +221,51 @@ func _capture_coastal_views(main: Node, name: String) -> void:
 		var eye := Vector3(river.x + 7.0, float(river.y) + 7.0, river.z + 7.0)
 		var target := Vector3(river.x + 0.5, float(river.y) + 0.6, river.z + 0.5)
 		await _capture_from(world, name + "-river", eye, target)
+
+## Ground-level overview that reaches the fog boundary at a chosen draw
+## distance, so Low and High can be compared on the same island and seed.
+func _capture_draw_distance(main: Node, name: String, key: String) -> void:
+	var world: VoxelWorld = main.world
+	var center := Vector3(float(world.chunks_x) * 8.0, 0.0, float(world.chunks_z) * 8.0)
+	var span := float(maxi(world.chunks_x, world.chunks_z)) * 16.0
+	# Stand on the southern third of the island and look north across it, so the
+	# frame is filled with terrain that recedes into the fog instead of open sea.
+	var eye := center + Vector3(0.0, 40.0, -span * 0.30)
+	var column := Vector3i(eye.floor())
+	for y in range(50, 2, -1):
+		if world.is_walkable(Vector3i(column.x, y, column.z)):
+			eye.y = float(y) + 1.7
+			break
+	var target := center + Vector3(0.0, eye.y - 14.0, span * 0.30)
+	world.set_draw_distance(key)
+	# Residency follows the stream focus, so move it to the camera before
+	# deciding what the boundary looks like from here.
+	var extras: Array[Vector3] = []
+	world.set_stream_focus(eye, extras)
+	for _step in range(600):
+		if world.step_streaming(1000000.0) == 0:
+			break
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	camera.far = maxf(600.0, span * 2.0)
+	camera.position = eye
+	camera.look_at(target)
+	await process_frame
+	camera.current = true
+	await process_frame
+	await RenderingServer.frame_post_draw
+	_save_frame("%s-draw-%s" % [name, key])
+	print("Draw-distance capture %s: %s resident=%d fog=%.0f..%.0f" % [
+		name, key, int(world.chunk_streaming_state()["chunks_resident"]),
+		DrawDistance.fog_start(key), DrawDistance.fog_end(key),
+	])
+	camera.queue_free()
+	await process_frame
+	world.set_stream_focus(main.player.global_position, extras)
+	for _step in range(200):
+		if world.step_streaming(1000000.0) == 0:
+			break
+	world.set_draw_distance("medium")
 
 func _capture_from(world: VoxelWorld, name: String, eye: Vector3, target: Vector3) -> void:
 	var camera := Camera3D.new()

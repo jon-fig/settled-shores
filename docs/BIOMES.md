@@ -115,3 +115,39 @@ without settings are rejected clearly rather than regenerated. Version 7 saves
 keep their original climate-map algorithm. See
 [development](DEVELOPMENT.md#natural-world-generation) for launch and capture
 commands and `tests/test_generation_v8.gd` for the focused regression contract.
+
+## Round 7: Arid palms and the Custom preset (version 11)
+
+Versions 9 and 10 stay frozen: an existing save keeps regenerating its original
+terrain and vegetation, including the old sparse Arid palm scatter. Version 11
+is the default for new worlds and makes exactly two generation changes.
+
+**Arid palms.** The permanent fix for resource-starved deserts replaces the
+0.5%-per-column water-edge scatter with a grove layout driven entirely by
+position hashes:
+
+- coastal groves inside three blocks of the ocean (2.0% base chance),
+- clusters within four blocks of inland water (3.0%),
+- occasional isolated inland palms (0.22%),
+- a low-frequency grove field that groups the palms into stands,
+- one guaranteed three-palm starter grove 10–17 blocks from spawn.
+
+Palm spacing is four blocks instead of the oak spacing of five, because palms
+have no ground-level canopy. Only the desert identity uses this layout
+(`GenerationSettings.is_arid()`), so Temperate, Tropical and Highland are
+byte-identical to version 10 at the same seed and settings — pinned by
+`tests/test_round7_world.gd`. On the representative small seeds the result is
+9–13 palms on roughly 2,100 land cells (under 0.7% coverage), with reachable
+wood 12–19 blocks from spawn; medium islands get 38–42. Open sand remains the
+dominant surface.
+
+**Custom islands.** A Custom world stores its fully resolved settings plus a
+`custom_base` field. Settings format 4 adds `resources` and `custom_base`; the
+neutral `resources` value 0.5 reproduces the original 8–24 outcrops exactly at
+every world size, which is why standard presets do not change. Format 3 saves
+load as before and normalise to the neutral value.
+
+Safe Custom ranges and their rationale are documented in
+[development](DEVELOPMENT.md#custom-islands). The generator still accepts any
+0..1 value from a hand-edited save and clamps it, so a malformed file can never
+produce a world outside the tested envelope.

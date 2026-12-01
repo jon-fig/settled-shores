@@ -441,6 +441,13 @@ func _carve_river(world: VoxelWorld, origin: Vector3i, depth: int) -> Dictionary
 				elif dy >= -3 and dy <= -1:
 					block = Blocks.SPRING if over_water else (Blocks.GRASS if dy == -1 else Blocks.STONE)
 				edits.append({"position": Vector3i(x, y + dy, z), "block": block})
+		# Natural trees are protected identities: overwriting a marker rejects the
+	# whole batch. Clearing to AIR is the legal felling path and collapses the
+	# marker column, so clear the lane first and then carve it.
+	var clear_edits: Array = []
+	for edit: Dictionary in edits:
+		clear_edits.append({"position": edit["position"], "block": Blocks.AIR})
+	world.set_blocks(clear_edits)
 	if not world.set_blocks(edits):
 		return {"ok": false, "error": "the river edits were rejected"}
 

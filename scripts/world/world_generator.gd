@@ -10,12 +10,14 @@ extends RefCounted
 ## and adds narrow sandy shores; version 7 keeps the same lake seeds but fills
 ## each basin to its natural spill elevation and carves a shallow bed instead of
 ## building banks. Version 9 introduced finite natural islands with the original
-## Round 3 vegetation. Version 10 is the current default: it keeps the same
-## terrain, woodland clustering and inland water but adds Round 4 tree markers
-## and expanded ground vegetation. Version 8 is the retired Round 1 prototype and
-## is no longer generated. Versions 1–7 retain their original behavior for
-## existing saves. Version 9 saves keep regenerating their original plants in
-## untouched chunks instead of acquiring the newer markers.
+## Round 3 vegetation. Version 10 keeps the same terrain, woodland clustering and
+## inland water but adds Round 4 tree markers and expanded ground vegetation.
+## Version 11 is the current default: Round 10 generation is unchanged for
+## Temperate, Tropical and Highland, while Arid islands use the palm-grove layout
+## and Custom worlds can scale stone outcrops. Version 8 is the retired Round 1
+## prototype and is no longer generated. Versions 1–7 retain their original
+## behavior for existing saves, and version 9 saves keep regenerating their
+## original plants in untouched chunks instead of acquiring the newer markers.
 ##
 ## Every placement decision comes from a position+seed hash (never from engine
 ## RNG state), so the same seed and world dimensions always produce the same
@@ -41,6 +43,9 @@ const SPAWN_CLEAR_RADIUS := 9.0
 ## Trunks are kept at least this far apart (Chebyshev) so neighbouring canopies
 ## cannot merge into sealed one-block gaps.
 const MIN_TREE_SPACING := 5
+## Arid palm groves may stand closer than oaks: palms carry no ground-level
+## canopy, so the one-block crawlspace rule does not apply to them.
+const PALM_SPACING := 4
 const GENERATION_VERSION := 7
 ## Retired Round 1 prototype. Saves carrying this version are rejected rather
 ## than regenerated with a different algorithm.
@@ -49,10 +54,17 @@ const RETIRED_PROTOTYPE_VERSION := 8
 ## voxel trees so existing v9 saves regenerate unchanged terrain in untouched
 ## chunks. It is still selectable for old saves.
 const V9_NATURAL_VERSION := 9
-## Current default natural world with Round 4 tree markers and vegetation.
+## Round 4 tree markers and vegetation. Kept as an explicit boundary because
+## version 11 changes Arid palms and resource abundance without touching the
+## marker scheme.
+const V10_NATURAL_VERSION := 10
+## Current default natural world. Version 11 adds the Arid palm-grove layout and
+## the Custom resource-abundance control. Every earlier natural version keeps
+## its original planting rules, so an existing v9 or v10 world regenerates the
+## same untouched chunks instead of silently acquiring the new palms.
 ## [constant PROTOTYPE_VERSION] is kept as an alias so older callers and test
 ## scripts keep referring to the natural path.
-const NATURAL_VERSION := 10
+const NATURAL_VERSION := 11
 const PROTOTYPE_VERSION := NATURAL_VERSION
 
 ## True for both finite-island versions. Round 4 markers are gated separately by
@@ -61,6 +73,11 @@ static func is_natural_version(version: int) -> bool:
 	return version >= V9_NATURAL_VERSION
 
 static func uses_round4_markers(version: int) -> bool:
+	return version >= V10_NATURAL_VERSION
+
+## Round 7 vegetation balance: Arid islands use palm groves and Custom worlds
+## can scale stone outcrops. Earlier versions keep their exact original layout.
+static func uses_round7_balance(version: int) -> bool:
 	return version >= NATURAL_VERSION
 const GenSettings = preload("res://scripts/world/generation_settings.gd")
 ## Natural-world sea level. Ocean fills every column at or below this height and
@@ -214,7 +231,10 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 			world_seed, v8, water_columns, round4
 		)
 		if round4:
-			var palms := _plant_palms_v8(chunks, heights, width, depth, center_x, center_z, world_seed, v8, water_columns)
+			var palms := _plant_palms_v8(
+				chunks, heights, width, depth, center_x, center_z, world_seed, v8,
+				water_columns, uses_round7_balance(version)
+			)
 			tree_timing["planted"] = int(tree_timing["planted"]) + palms
 	else:
 		tree_timing = _plant_trees(chunks, heights, width, depth, center_x, center_z, world_seed, version, biomes)
@@ -245,7 +265,10 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 				if _get_block(chunks, x, top + 1, z) == Blocks.AIR and _hash01(x, z, world_seed + 6527) < float(definition.stone_chance):
 					_set_block(chunks, x, top + 1, z, Blocks.LOOSE_STONE)
 	if round4:
-		_scatter_natural_resources(chunks, heights, width, depth, center_x, center_z, world_seed, water_columns)
+		_scatter_natural_resources(
+			chunks, heights, width, depth, center_x, center_z, world_seed, water_columns,
+			_resource_abundance(v8, version)
+		)
 		_place_natural_starter_resources(chunks, heights, width, depth, world_seed)
 	elif version >= 4:
 		_place_deposits(chunks, heights, width, depth, world_seed)
@@ -1421,20 +1444,38 @@ static func _plant_v8_starter_grove(
 		planted.append(best)
 		volumes.append(_tree_volume(best.x, base_y, best.y, 5))
 
-## Sparse deterministic coastal groups. Preset settings provide identity
-## without adding another serialized field: tropical values produce the most,
-## high mountains suppress palms, and arid islands keep only water-edge palms.
+## Palm trunks share the natural-tree marker path, but the distribution follows
+## the environment rather than one global density. Tropical and temperate
+## islands keep the original sparse coastal scatter; Arid islands get their own
+## grove-based layout, because a desert that offers two palms per island is not
+## survivable for the player and three villagers.
 static func _plant_palms_v8(
+	chunks: Dictionary, heights: PackedInt32Array, width: int, depth: int,
+	center_x: float, center_z: float, world_seed: int, settings: Dictionary,
+	water: Dictionary, round7 := true
+) -> int:
+	if float(settings["mountains"]) > 0.30 or float(settings["forest"]) <= 0.0:
+		return 0
+	if round7 and GenSettings.is_arid(settings):
+		return _plant_arid_palms(
+			chunks, heights, width, depth, center_x, center_z, world_seed, water
+		)
+	return _plant_coastal_palms(
+		chunks, heights, width, depth, center_x, center_z, world_seed, settings, water
+	)
+
+## Original sparse water-edge scatter, unchanged for non-arid presets.
+static func _plant_coastal_palms(
 	chunks: Dictionary, heights: PackedInt32Array, width: int, depth: int,
 	center_x: float, center_z: float, world_seed: int, settings: Dictionary,
 	water: Dictionary
 ) -> int:
-	var mountains := float(settings["mountains"])
-	if mountains > 0.30 or float(settings["forest"]) <= 0.0:
-		return 0
 	var tropical := float(settings["forest"]) >= 0.45 and float(settings["vegetation"]) >= 0.36
-	var arid := float(settings["vegetation"]) <= 0.10
-	var chance := 0.040 if tropical else (0.005 if arid else 0.008)
+	# The 0.005 desert-floor rate is only reachable by a legacy (pre-11) Arid
+	# world, because current Arid worlds take the grove layout above. Keeping it
+	# here is what makes version 9 and 10 Arid saves regenerate unchanged.
+	var legacy_arid := float(settings["vegetation"]) <= 0.10
+	var chance := 0.040 if tropical else (0.005 if legacy_arid else 0.008)
 	var placed: Array[Vector2i] = []
 	for z in range(3, depth - 3):
 		for x in range(3, width - 3):
@@ -1445,23 +1486,145 @@ static func _plant_palms_v8(
 			var ground := _get_block(chunks, x, top, z)
 			if ground not in [Blocks.SAND, Blocks.GRASS]:
 				continue
-			var near_water := false
-			for dz in range(-3, 4):
-				for dx in range(-3, 4):
-					if water.has(cell + Vector2i(dx, dz)):
-						near_water = true
-			if not near_water or _hash01(x, z, world_seed + 1601) > chance:
+			if not _palm_water_within(water, cell, 3, 0, WorldConfig.WORLD_HEIGHT):
+				continue
+			if _hash01(x, z, world_seed + 1601) > chance:
 				continue
 			if _too_close(placed, x, z) or not _gentle_site(heights, width, depth, x, z):
 				continue
 			if _get_block(chunks, x, top + 1, z) != Blocks.AIR:
 				continue
-			var height := 6 + int(_hash01(x + 17, z + 23, world_seed + 1603) * 3.0)
-			_set_block(chunks, x, top + 1, z, Blocks.NATURAL_PALM)
-			for level in range(1, height):
-				_set_block(chunks, x, top + 1 + level, z, Blocks.NATURAL_TRUNK)
+			_place_palm(chunks, x, top, z, world_seed)
 			placed.append(cell)
 	return placed.size()
+
+## Arid palm layout. Three deliberate patterns, all from position hashes:
+## small coastal groves, clusters around inland water and occasional isolated
+## inland palms. A low-frequency grove field groups the palms into patches, and
+## a tight spacing lets a grove read as one stand instead of scattered posts.
+## Open sand stays the dominant surface: even the densest result leaves most
+## desert columns bare.
+static func _plant_arid_palms(
+	chunks: Dictionary, heights: PackedInt32Array, width: int, depth: int,
+	center_x: float, center_z: float, world_seed: int, water: Dictionary
+) -> int:
+	var grove := _v8_noise(world_seed, 0xc3a9, 0.085)
+	var placed: Array[Vector2i] = []
+	# One reachable starting grove, placed before the hash pass so the opening
+	# harvest never depends on where the island's shore happens to fall.
+	_plant_arid_starter_grove(
+		chunks, heights, width, depth, center_x, center_z, world_seed, placed
+	)
+	for z in range(3, depth - 3):
+		for x in range(3, width - 3):
+			var cell := Vector2i(x, z)
+			if Vector2(float(x) - center_x, float(z) - center_z).length() < SPAWN_CLEAR_RADIUS + 2.0:
+				continue
+			var top := heights[z * width + x]
+			if _get_block(chunks, x, top, z) not in [Blocks.SAND, Blocks.GRASS]:
+				continue
+			if _get_block(chunks, x, top + 1, z) != Blocks.AIR:
+				continue
+			var chance := 0.0
+			if _palm_water_within(water, cell, 3, 0, V8_SEA_LEVEL):
+				# Coastal groves: the strongest of the three patterns.
+				chance = 0.020
+			elif _palm_water_within(water, cell, 4, V8_SEA_LEVEL + 1, WorldConfig.WORLD_HEIGHT):
+				# Palm clusters around an inland lake or river source.
+				chance = 0.030
+			else:
+				chance = 0.0022
+			var cluster := smoothstep(-0.05, 0.42, grove.get_noise_2d(x, z))
+			chance *= 0.45 + cluster * 1.65
+			if _hash01(x, z, world_seed + 1601) > chance:
+				continue
+			if _palm_too_close(placed, x, z) or not _gentle_site(heights, width, depth, x, z):
+				continue
+			_place_palm(chunks, x, top, z, world_seed)
+			placed.append(cell)
+	return placed.size()
+
+## A small three-palm stand near spawn so an Arid start always has harvestable
+## wood. The site is the deterministic best of a fixed ring, never a random
+## pick, and every palm still needs bare ground above the surface.
+static func _plant_arid_starter_grove(
+	chunks: Dictionary, heights: PackedInt32Array, width: int, depth: int,
+	center_x: float, center_z: float, world_seed: int,
+	placed: Array[Vector2i]
+) -> void:
+	var anchor := Vector2i(-1, -1)
+	for relaxed in [false, true]:
+		var best_score := -1.0
+		for z in range(maxi(1, int(center_z) - 18), mini(depth - 1, int(center_z) + 19)):
+			for x in range(maxi(1, int(center_x) - 18), mini(width - 1, int(center_x) + 19)):
+				var distance := Vector2(float(x) - center_x, float(z) - center_z).length()
+				if distance < 10.0 or distance > 17.0:
+					continue
+				var top := heights[z * width + x]
+				if _get_block(chunks, x, top, z) not in [Blocks.SAND, Blocks.GRASS]:
+					continue
+				if _get_block(chunks, x, top + 1, z) != Blocks.AIR:
+					continue
+				if not relaxed and not _gentle_site(heights, width, depth, x, z):
+					continue
+				var score := _hash01(x, z, world_seed + 911)
+				if score > best_score:
+					best_score = score
+					anchor = Vector2i(x, z)
+		if anchor.x >= 0:
+			break
+	if anchor.x < 0:
+		return
+	# A compact stand: centre plus three neighbours two blocks away, which is
+	# close enough to read as one grove and far enough for separate trunks.
+	for offset: Vector2i in [Vector2i(0, 0), Vector2i(-2, 1), Vector2i(2, 1), Vector2i(0, 3)]:
+		var cell := anchor + offset
+		if cell.x < 2 or cell.y < 2 or cell.x >= width - 2 or cell.y >= depth - 2:
+			continue
+		var top := heights[cell.y * width + cell.x]
+		if _get_block(chunks, cell.x, top, cell.y) not in [Blocks.SAND, Blocks.GRASS]:
+			continue
+		if _get_block(chunks, cell.x, top + 1, cell.y) != Blocks.AIR:
+			continue
+		if _palm_too_close(placed, cell.x, cell.y):
+			continue
+		_place_palm(chunks, cell.x, top, cell.y, world_seed)
+		placed.append(cell)
+
+## One palm column: a marker block at the base and a trunk of the same species
+## above it, so harvesting treats the whole stand as one tree.
+static func _place_palm(
+	chunks: Dictionary, x: int, top: int, z: int, world_seed: int
+) -> void:
+	var height := 6 + int(_hash01(x + 17, z + 23, world_seed + 1603) * 3.0)
+	_set_block(chunks, x, top + 1, z, Blocks.NATURAL_PALM)
+	for level in range(1, height):
+		_set_block(chunks, x, top + 1 + level, z, Blocks.NATURAL_TRUNK)
+
+## True when any water column within [param radius] has a surface in the
+## inclusive range. Ocean and inland water are distinguished by surface height:
+## the sea sits at [constant V8_SEA_LEVEL], lakes and rivers above it.
+static func _palm_water_within(
+	water: Dictionary, cell: Vector2i, radius: int, minimum_surface: int, maximum_surface: int
+) -> bool:
+	for dz in range(-radius, radius + 1):
+		for dx in range(-radius, radius + 1):
+			var key := cell + Vector2i(dx, dz)
+			if not water.has(key):
+				continue
+			var surface := int(water[key])
+			if surface >= minimum_surface and surface <= maximum_surface:
+				return true
+	return false
+
+## Palms are thin, crownless-at-ground trunks, so a grove can stand closer than
+## the oak spacing without the canopy gaps that [constant MIN_TREE_SPACING]
+## protects against.
+static func _palm_too_close(planted: Array[Vector2i], x: int, z: int) -> bool:
+	for other: Vector2i in planted:
+		if maxi(absi(x - other.x), absi(z - other.y)) < PALM_SPACING:
+			return true
+	return false
 
 ## Highest ground block, ignoring canopies and decorative plants.
 static func _surface_y(chunks: Dictionary, x: int, z: int) -> int:
@@ -1544,6 +1707,15 @@ static func _place_natural_starter_resources(
 ## Essential loose stone is independent from decorative vegetation density.
 ## Widely spaced candidates form occasional low outcrops without filling open
 ## meadows or relying on steep slopes that gentle islands rarely contain.
+## Neutral abundance is 1.0 at the schema midpoint 0.5, so standard presets and
+## every pre-Round-7 save keep their original outcrop count. Only version 11 and
+## later read the Custom abundance value.
+static func _resource_abundance(settings: Dictionary, version: int) -> float:
+	if not uses_round7_balance(version):
+		return 1.0
+	var value := clampf(float(settings.get("resources", 0.5)), 0.0, 1.0)
+	return clampf(1.0 + (value - 0.5) * 1.6, 0.2, 1.8)
+
 static func _scatter_natural_resources(
 	chunks: Dictionary,
 	heights: PackedInt32Array,
@@ -1552,7 +1724,8 @@ static func _scatter_natural_resources(
 	center_x: float,
 	center_z: float,
 	seed: int,
-	water: Dictionary
+	water: Dictionary,
+	abundance := 1.0
 ) -> void:
 	var candidates: Array[Dictionary] = []
 	for z in range(2, depth - 2):
@@ -1569,7 +1742,11 @@ static func _scatter_natural_resources(
 				continue
 			candidates.append({"cell": cell, "score": _hash01(x + 41, z + 67, seed + 2027)})
 	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.score) > float(b.score))
-	var target := clampi(roundi(float(width * depth) / 420.0), 8, 24)
+	# Abundance scales the established target rather than replacing it, so the
+	# neutral multiplier 1.0 reproduces the original 8..24 outcrops exactly at
+	# every world size.
+	var base_target := clampi(roundi(float(width * depth) / 420.0), 8, 24)
+	var target := clampi(roundi(float(base_target) * maxf(abundance, 0.0)), 1, 48)
 	var chosen: Array[Vector2i] = []
 	for candidate: Dictionary in candidates:
 		var cell: Vector2i = candidate.cell

@@ -30,10 +30,10 @@ outer edge.
 
 | Key | Rendered radius | Blocks | Fog start → end |
 | --- | ---: | ---: | --- |
-| `low` | 3 chunks | 48 | 21.6 m → 45.6 m |
-| `medium` (default) | 6 chunks | 96 | 43.2 m → 91.2 m |
-| `high` | 9 chunks | 144 | 64.8 m → 136.8 m |
-| `very_high` | 12 chunks | 192 | 86.4 m → 182.4 m |
+| `low` | 3 chunks | 48 | 25.0 m → 45.6 m |
+| `medium` (default) | 6 chunks | 96 | 49.9 m → 91.2 m |
+| `high` | 9 chunks | 144 | 74.9 m → 136.8 m |
+| `very_high` | 12 chunks | 192 | 99.8 m → 182.4 m |
 
 The setting is a machine preference (`GameSettings.draw_distance`), not part of
 a save: changing it never regenerates terrain and never travels with a world.
@@ -41,7 +41,9 @@ The pause menu exposes it as **Draw distance**, and the console accepts
 `draw_distance [key]`.
 
 Fog is switched to Godot's depth mode and driven from the same preset, so the
-rendered region fades into haze instead of ending in clear air. Water surfaces
+rendered region fades into haze instead of ending in clear air. Round 7 moved
+the start from 45% to 52% of the rendered radius to clear haze off nearby
+terrain; the end remains at 95%, still ahead of the last geometry. Water surfaces
 and the decorative ocean sheet receive the same range through their
 `fog_start` / `fog_end` uniforms.
 
