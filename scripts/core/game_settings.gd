@@ -22,7 +22,7 @@ var fps_limit := 0
 var hud_visible := true
 var debug_overlay_visible := false
 var graphics_preset := DEFAULT_GRAPHICS
-const EFFECTS := {"ao": "Voxel AO (rebuilds terrain)", "fog": "Distance fog", "clouds": "Moving clouds", "wind": "Vegetation sway"}
+const EFFECTS := {"ao": "Voxel AO (rebuilds terrain)", "fog": "Distance fog", "clouds": "Moving clouds", "wind": "Vegetation sway", "water": "Water animation"}
 var effects := EFFECTS.duplicate()
 var shadows_enabled := true
 

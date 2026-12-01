@@ -73,6 +73,8 @@ func recover(action: String, debit_slot := -1) -> String:
 		error = inventory.exchange({supply: 1}, {"empty_flask": 1}, debit_slot)
 	if error == "":
 		needs[key] = minf(100.0, float(needs[key]) + gain)
+		if action == "eat" and Items.DEFINITIONS[supply].has("hydration"):
+			needs.hydration = minf(100.0, float(needs.hydration) + float(Items.DEFINITIONS[supply].hydration))
 	return error
 
 func save_data() -> Dictionary:

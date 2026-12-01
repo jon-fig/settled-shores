@@ -26,7 +26,7 @@ static func can_reach(world: VoxelWorld, eye: Vector3, target: Vector3i, reach :
 
 func begin(world: VoxelWorld, bag: Inventory, eye: Vector3, target: Vector3i, natural := false) -> String:
 	active = false
-	cell = target
+	cell = world.tree_root(target) if Blocks.is_tree(world.get_block(target)) else target
 	block = world.get_block(cell)
 	natural_only = natural
 	tool = bag.equipped
@@ -58,25 +58,32 @@ func advance(world: VoxelWorld, bag: Inventory, eye: Vector3, seconds: float, dr
 	if remaining > 0.0:
 		return {"status": "running"}
 	active = false
-	var item: String = Items.HARVEST[block].get("item", "")
+	var yields := Items.harvest_yields(block, cell, world.world_seed)
 	if world.placed_resources.get(cell, false):
-		item = ""
-	var quantity := int(Items.HARVEST[block].get("quantity", 1))
-	if drop and item != "":
-		var landing := world.drop_landing(cell, item)
+		yields.clear()
+	var collected := 0
+	for quantity: int in yields.values():
+		collected += quantity
+	if drop and not yields.is_empty():
+		var first_item := String(yields.keys()[0])
+		var landing := world.drop_landing(cell, first_item)
 		if not world.drops.has(landing) and world.drops.size() >= VoxelWorld.DROP_LIMIT:
 			return {"status": "failed", "reason": "Collect ground items before harvesting more."}
-		if not world.remove_block(cell):
+		if not (world.fell_tree(cell) if Blocks.is_tree(block) else world.remove_block(cell)):
 			return {"status": "failed", "reason": "Target disappeared."}
-		world.spawn_drop(landing, item, quantity)
-		return {"status": "completed", "item": item, "collected": 0}
-	if item != "":
-		var error := bag.exchange_with_edit({}, {item: quantity}, world.remove_block.bind(cell))
+		var offset := 0
+		for item: String in yields:
+			world.spawn_drop(landing + Vector3i(offset, 0, 0), item, int(yields[item]))
+			offset += 1
+		return {"status": "completed", "item": first_item, "collected": 0}
+	if not yields.is_empty():
+		var edit := world.fell_tree.bind(cell) if Blocks.is_tree(block) else world.remove_block.bind(cell)
+		var error := bag.exchange_with_edit({}, yields, edit)
 		if error != "":
 			return {"status": "failed", "reason": error}
-	elif not world.remove_block(cell):
+	elif not (world.fell_tree(cell) if Blocks.is_tree(block) else world.remove_block(cell)):
 		return {"status": "failed", "reason": "Target disappeared."}
-	return {"status": "completed", "item": item, "collected": 0 if item == "" else quantity}
+	return {"status": "completed", "item": String(yields.keys()[0]) if not yields.is_empty() else "", "collected": collected}
 
 static func refill(world: VoxelWorld, bag: Inventory, eye: Vector3, debit_slot := -1) -> String:
 	var source := Vector3i(roundi(eye.x), roundi(eye.y), roundi(eye.z))

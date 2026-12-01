@@ -9,7 +9,13 @@ extends RefCounted
 ## lakes into their connected basins, supports lake edges with retaining banks
 ## and adds narrow sandy shores; version 7 keeps the same lake seeds but fills
 ## each basin to its natural spill elevation and carves a shallow bed instead of
-## building banks. Versions 1–6 retain their original behavior.
+## building banks. Version 9 introduced finite natural islands with the original
+## Round 3 vegetation. Version 10 is the current default: it keeps the same
+## terrain, woodland clustering and inland water but adds Round 4 tree markers
+## and expanded ground vegetation. Version 8 is the retired Round 1 prototype and
+## is no longer generated. Versions 1–7 retain their original behavior for
+## existing saves. Version 9 saves keep regenerating their original plants in
+## untouched chunks instead of acquiring the newer markers.
 ##
 ## Every placement decision comes from a position+seed hash (never from engine
 ## RNG state), so the same seed and world dimensions always produce the same
@@ -36,6 +42,35 @@ const SPAWN_CLEAR_RADIUS := 9.0
 ## cannot merge into sealed one-block gaps.
 const MIN_TREE_SPACING := 5
 const GENERATION_VERSION := 7
+## Retired Round 1 prototype. Saves carrying this version are rejected rather
+## than regenerated with a different algorithm.
+const RETIRED_PROTOTYPE_VERSION := 8
+## Original finite natural world. Version 9 keeps the Round 3 vegetation and
+## voxel trees so existing v9 saves regenerate unchanged terrain in untouched
+## chunks. It is still selectable for old saves.
+const V9_NATURAL_VERSION := 9
+## Current default natural world with Round 4 tree markers and vegetation.
+## [constant PROTOTYPE_VERSION] is kept as an alias so older callers and test
+## scripts keep referring to the natural path.
+const NATURAL_VERSION := 10
+const PROTOTYPE_VERSION := NATURAL_VERSION
+
+## True for both finite-island versions. Round 4 markers are gated separately by
+## [method uses_round4_markers] so v9 data stays byte-identical when regenerated.
+static func is_natural_version(version: int) -> bool:
+	return version >= V9_NATURAL_VERSION
+
+static func uses_round4_markers(version: int) -> bool:
+	return version >= NATURAL_VERSION
+const GenSettings = preload("res://scripts/world/generation_settings.gd")
+## Natural-world sea level. Ocean fills every column at or below this height and
+## every map edge keeps this many cells of open water.
+const V8_SEA_LEVEL := 12
+const V8_OCEAN_BUFFER := 4
+## A 16×16-ish core around spawn stays dry and nearly level for early building;
+## the blend eases it into the surrounding lowlands instead of a square platform.
+const V8_SPAWN_RADIUS := 8.0
+const V8_SPAWN_BLEND := 8.0
 ## Versions 6 and 7: how far generated lake water may settle into connected
 ## eligible low ground, and the width of the deterministic sandy shore band.
 const SETTLE_STEPS := 3
@@ -61,7 +96,7 @@ const TREE_BUSHY := 2
 const DIRS_4 := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 
 ## Fills [param chunks] and returns the player spawn position (feet height).
-static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_z: int, version := GENERATION_VERSION) -> Vector3:
+static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_z: int, version := GENERATION_VERSION, prototype_settings: Dictionary = {}) -> Vector3:
 	var width := chunks_x * WorldConfig.CHUNK_SIZE
 	var depth := chunks_z * WorldConfig.CHUNK_SIZE
 	var center_x := float(width) * 0.5
@@ -94,24 +129,36 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	heights.resize(width * depth)
 	var started_us := Time.get_ticks_usec()
 	var phase_us := started_us
-
-	for z in range(depth):
-		for x in range(width):
-			var height := _height_at(noise, x, z, center_x, center_z)
-			if version >= 3 and version < 5:
-				var broad_height := float(BASE_HEIGHT) + broad.get_noise_2d(x, z) * 10.5 + noise.get_noise_2d(x, z) * 3.0 + absf(ridges.get_noise_2d(x, z)) * RIDGE_HEIGHT
-				var distance := Vector2(float(x) - center_x, float(z) - center_z).length()
-				var flatten := 1.0 - clampf((distance - FLAT_RADIUS) / FLAT_BLEND, 0.0, 1.0)
-				height = clampi(roundi(lerpf(broad_height, SPAWN_LEVEL, flatten)), 6, WorldConfig.WORLD_HEIGHT - 12)
-			if version >= 5:
-				var environment: Vector3 = climate.sample(x, z)
-				biomes[z * width + x] = Climate.classify(environment)
-				var distance := Vector2(x - center_x, z - center_z).length()
-				var blend := smoothstep(FLAT_RADIUS, FLAT_RADIUS + FLAT_BLEND, distance)
-				var parameters: Vector2 = Climate.terrain_parameters(environment)
-				var elevation := 13.0 + environment.z * 15.0 + parameters.x + noise.get_noise_2d(x, z) * parameters.y
-				height = clampi(roundi(lerpf(SPAWN_LEVEL, elevation, blend)), 6, WorldConfig.WORLD_HEIGHT - 12)
-			heights[z * width + x] = height
+	var v8 := {}
+	var v8_palette: Array = []
+	var land_weights := PackedFloat32Array()
+	if is_natural_version(version):
+		v8 = GenSettings.normalized(prototype_settings)
+		var prototype_map := _build_v8_heightmap(
+			world_seed, width, depth, center_x, center_z, v8
+		)
+		heights = prototype_map["heights"]
+		biomes = prototype_map["biomes"]
+		land_weights = prototype_map["land_weights"]
+		v8_palette = prototype_map["palette"]
+	else:
+		for z in range(depth):
+			for x in range(width):
+				var height := _height_at(noise, x, z, center_x, center_z)
+				if version >= 3 and version < 5:
+					var broad_height := float(BASE_HEIGHT) + broad.get_noise_2d(x, z) * 10.5 + noise.get_noise_2d(x, z) * 3.0 + absf(ridges.get_noise_2d(x, z)) * RIDGE_HEIGHT
+					var distance := Vector2(float(x) - center_x, float(z) - center_z).length()
+					var flatten := 1.0 - clampf((distance - FLAT_RADIUS) / FLAT_BLEND, 0.0, 1.0)
+					height = clampi(roundi(lerpf(broad_height, SPAWN_LEVEL, flatten)), 6, WorldConfig.WORLD_HEIGHT - 12)
+				if version >= 5:
+					var environment: Vector3 = climate.sample(x, z)
+					biomes[z * width + x] = Climate.classify(environment)
+					var distance := Vector2(x - center_x, z - center_z).length()
+					var blend := smoothstep(FLAT_RADIUS, FLAT_RADIUS + FLAT_BLEND, distance)
+					var parameters: Vector2 = Climate.terrain_parameters(environment)
+					var elevation := 13.0 + environment.z * 15.0 + parameters.x + noise.get_noise_2d(x, z) * parameters.y
+					height = clampi(roundi(lerpf(SPAWN_LEVEL, elevation, blend)), 6, WorldConfig.WORLD_HEIGHT - 12)
+				heights[z * width + x] = height
 	var now_us := Time.get_ticks_usec()
 	var timings := {"heightmap_us": now_us - phase_us}
 	phase_us = now_us
@@ -129,13 +176,19 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	timings["columns_us"] = now_us - phase_us
 	phase_us = now_us
 
-	if version >= 2:
+	if version >= 2 and not is_natural_version(version):
 		_place_rock_outcrops(chunks, heights, width, depth, center_x, center_z, world_seed, version)
 	now_us = Time.get_ticks_usec()
 	timings["rocks_us"] = now_us - phase_us
 	phase_us = now_us
 	var water_columns := {}
-	if version >= 7:
+	var v8_water := {}
+	if is_natural_version(version):
+		v8_water = _place_v8_water(
+			chunks, heights, biomes, land_weights, width, depth,
+			center_x, center_z, world_seed, v8, water_columns
+		)
+	elif version >= 7:
 		_place_biome_water_natural(chunks, heights, biomes, width, depth, center_x, center_z, water_columns)
 	elif version >= 6:
 		_place_biome_water_settled(chunks, heights, biomes, width, depth, center_x, center_z, water_columns)
@@ -146,23 +199,41 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	now_us = Time.get_ticks_usec()
 	timings["water_us"] = now_us - phase_us
 	phase_us = now_us
-	if version >= 6:
+	if version >= 6 and not is_natural_version(version):
 		_apply_shorelines(chunks, biomes, width, depth, center_x, center_z, world_seed, water_columns)
 	now_us = Time.get_ticks_usec()
 	timings["shore_us"] = now_us - phase_us
 	phase_us = now_us
-	var tree_timing := _plant_trees(chunks, heights, width, depth, center_x, center_z, world_seed, version, biomes)
+	if is_natural_version(version):
+		_apply_v8_surfaces(chunks, heights, biomes, land_weights, width, depth, world_seed, water_columns, v8_palette, v8)
+	var tree_timing := {}
+	var round4 := uses_round4_markers(version)
+	if is_natural_version(version):
+		tree_timing = _plant_trees_v8(
+			chunks, heights, biomes, width, depth, center_x, center_z,
+			world_seed, v8, water_columns, round4
+		)
+		if round4:
+			var palms := _plant_palms_v8(chunks, heights, width, depth, center_x, center_z, world_seed, v8, water_columns)
+			tree_timing["planted"] = int(tree_timing["planted"]) + palms
+	else:
+		tree_timing = _plant_trees(chunks, heights, width, depth, center_x, center_z, world_seed, version, biomes)
 	now_us = Time.get_ticks_usec()
 	timings["trees_us"] = now_us - phase_us
 	timings["trees_plant_us"] = tree_timing["plant_us"]
 	timings["trees_seal_us"] = tree_timing["seal_us"]
 	timings["tree_count"] = tree_timing["planted"]
 	phase_us = now_us
-	if version >= 3:
+	if is_natural_version(version):
+		_scatter_v8_vegetation(
+			chunks, heights, biomes, width, depth, center_x, center_z,
+			world_seed, v8, water_columns, round4
+		)
+	elif version >= 3:
 		_scatter_vegetation(chunks, heights, width, depth, center_x, center_z, world_seed, water_columns)
 	else:
 		_scatter_vegetation_legacy(chunks, heights, width, depth, center_x, center_z, world_seed)
-	if version >= 5:
+	if version >= 5 and not is_natural_version(version):
 		for z in range(depth):
 			for x in range(width):
 				var top := heights[z * width + x]
@@ -173,7 +244,10 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 					_set_block(chunks, x, top + 1, z, int(definition.plant))
 				if _get_block(chunks, x, top + 1, z) == Blocks.AIR and _hash01(x, z, world_seed + 6527) < float(definition.stone_chance):
 					_set_block(chunks, x, top + 1, z, Blocks.LOOSE_STONE)
-	if version >= 4:
+	if round4:
+		_scatter_natural_resources(chunks, heights, width, depth, center_x, center_z, world_seed, water_columns)
+		_place_natural_starter_resources(chunks, heights, width, depth, world_seed)
+	elif version >= 4:
 		_place_deposits(chunks, heights, width, depth, world_seed)
 	now_us = Time.get_ticks_usec()
 	timings["vegetation_us"] = now_us - phase_us
@@ -182,7 +256,27 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	timings["chunks_x"] = chunks_x
 	timings["chunks_z"] = chunks_z
 	last_profile = timings
-	last_environment = {"seed": world_seed, "version": version, "width": width, "depth": depth, "biomes": biomes, "heights": heights, "water": water_columns.duplicate()}
+	var land_cells := 0
+	for z in range(depth):
+		for x in range(width):
+			if not water_columns.has(Vector2i(x, z)) and heights[z * width + x] > V8_SEA_LEVEL:
+				land_cells += 1
+	var environment_data := {
+		"seed": world_seed,
+		"version": version,
+		"width": width,
+		"depth": depth,
+		"biomes": biomes,
+		"heights": heights,
+		"water": water_columns.duplicate(),
+		"settings": v8.duplicate(true),
+		"palette": v8_palette.duplicate(),
+		"sea_level": V8_SEA_LEVEL,
+		"land_ratio": float(land_cells) / float(maxi(1, width * depth)),
+		"tree_count": int(timings.get("tree_count", 0)),
+	}
+	environment_data.merge(v8_water, true)
+	last_environment = environment_data
 
 	var spawn_x := width / 2
 	var spawn_z := depth / 2
@@ -479,6 +573,896 @@ static func _apply_shorelines(chunks: Dictionary, biomes: PackedByteArray, width
 				if _hash01(side.x + 5, side.y + 11, world_seed + 7723) < 0.35:
 					_set_block(chunks, side.x, y - 1, side.y, Blocks.SAND)
 
+## ---------------------------------------------------------------------------
+## Version 9: natural finite islands. Helper names retain their Round 1 `_v8_`
+## prefix so existing diagnostics and test scripts keep working.
+## ---------------------------------------------------------------------------
+
+static func _biome_index(id: String) -> int:
+	for index in range(Climate.DEFINITIONS.size()):
+		if String(Climate.DEFINITIONS[index].id) == id:
+			return index
+	return Climate.DEFINITIONS.size() - 1
+
+static func _v8_noise(world_seed: int, salt: int, frequency: float, octaves := 2) -> FastNoiseLite:
+	var field := FastNoiseLite.new()
+	field.seed = world_seed ^ salt
+	field.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	field.frequency = frequency
+	field.fractal_type = FastNoiseLite.FRACTAL_FBM
+	field.fractal_octaves = octaves
+	return field
+
+## Builds the version 9 heightmap, biome region map and island land weight.
+## The palette is chosen before any local placement, so regions are coherent
+## consequences of one world-level decision rather than per-column noise picks.
+static func _build_v8_heightmap(
+	world_seed: int,
+	width: int,
+	depth: int,
+	center_x: float,
+	center_z: float,
+	settings: Dictionary
+) -> Dictionary:
+	var heights := PackedInt32Array()
+	heights.resize(width * depth)
+	var biomes := PackedByteArray()
+	biomes.resize(width * depth)
+	var land_weights := PackedFloat32Array()
+	land_weights.resize(width * depth)
+
+	var palette: Array = GenSettings.choose_palette(settings, world_seed)
+	var primary := _biome_index(String(palette[0]))
+	var secondary := primary
+	if palette.size() > 1:
+		secondary = _biome_index(String(palette[1]))
+	var primary_def: Dictionary = Climate.DEFINITIONS[primary]
+	var secondary_def: Dictionary = Climate.DEFINITIONS[secondary]
+
+	# Each geographical layer has its own field and amplitude. The old generator
+	# mixed a 12-block, high-frequency relief term into the base height, so
+	# turning mountain coverage to zero still produced mountain-like oscillations.
+	var coast := _v8_noise(world_seed, 0x1f31, 0.022)
+	var warp := _v8_noise(world_seed, 0x2c47, 0.018)
+	var broad := _v8_noise(world_seed, 0x3d59, 0.014)
+	var fine := _v8_noise(world_seed, 0x4e6b, 0.048, 2)
+	var mountains := _v8_noise(world_seed, 0x5f7d, 0.018)
+	var region := _v8_noise(world_seed, 0x6983, 0.020)
+	var shelf := _v8_noise(world_seed, 0x7a91, 0.024)
+
+	# Island size (stored as land_coverage) sets the nominal radius. The border buffer is applied
+	# afterwards, so even the highest setting keeps open water around the map.
+	var coverage := clampf(float(settings["land_coverage"]), 0.0, 1.0)
+	# Fit the natural coastline inside the finite map. A radius beyond the map
+	# half-width made the ocean buffer clip the island, turning every shore into
+	# a straight terraced cliff. The cap keeps several cells of open water.
+	var radius_target := minf(0.86, sqrt(4.0 * coverage / PI))
+	var aspect := 0.97 + _hash01(world_seed + 11, 7, 19) * 0.06
+	var offset_x := (_hash01(world_seed + 23, 13, 23) - 0.5) * 0.12
+	var offset_z := (_hash01(world_seed + 31, 17, 29) - 0.5) * 0.12
+	var region_angle := _hash01(world_seed + 41, 19, 31) * TAU
+	var region_direction := Vector2(cos(region_angle), sin(region_angle))
+	var relief := clampf(float(settings["relief"]), 0.0, 1.0)
+	var mountain_coverage := clampf(float(settings["mountains"]), 0.0, 1.0)
+	var mountain_threshold := lerpf(0.78, 0.34, mountain_coverage)
+	var inland_base := float(V8_SEA_LEVEL) + 2.5
+
+	for z in range(depth):
+		for x in range(width):
+			var index := z * width + x
+			var nx := (float(x) - center_x) / (float(width) * 0.5) + offset_x
+			var nz := (float(z) - center_z) / (float(depth) * 0.5) + offset_z
+			var warped_x := nx + warp.get_noise_2d(x, z) * 0.14
+			var warped_z := nz + warp.get_noise_2d(x + 911, z - 733) * 0.14
+			var radial := sqrt(
+				(warped_x * aspect) * (warped_x * aspect)
+				+ (warped_z / aspect) * (warped_z / aspect)
+			)
+			var edge := radius_target + coast.get_noise_2d(x, z) * 0.06
+			# A broad land ramp gives the shore room to grade from seabed to beach
+			# to inland instead of stacking those steps into a coastal cliff.
+			var land := 1.0 - smoothstep(edge - 0.30, edge + 0.10, radial)
+			var border := mini(mini(x, width - 1 - x), mini(z, depth - 1 - z))
+			# The radius already leaves open water; this thin safety falloff only
+			# guarantees a border of ocean if a noisy bay reaches the map edge. It
+			# is deliberately shorter than the coastal ramp so it cannot flatten
+			# the shore into a square retaining wall.
+			if border < 2:
+				land = 0.0
+			else:
+				land *= smoothstep(2.0, 4.0, float(border))
+			land = clampf(land, 0.0, 1.0)
+			land_weights[index] = land
+			var spawn_distance := Vector2(float(x) - center_x, float(z) - center_z).length()
+
+			var secondary_amount := 0.0
+			if palette.size() > 1:
+				var axis := nx * region_direction.x + nz * region_direction.y
+				var warp_amount := region.get_noise_2d(x, z) * 0.40
+				secondary_amount = smoothstep(0.14, 0.40, axis + warp_amount)
+			var biome := secondary if secondary_amount > 0.5 else primary
+			biomes[index] = biome
+
+			var biome_offset := lerpf(
+				float(primary_def.height_offset), float(secondary_def.height_offset), secondary_amount
+			)
+			var biome_roughness := lerpf(
+				float(primary_def.roughness), float(secondary_def.roughness), secondary_amount
+			)
+			# Broad rolling relief: low frequency and bounded amplitude, so the
+			# relief slider controls hills rather than a hidden mountain range.
+			var inland := inland_base + broad.get_noise_2d(x, z) * relief * 14.0
+			# Small-scale variation stays under a block at balanced settings and
+			# biome blending only widens it slightly; it never stacks into peaks.
+			inland += fine.get_noise_2d(x, z) * (0.25 + relief * 1.1) * (0.85 + biome_roughness * 0.10)
+			inland += biome_offset * 1.2
+
+			# Mountains are an independent regional feature. Zero coverage adds
+			# nothing at all, and the spawn region is excluded by construction.
+			if mountain_coverage > 0.0:
+				var mountain_field := mountains.get_noise_2d(x, z) * 0.5 + 0.5
+				var mountain_amount := smoothstep(
+					mountain_threshold,
+					minf(1.0, mountain_threshold + 0.16),
+					mountain_field
+				)
+				# Reserve a broad low coastal apron even on Highland islands.
+				mountain_amount *= smoothstep(0.52, 0.78, land)
+				mountain_amount *= smoothstep(
+					V8_SPAWN_RADIUS + V8_SPAWN_BLEND * 0.5,
+					V8_SPAWN_RADIUS + V8_SPAWN_BLEND * 1.6,
+					spawn_distance
+				)
+				inland += mountain_amount * (11.0 + fine.get_noise_2d(x + 57, z + 91) * 1.5)
+
+			# Wide coastal shelf, narrow beach, then a gentle inland rise. The
+			# transition spans many columns so no terraced cliff forms at the sea.
+			var ocean_floor := float(V8_SEA_LEVEL) - 3.0 + shelf.get_noise_2d(x + 401, z - 377) * 0.8
+			var beach := float(V8_SEA_LEVEL) + 1.0 + coast.get_noise_2d(x + 77, z - 51) * 0.5
+			var height := lerpf(ocean_floor, beach, smoothstep(0.02, 0.28, land))
+			height = lerpf(height, inland, smoothstep(0.20, 0.92, land))
+			var spawn_blend := 1.0 - smoothstep(V8_SPAWN_RADIUS, V8_SPAWN_RADIUS + V8_SPAWN_BLEND, spawn_distance)
+			height = lerpf(height, float(V8_SEA_LEVEL + 3), spawn_blend)
+			heights[index] = clampi(roundi(height), 5, WorldConfig.WORLD_HEIGHT - 12)
+
+	_moderate_natural_slopes(heights, land_weights, width, depth, mountain_coverage)
+	return {
+		"heights": heights,
+		"biomes": biomes,
+		"land_weights": land_weights,
+		"palette": palette,
+	}
+
+## Deterministic slope moderation. A cell more than two blocks away from a
+## neighbour is nudged one step toward it; two passes remove the sharp terraces
+## left by the coastal ramp without flattening whole regions. Mountain settings
+## allow one extra block of local difference so landmarks keep their shape.
+static func _moderate_natural_slopes(
+	heights: PackedInt32Array,
+	land_weights: PackedFloat32Array,
+	width: int,
+	depth: int,
+	mountain_coverage: float
+) -> void:
+	# Ordinary islands stay walkable without jumping, including beaches. Highland
+	# keeps genuine one-block-more steps so its rocky slopes retain their shape.
+	var limit := 2 if mountain_coverage > 0.0 else 1
+	var spawn_center := Vector2(float(width) * 0.5, float(depth) * 0.5)
+	var deltas := PackedInt32Array()
+	deltas.resize(heights.size())
+	for _pass in range(2):
+		deltas.fill(0)
+		for z in range(1, depth - 1):
+			for x in range(1, width - 1):
+				var index := z * width + x
+				if land_weights[index] < 0.20:
+					continue
+				if Vector2(float(x) - spawn_center.x, float(z) - spawn_center.y).length() < V8_SPAWN_RADIUS:
+					continue
+				var current := heights[index]
+				var delta := 0
+				for dir: Vector2i in DIRS_4:
+					var side := index + dir.y * width + dir.x
+					var difference := current - heights[side]
+					if difference > limit and delta > -1:
+						delta = -1
+					elif difference < -limit and delta < 1:
+						delta = 1
+				deltas[index] = delta
+		for index in range(heights.size()):
+			if deltas[index] == 0:
+				continue
+			heights[index] = clampi(
+				heights[index] + deltas[index],
+				V8_SEA_LEVEL - 3,
+				WorldConfig.WORLD_HEIGHT - 12
+			)
+
+## Fills the surrounding ocean, then one deliberate inland water feature set.
+static func _place_v8_water(
+	chunks: Dictionary,
+	heights: PackedInt32Array,
+	biomes: PackedByteArray,
+	land_weights: PackedFloat32Array,
+	width: int,
+	depth: int,
+	center_x: float,
+	center_z: float,
+	world_seed: int,
+	settings: Dictionary,
+	water: Dictionary
+) -> Dictionary:
+	for z in range(depth):
+		for x in range(width):
+			var index := z * width + x
+			var top := heights[index]
+			if top > V8_SEA_LEVEL:
+				continue
+			var definition: Dictionary = Climate.DEFINITIONS[biomes[index]]
+			_set_block(chunks, x, top, z, int(definition.shore))
+			for y in range(top + 1, V8_SEA_LEVEL + 1):
+				_set_block(chunks, x, y, z, Blocks.SPRING)
+			water[Vector2i(x, z)] = V8_SEA_LEVEL
+
+	var river := {}
+	var lake := {}
+	var feature := String(settings["water"])
+	if feature in ["river", "mixed"]:
+		river = _v8_river(
+			chunks, heights, biomes, land_weights, width, depth,
+			center_x, center_z, world_seed, water
+		)
+	if feature in ["lake", "mixed"]:
+		lake = _v8_lake(
+			chunks, heights, biomes, land_weights, width, depth,
+			center_x, center_z, world_seed, water
+		)
+	# Bank grading can leave a surface block directly above a carved channel.
+	# That caps the water with sand and renders the feature as a dry trench, so
+	# every inland water column is opened to the sky before vegetation is placed.
+	for cell: Vector2i in water:
+		var surface := int(water[cell])
+		for y in range(surface + 1, surface + 5):
+			var above := _get_block(chunks, cell.x, y, cell.y)
+			if Blocks.is_solid(above) and not Blocks.is_water(above):
+				_set_block(chunks, cell.x, y, cell.y, Blocks.AIR)
+	return {
+		"river_cells": river.size(),
+		"lake_cells": lake.size(),
+		"river": river,
+		"lake": lake,
+	}
+
+## A narrow meandering river from a seeded inland source to a genuine coast
+## outlet. Its surface only ever descends toward sea level, so water never has
+## to be held up by an artificial wall.
+static func _v8_river(
+	chunks: Dictionary,
+	heights: PackedInt32Array,
+	biomes: PackedByteArray,
+	land_weights: PackedFloat32Array,
+	width: int,
+	depth: int,
+	center_x: float,
+	center_z: float,
+	world_seed: int,
+	water: Dictionary
+) -> Dictionary:
+	var spawn := Vector2i(width / 2, depth / 2)
+	for attempt in range(8):
+		var angle := TAU * _hash01(world_seed + attempt * 37, 43, 101)
+		var direction := Vector2(cos(angle), sin(angle))
+		var outlet := _v8_coast_outlet(land_weights, heights, width, depth, center_x, center_z, direction)
+		if outlet.x < 0:
+			continue
+		var source := _v8_river_source(
+			land_weights, heights, width, depth, center_x, center_z, direction, world_seed, attempt
+		)
+		if source.x < 0:
+			continue
+		var path := _v8_river_path(source, outlet, spawn, world_seed, attempt)
+		if path.size() < 6:
+			continue
+		var too_close := false
+		for cell: Vector2i in path:
+			if Vector2(float(cell.x) - float(spawn.x), float(cell.y) - float(spawn.y)).length() < V8_SPAWN_RADIUS + 3.0:
+				too_close = true
+				break
+		if too_close:
+			continue
+		return _v8_carve_river(chunks, heights, biomes, width, depth, path, world_seed, water)
+	return {}
+
+static func _v8_coast_outlet(
+	land_weights: PackedFloat32Array,
+	heights: PackedInt32Array,
+	width: int,
+	depth: int,
+	center_x: float,
+	center_z: float,
+	direction: Vector2
+) -> Vector2i:
+	var last_land := Vector2i(-1, -1)
+	var max_steps := maxi(width, depth)
+	for step in range(max_steps):
+		var point := Vector2(center_x, center_z) + direction * float(step)
+		var x := roundi(point.x)
+		var z := roundi(point.y)
+		if x < 1 or z < 1 or x >= width - 1 or z >= depth - 1:
+			break
+		if land_weights[z * width + x] >= 0.18:
+			last_land = Vector2i(x, z)
+		elif last_land.x >= 0 and heights[z * width + x] <= V8_SEA_LEVEL + 1:
+			return Vector2i(x, z)
+	return last_land
+
+static func _v8_river_source(
+	land_weights: PackedFloat32Array,
+	heights: PackedInt32Array,
+	width: int,
+	depth: int,
+	center_x: float,
+	center_z: float,
+	direction: Vector2,
+	world_seed: int,
+	attempt: int
+) -> Vector2i:
+	var perpendicular := Vector2(-direction.y, direction.x)
+	var base := Vector2(center_x, center_z) - direction * (float(mini(width, depth)) * 0.18)
+	var side := 1.0 if _hash01(world_seed + attempt * 53, 47, 107) >= 0.5 else -1.0
+	base += perpendicular * side * float(mini(width, depth)) * 0.12
+	var best := Vector2i(-1, -1)
+	var best_score := -1.0
+	for dz in range(-7, 8):
+		for dx in range(-7, 8):
+			var x := clampi(roundi(base.x) + dx, 4, width - 5)
+			var z := clampi(roundi(base.y) + dz, 4, depth - 5)
+			var index := z * width + x
+			if land_weights[index] < 0.55 or heights[index] <= V8_SEA_LEVEL + 2:
+				continue
+			var score := land_weights[index] + heights[index] * 0.01 - Vector2(dx, dz).length() * 0.02
+			if score > best_score:
+				best_score = score
+				best = Vector2i(x, z)
+	return best
+
+static func _v8_river_path(
+	source: Vector2i,
+	outlet: Vector2i,
+	spawn: Vector2i,
+	world_seed: int,
+	attempt: int
+) -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	var delta := Vector2(outlet - source)
+	var length := maxf(delta.length(), 1.0)
+	var steps := maxi(10, roundi(length * 1.5))
+	var perpendicular := Vector2(-delta.y, delta.x).normalized()
+	var phase := _hash01(world_seed + attempt * 59, 61, 113) * TAU
+	var amplitude := clampf(length * 0.09, 2.0, 7.0)
+	# The control point bows the course away from the village plateau instead of
+	# cutting straight through it. Without this every candidate was rejected by
+	# the spawn-safety check and no river generated at all.
+	var midpoint := Vector2(source).lerp(Vector2(outlet), 0.5)
+	var side := 1.0 if (midpoint - Vector2(spawn)).dot(perpendicular) >= 0.0 else -1.0
+	var control := midpoint + perpendicular * side * maxf(18.0, length * 0.80)
+	var previous := source
+	for step in range(steps + 1):
+		var t := float(step) / float(steps)
+		var point := (Vector2(source) * (1.0 - t) * (1.0 - t)
+			+ control * 2.0 * (1.0 - t) * t
+			+ Vector2(outlet) * t * t)
+		point += perpendicular * sin(t * PI * 2.6 + phase) * amplitude * sin(t * PI)
+		var cell := Vector2i(roundi(point.x), roundi(point.y))
+		_append_v8_line(cells, previous, cell)
+		previous = cell
+	return cells
+
+static func _append_v8_line(cells: Array[Vector2i], from: Vector2i, to: Vector2i) -> void:
+	var delta := to - from
+	var steps := maxi(absi(delta.x), absi(delta.y))
+	if steps == 0:
+		if cells.is_empty() or cells[cells.size() - 1] != to:
+			cells.append(to)
+		return
+	for step in range(1, steps + 1):
+		var point := Vector2(from).lerp(Vector2(to), float(step) / float(steps))
+		cells.append(Vector2i(roundi(point.x), roundi(point.y)))
+
+static func _v8_carve_river(
+	chunks: Dictionary,
+	heights: PackedInt32Array,
+	biomes: PackedByteArray,
+	width: int,
+	depth: int,
+	path: Array[Vector2i],
+	world_seed: int,
+	water: Dictionary
+) -> Dictionary:
+	var carved := {}
+	var start_surface := mini(SPAWN_LEVEL, heights[path[0].y * width + path[0].x] - 1)
+	start_surface = maxi(start_surface, V8_SEA_LEVEL + 1)
+	var surface := start_surface
+	var surfaces: Array[int] = []
+	for step in range(path.size()):
+		var t := float(step) / float(maxi(1, path.size() - 1))
+		var terrain_cap := heights[path[step].y * width + path[step].x] - 1
+		surface = mini(surface, mini(roundi(lerpf(start_surface, V8_SEA_LEVEL, t)), terrain_cap))
+		surface = maxi(surface, V8_SEA_LEVEL)
+		surfaces.append(surface)
+		for dz in range(-1, 2):
+			for dx in range(-1, 2):
+				if absi(dx) + absi(dz) > 1:
+					continue
+				var cell := path[step] + Vector2i(dx, dz)
+				if _v8_carve_channel(chunks, heights, biomes, width, depth, cell, surface, water):
+					carved[cell] = surface
+	# Grade banks over three cells, limiting the rise to one block per cell.
+	for step in range(path.size()):
+		var center := path[step]
+		var center_surface: int = surfaces[step]
+		for dz in range(-3, 4):
+			for dx in range(-3, 4):
+				var distance := maxi(absi(dx), absi(dz))
+				if distance == 0:
+					continue
+				var cell := center + Vector2i(dx, dz)
+				if cell.x < 1 or cell.y < 1 or cell.x >= width - 1 or cell.y >= depth - 1:
+					continue
+				var spawn_center := Vector2i(width / 2, depth / 2)
+				if Vector2(float(cell.x) - float(spawn_center.x), float(cell.y) - float(spawn_center.y)).length() < V8_SPAWN_RADIUS + 2.0:
+					continue
+				if water.has(cell):
+					continue
+				var index := cell.y * width + cell.x
+				var bank := center_surface + distance
+				if heights[index] <= bank:
+					continue
+				var definition: Dictionary = Climate.DEFINITIONS[biomes[index]]
+				for y in range(bank + 1, heights[index] + 1):
+					_set_block(chunks, cell.x, y, cell.y, Blocks.AIR)
+				_set_block(chunks, cell.x, bank, cell.y, int(definition.surface))
+				heights[index] = bank
+	return carved
+
+static func _v8_lake(
+	chunks: Dictionary,
+	heights: PackedInt32Array,
+	biomes: PackedByteArray,
+	land_weights: PackedFloat32Array,
+	width: int,
+	depth: int,
+	center_x: float,
+	center_z: float,
+	world_seed: int,
+	water: Dictionary
+) -> Dictionary:
+	var best := Vector2i(-1, -1)
+	var best_score := -9999.0
+	for z in range(8, depth - 8, 3):
+		for x in range(8, width - 8, 3):
+			var index := z * width + x
+			if land_weights[index] < 0.42 or heights[index] <= V8_SEA_LEVEL + 2:
+				continue
+			var distance := Vector2(float(x) - center_x, float(z) - center_z).length()
+			if distance < V8_SPAWN_RADIUS + 6.0:
+				continue
+			var slope := 0
+			for dir: Vector2i in DIRS_4:
+				slope = maxi(slope, absi(heights[(z + dir.y) * width + x + dir.x] - heights[index]))
+			var score := float(heights[index]) * 0.2 - float(slope) + _hash01(x, z, world_seed + 701) * 1.5
+			if score > best_score:
+				best_score = score
+				best = Vector2i(x, z)
+	if best.x < 0:
+		return {}
+
+	var radius := 4 + int(_hash01(best.x, best.y, world_seed + 709) * 3.0)
+	var surface := clampi(heights[best.y * width + best.x] - 1, V8_SEA_LEVEL + 1, V8_SEA_LEVEL + 8)
+	var carved := {}
+	for dz in range(-radius, radius + 1):
+		for dx in range(-radius, radius + 1):
+			if dx * dx + dz * dz > radius * radius:
+				continue
+			var cell := best + Vector2i(dx, dz)
+			if _v8_carve_channel(chunks, heights, biomes, width, depth, cell, surface, water):
+				carved[cell] = surface
+	if carved.size() < 3:
+		return {}
+
+	# A short graded bank, never a vertical retaining wall: the first ring sits
+	# one block above the water and the outer ring returns to the local ground.
+	for dz in range(-radius - 2, radius + 3):
+		for dx in range(-radius - 2, radius + 3):
+			var distance_sq := dx * dx + dz * dz
+			if distance_sq <= radius * radius or distance_sq > (radius + 2) * (radius + 2):
+				continue
+			var cell := best + Vector2i(dx, dz)
+			if cell.x < 0 or cell.y < 0 or cell.x >= width or cell.y >= depth:
+				continue
+			if water.has(cell):
+				continue
+			var index := cell.y * width + cell.x
+			var target := surface + (1 if distance_sq <= (radius + 1) * (radius + 1) else 0)
+			if heights[index] >= target:
+				continue
+			var definition: Dictionary = Climate.DEFINITIONS[biomes[index]]
+			for y in range(heights[index] + 1, target + 1):
+				_set_block(chunks, cell.x, y, cell.y, int(definition.shore))
+			heights[index] = target
+	return carved
+
+static func _v8_carve_channel(
+	chunks: Dictionary,
+	heights: PackedInt32Array,
+	biomes: PackedByteArray,
+	width: int,
+	depth: int,
+	cell: Vector2i,
+	surface: int,
+	water: Dictionary
+) -> bool:
+	if cell.x < 1 or cell.y < 1 or cell.x >= width - 1 or cell.y >= depth - 1:
+		return false
+	var center := Vector2i(width / 2, depth / 2)
+	if Vector2(float(cell.x) - float(center.x), float(cell.y) - float(center.y)).length() < V8_SPAWN_RADIUS + 3.0:
+		return false
+	var index := cell.y * width + cell.x
+	var top := heights[index]
+	# One block of water above the bed keeps inland channels shallow and
+	# crossable; the bank then rises one block per cell instead of forming a
+	# two-block retaining wall.
+	var bed := maxi(3, surface - 1)
+	var previous_surface := int(water.get(cell, surface))
+	var definition: Dictionary = Climate.DEFINITIONS[biomes[index]]
+	# The same cell can be carved twice as the river descends. Clear up to the
+	# previous surface as well, or the first pass leaves a water block hanging
+	# above the lower channel that now occupies the cell.
+	for y in range(bed + 1, maxi(maxi(top, surface), previous_surface) + 2):
+		_set_block(chunks, cell.x, y, cell.y, Blocks.AIR)
+	_set_block(chunks, cell.x, bed, cell.y, int(definition.shore))
+	for y in range(bed + 1, surface + 1):
+		_set_block(chunks, cell.x, y, cell.y, Blocks.SPRING)
+	heights[index] = bed
+	water[cell] = surface
+	return true
+
+## Surface policy for version 8: beaches follow shore conditions, low snowy
+## ground is not snow, and steep slopes expose stone. Elevation alone never
+## creates a climate biome; the palette decides that before height sampling.
+static func _apply_v8_surfaces(
+	chunks: Dictionary,
+	heights: PackedInt32Array,
+	biomes: PackedByteArray,
+	land_weights: PackedFloat32Array,
+	width: int,
+	depth: int,
+	world_seed: int,
+	water: Dictionary,
+	palette: Array,
+	settings: Dictionary
+) -> void:
+	var tropical_shore := (
+		float(settings.get("forest", 0.0)) >= 0.45
+		and float(settings.get("vegetation", 0.0)) >= 0.38
+		and not (settings.get("allowed_biomes", []) as Array).has("snowy_highlands")
+	)
+	var shore_reach := 3 if tropical_shore else 2
+	for z in range(depth):
+		for x in range(width):
+			var index := z * width + x
+			var cell := Vector2i(x, z)
+			if water.has(cell):
+				continue
+			var top := heights[index]
+			if top < 0:
+				continue
+			var definition: Dictionary = Climate.DEFINITIONS[biomes[index]]
+			var slope := 0
+			for dir: Vector2i in DIRS_4:
+				var nx := clampi(x + dir.x, 0, width - 1)
+				var nz := clampi(z + dir.y, 0, depth - 1)
+				slope = maxi(slope, absi(top - heights[nz * width + nx]))
+			var near_water := false
+			for dz in range(-shore_reach, shore_reach + 1):
+				for dx in range(-shore_reach, shore_reach + 1):
+					if water.has(Vector2i(x + dx, z + dz)):
+						near_water = true
+						break
+				if near_water:
+					break
+			var surface_block := int(definition.surface)
+			if near_water and top <= V8_SEA_LEVEL + 3:
+				surface_block = int(definition.shore)
+			if String(definition.id) == "snowy_highlands":
+				# Snow is a climate+elevation decision. Automatic palettes never
+				# contain highlands, so a tall temperate hill cannot turn white.
+				if top >= V8_SEA_LEVEL + 6:
+					surface_block = Blocks.SNOW
+				else:
+					surface_block = Blocks.STONE if slope >= 3 else Blocks.GRASS
+			elif slope >= 4 and top > V8_SEA_LEVEL + 2:
+				surface_block = Blocks.STONE
+			if surface_block >= 0:
+				_set_block(chunks, x, top, z, surface_block)
+
+## Clustered woodland with broad clearings, plus one localized ground-cover pass.
+## A single roll selects the decoration so independent scatter passes cannot
+## accidentally stack density.
+static func _scatter_v8_vegetation(
+	chunks: Dictionary,
+	heights: PackedInt32Array,
+	biomes: PackedByteArray,
+	width: int,
+	depth: int,
+	center_x: float,
+	center_z: float,
+	world_seed: int,
+	settings: Dictionary,
+	water: Dictionary,
+	round4 := true
+) -> void:
+	var vegetation := clampf(float(settings["vegetation"]), 0.0, 1.0)
+	if vegetation <= 0.0:
+		return
+	var patch_noise := _v8_noise(world_seed, 0x71b3, 0.075)
+	var meadow_noise := _v8_noise(world_seed, 0x71b4, 0.038)
+	var flower_noise := _v8_noise(world_seed, 0x82c7, 0.095)
+	var crop_noise := _v8_noise(world_seed, 0x82d1, 0.052)
+	var stone_noise := _v8_noise(world_seed, 0x93d9, 0.065)
+	for z in range(1, depth - 1):
+		for x in range(1, width - 1):
+			if Vector2(float(x) - center_x, float(z) - center_z).length() <= SPAWN_CLEAR_RADIUS:
+				continue
+			var cell := Vector2i(x, z)
+			if water.has(cell):
+				continue
+			var top := heights[z * width + x]
+			var y := top + 1
+			if y + 1 >= WorldConfig.WORLD_HEIGHT:
+				continue
+			var ground := _get_block(chunks, x, top, z)
+			if ground not in [Blocks.GRASS, Blocks.MUD]:
+				continue
+			if _get_block(chunks, x, y, z) != Blocks.AIR:
+				continue
+			var slope := 0
+			for dir: Vector2i in DIRS_4:
+				slope = maxi(slope, absi(top - heights[(z + dir.y) * width + x + dir.x]))
+			var definition: Dictionary = Climate.DEFINITIONS[biomes[z * width + x]]
+			var factor := 0.8
+			match String(definition.id):
+				"temperate_forest": factor = 1.0
+				"wetlands": factor = 1.25
+				"desert": factor = 0.08
+				"snowy_highlands": factor = 0.28
+			var patch := clampf(0.5 + patch_noise.get_noise_2d(x, z) * 0.5, 0.0, 1.0)
+			# A separate low-frequency field leaves whole meadows empty instead
+			# of dusting every grass column with an object.
+			if meadow_noise.get_noise_2d(x, z) > 0.22:
+				continue
+			var density := vegetation * (0.10 + patch * 0.55) * factor * 0.26
+			var roll := _hash01(x + 3, z + 9, world_seed + 181)
+			if not round4:
+				# Version 9 keeps the original Round 3 plant vocabulary at the
+				# same deterministic positions and rolls. New IDs never appear in
+				# an old save's regenerated chunks.
+				if roll < density * 0.11 and patch > 0.55:
+					_set_block(chunks, x, y, z, Blocks.BUSH)
+				elif roll < density * 0.38 and flower_noise.get_noise_2d(x, z) > 0.05:
+					var old_pick := _hash01(x + 5, z + 11, world_seed + 191)
+					if old_pick < 0.4:
+						_set_block(chunks, x, y, z, Blocks.FLOWER_RED)
+					elif old_pick < 0.75:
+						_set_block(chunks, x, y, z, Blocks.FLOWER_YELLOW)
+					else:
+						_set_block(chunks, x, y, z, Blocks.FLOWER_BLUE)
+				elif roll < density:
+					_set_block(chunks, x, y, z, Blocks.TALL_GRASS)
+			elif roll < density * 0.055 and patch > 0.62 and String(definition.id) == "temperate_forest":
+				_set_block(chunks, x, y, z, Blocks.BERRY_BUSH)
+			elif roll < density * 0.11 and patch > 0.55:
+				_set_block(chunks, x, y, z, Blocks.DECOR_SHRUB)
+			elif roll < density * 0.18 and crop_noise.get_noise_2d(x, z) > 0.18:
+				var habitat := String(definition.id)
+				var crop_pick := _hash01(x + 37, z + 43, world_seed + 197)
+				if habitat == "plains" and crop_pick < 0.48:
+					_set_block(chunks, x, y, z, Blocks.WILD_CARROT)
+				elif habitat in ["plains", "temperate_forest"] and crop_pick < 0.78:
+					_set_block(chunks, x, y, z, Blocks.WILD_POTATO)
+				elif habitat != "snowy_highlands":
+					_set_block(chunks, x, y, z, Blocks.WILD_TOMATO)
+			elif roll < density * 0.38:
+				var flower_patch := flower_noise.get_noise_2d(x, z)
+				if flower_patch > 0.05:
+					var pick := _hash01(x + 5, z + 11, world_seed + 191)
+					if pick < 0.4:
+						_set_block(chunks, x, y, z, Blocks.FLOWER_RED)
+					elif pick < 0.75:
+						_set_block(chunks, x, y, z, Blocks.FLOWER_YELLOW)
+					else:
+						_set_block(chunks, x, y, z, Blocks.FLOWER_BLUE)
+				else:
+					_set_block(chunks, x, y, z, Blocks.SHORT_GRASS)
+			elif roll < density:
+				_set_block(chunks, x, y, z, Blocks.TALL_GRASS if patch > 0.58 else Blocks.SHORT_GRASS)
+			# Stone concentrates on broken ground in a few local seams rather
+			# than appearing at a low uniform chance everywhere.
+			if slope >= 2 and stone_noise.get_noise_2d(x, z) > 0.15:
+				if _hash01(x + 17, z + 23, world_seed + 193) < 0.12:
+					if _get_block(chunks, x, y, z) == Blocks.AIR:
+						_set_block(chunks, x, y, z, Blocks.LOOSE_STONE)
+
+## Natural-world woodland: low-frequency forest field, separate clearing field and a
+## small guaranteed starter grove. Density zero produces no trees at all.
+static func _plant_trees_v8(
+	chunks: Dictionary,
+	heights: PackedInt32Array,
+	biomes: PackedByteArray,
+	width: int,
+	depth: int,
+	center_x: float,
+	center_z: float,
+	world_seed: int,
+	settings: Dictionary,
+	water: Dictionary,
+	round4 := true
+) -> Dictionary:
+	var planted: Array[Vector2i] = []
+	var volumes: Array[AABB] = []
+	var plant_started := Time.get_ticks_usec()
+	var forest := clampf(float(settings["forest"]), 0.0, 1.0)
+	if forest > 0.0:
+		var forest_noise := _v8_noise(world_seed, 0xa1e5, 0.032)
+		var clearing_noise := _v8_noise(world_seed, 0xb2f7, 0.055)
+		var wooded_threshold := lerpf(0.28, -0.35, forest)
+		for z in range(MIN_TREE_MARGIN, depth - MIN_TREE_MARGIN):
+			for x in range(MIN_TREE_MARGIN, width - MIN_TREE_MARGIN):
+				var cell := Vector2i(x, z)
+				if water.has(cell):
+					continue
+				if Vector2(float(x) - center_x, float(z) - center_z).length() < SPAWN_CLEAR_RADIUS:
+					continue
+				if clearing_noise.get_noise_2d(x, z) > 0.24:
+					continue
+				var wooded := forest_noise.get_noise_2d(x, z) > wooded_threshold
+				var chance := lerpf(0.010, 0.22, forest) * (1.70 if wooded else 0.14)
+				var definition: Dictionary = Climate.DEFINITIONS[biomes[z * width + x]]
+				match String(definition.id):
+					"temperate_forest": chance *= 1.30
+					"plains": chance *= 0.72
+					"wetlands": chance *= 0.60
+					"desert": chance *= 0.02
+					"snowy_highlands": chance *= 0.32
+				if _hash01(x, z, world_seed + 211) > chance:
+					continue
+				if _too_close(planted, x, z):
+					continue
+				if not _gentle_site(heights, width, depth, x, z):
+					continue
+				var base_y: int = heights[z * width + x]
+				if _get_block(chunks, x, base_y, z) not in [Blocks.GRASS, Blocks.MUD, Blocks.SNOW]:
+					continue
+				if _get_block(chunks, x, base_y + 1, z) != Blocks.AIR:
+					continue
+				var variant := int(_hash01(x + 101, z + 211, world_seed) * 3.0)
+				if String(definition.id) == "snowy_highlands" or bool(definition.conifer):
+					variant = TREE_TALL
+				elif variant == TREE_TALL:
+					variant = TREE_OAK
+				var trunk_height := 4 + int(_hash01(x + 17, z + 31, world_seed) * 3.0)
+				if variant == TREE_TALL:
+					trunk_height += 2
+				elif variant == TREE_BUSHY:
+					trunk_height = maxi(3, trunk_height - 1)
+				if base_y + trunk_height + 5 >= WorldConfig.WORLD_HEIGHT:
+					continue
+				_place_tree(chunks, x, base_y, z, trunk_height, variant, round4)
+				planted.append(cell)
+				volumes.append(_tree_volume(x, base_y, z, trunk_height))
+
+		# A few walkable starting logs, placed outside the clear plateau rather
+		# than filling the meadow with objects.
+		if planted.size() < 8:
+			_plant_v8_starter_grove(
+				chunks, heights, biomes, width, depth, center_x, center_z,
+				world_seed, water, planted, volumes, round4
+			)
+
+	var plant_us := Time.get_ticks_usec() - plant_started
+	var seal_started := Time.get_ticks_usec()
+	_seal_canopies(chunks, volumes)
+	return {
+		"planted": planted.size(),
+		"plant_us": plant_us,
+		"seal_us": Time.get_ticks_usec() - seal_started,
+	}
+
+static func _plant_v8_starter_grove(
+	chunks: Dictionary,
+	heights: PackedInt32Array,
+	biomes: PackedByteArray,
+	width: int,
+	depth: int,
+	center_x: float,
+	center_z: float,
+	world_seed: int,
+	water: Dictionary,
+	planted: Array[Vector2i],
+	volumes: Array[AABB],
+	round4 := true
+) -> void:
+	for attempt in range(3):
+		var best := Vector2i(-1, -1)
+		var best_score := -1.0
+		for z in range(maxi(1, int(center_z) - 18), mini(depth - 1, int(center_z) + 19)):
+			for x in range(maxi(1, int(center_x) - 18), mini(width - 1, int(center_x) + 19)):
+				var distance := Vector2(float(x) - center_x, float(z) - center_z).length()
+				if distance < 10.0 or distance > 18.0:
+					continue
+				var cell := Vector2i(x, z)
+				if water.has(cell) or _too_close(planted, x, z):
+					continue
+				if not _gentle_site(heights, width, depth, x, z):
+					continue
+				var base_y: int = heights[z * width + x]
+				if _get_block(chunks, x, base_y, z) not in [Blocks.GRASS, Blocks.MUD, Blocks.SNOW]:
+					continue
+				if _get_block(chunks, x, base_y + 1, z) != Blocks.AIR:
+					continue
+				var score := _hash01(x, z, world_seed + 900 + attempt * 13)
+				if score > best_score:
+					best_score = score
+					best = cell
+		if best.x < 0:
+			return
+		var base_y: int = heights[best.y * width + best.x]
+		_place_tree(chunks, best.x, base_y, best.y, 5, TREE_OAK, round4)
+		planted.append(best)
+		volumes.append(_tree_volume(best.x, base_y, best.y, 5))
+
+## Sparse deterministic coastal groups. Preset settings provide identity
+## without adding another serialized field: tropical values produce the most,
+## high mountains suppress palms, and arid islands keep only water-edge palms.
+static func _plant_palms_v8(
+	chunks: Dictionary, heights: PackedInt32Array, width: int, depth: int,
+	center_x: float, center_z: float, world_seed: int, settings: Dictionary,
+	water: Dictionary
+) -> int:
+	var mountains := float(settings["mountains"])
+	if mountains > 0.30 or float(settings["forest"]) <= 0.0:
+		return 0
+	var tropical := float(settings["forest"]) >= 0.45 and float(settings["vegetation"]) >= 0.36
+	var arid := float(settings["vegetation"]) <= 0.10
+	var chance := 0.040 if tropical else (0.005 if arid else 0.008)
+	var placed: Array[Vector2i] = []
+	for z in range(3, depth - 3):
+		for x in range(3, width - 3):
+			var cell := Vector2i(x, z)
+			if Vector2(x - center_x, z - center_z).length() < SPAWN_CLEAR_RADIUS + 2.0:
+				continue
+			var top := heights[z * width + x]
+			var ground := _get_block(chunks, x, top, z)
+			if ground not in [Blocks.SAND, Blocks.GRASS]:
+				continue
+			var near_water := false
+			for dz in range(-3, 4):
+				for dx in range(-3, 4):
+					if water.has(cell + Vector2i(dx, dz)):
+						near_water = true
+			if not near_water or _hash01(x, z, world_seed + 1601) > chance:
+				continue
+			if _too_close(placed, x, z) or not _gentle_site(heights, width, depth, x, z):
+				continue
+			if _get_block(chunks, x, top + 1, z) != Blocks.AIR:
+				continue
+			var height := 6 + int(_hash01(x + 17, z + 23, world_seed + 1603) * 3.0)
+			_set_block(chunks, x, top + 1, z, Blocks.NATURAL_PALM)
+			for level in range(1, height):
+				_set_block(chunks, x, top + 1 + level, z, Blocks.NATURAL_TRUNK)
+			placed.append(cell)
+	return placed.size()
+
 ## Highest ground block, ignoring canopies and decorative plants.
 static func _surface_y(chunks: Dictionary, x: int, z: int) -> int:
 	for y in range(WorldConfig.WORLD_HEIGHT - 1, -1, -1):
@@ -508,6 +1492,101 @@ static func _place_deposits(chunks: Dictionary, heights: PackedInt32Array, width
 			var y := heights[z * width + x] + 1
 			if _get_block(chunks, x, y, z) == Blocks.STONE and _get_block(chunks, x, y + 1, z) == Blocks.AIR and _hash01(x, z, seed + 89) < 0.3:
 				_set_block(chunks, x, y + 1, z, Blocks.LOOSE_STONE)
+
+## A small, reachable stone seam beside the spawn meadow. Other stone is left to
+## slopes and explicit settings, so the starter patch is the only guaranteed one.
+static func _place_natural_starter_resources(
+	chunks: Dictionary,
+	heights: PackedInt32Array,
+	width: int,
+	depth: int,
+	seed: int
+) -> void:
+	var center := Vector2i(width / 2, depth / 2)
+	var best := Vector2i(-1, -1)
+	var best_score := -1.0
+	for z in range(center.y - 9, center.y + 10):
+		for x in range(center.x - 9, center.x + 10):
+			if x < 1 or z < 1 or x >= width - 1 or z >= depth - 1:
+				continue
+			var distance := Vector2(float(x) - float(center.x), float(z) - float(center.y)).length()
+			if distance < 5.0 or distance > 9.0:
+				continue
+			var y := heights[z * width + x]
+			if _get_block(chunks, x, y, z) != Blocks.GRASS:
+				continue
+			if _get_block(chunks, x, y + 1, z) != Blocks.AIR:
+				continue
+			var score := _hash01(x, z, seed + 1331)
+			if score > best_score:
+				best_score = score
+				best = Vector2i(x, z)
+	if best.x < 0:
+		return
+	var seam_y := heights[best.y * width + best.x]
+	# Exposed surface stone can be harvested without a tool; leave the air above
+	# it clear so navigation and the reachability checks see a standing spot.
+	_set_block(chunks, best.x, seam_y, best.y, Blocks.STONE)
+	var placed_loose := false
+	for dir: Vector2i in DIRS_4:
+		var side := best + dir
+		var side_y := heights[side.y * width + side.x]
+		if _get_block(chunks, side.x, side_y, side.y) != Blocks.GRASS:
+			continue
+		if _get_block(chunks, side.x, side_y + 1, side.y) != Blocks.AIR:
+			continue
+		_set_block(chunks, side.x, side_y + 1, side.y, Blocks.LOOSE_STONE)
+		placed_loose = true
+		break
+	if not placed_loose:
+		_set_block(chunks, best.x, seam_y + 1, best.y, Blocks.LOOSE_STONE)
+
+## Essential loose stone is independent from decorative vegetation density.
+## Widely spaced candidates form occasional low outcrops without filling open
+## meadows or relying on steep slopes that gentle islands rarely contain.
+static func _scatter_natural_resources(
+	chunks: Dictionary,
+	heights: PackedInt32Array,
+	width: int,
+	depth: int,
+	center_x: float,
+	center_z: float,
+	seed: int,
+	water: Dictionary
+) -> void:
+	var candidates: Array[Dictionary] = []
+	for z in range(2, depth - 2):
+		for x in range(2, width - 2):
+			var cell := Vector2i(x, z)
+			if water.has(cell):
+				continue
+			if Vector2(float(x) - center_x, float(z) - center_z).length() < 11.0:
+				continue
+			var top := heights[z * width + x]
+			if _get_block(chunks, x, top, z) not in [Blocks.GRASS, Blocks.SAND, Blocks.STONE, Blocks.GRAVEL]:
+				continue
+			if _get_block(chunks, x, top + 1, z) != Blocks.AIR:
+				continue
+			candidates.append({"cell": cell, "score": _hash01(x + 41, z + 67, seed + 2027)})
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.score) > float(b.score))
+	var target := clampi(roundi(float(width * depth) / 420.0), 8, 24)
+	var chosen: Array[Vector2i] = []
+	for candidate: Dictionary in candidates:
+		var cell: Vector2i = candidate.cell
+		var separated := true
+		for existing: Vector2i in chosen:
+			if Vector2(cell - existing).length_squared() < 25.0:
+				separated = false
+				break
+		if not separated:
+			continue
+		var top := heights[cell.y * width + cell.x]
+		if chosen.size() % 3 == 0:
+			_set_block(chunks, cell.x, top, cell.y, Blocks.STONE)
+		_set_block(chunks, cell.x, top + 1, cell.y, Blocks.LOOSE_STONE)
+		chosen.append(cell)
+		if chosen.size() >= target:
+			break
 
 ## Seeded shallow basins. Candidate centers are spaced widely enough to avoid
 ## puddles; each bowl is carved below its surrounding terrain and receives a
@@ -761,6 +1840,12 @@ static func _place_tree(
 	variant: int,
 	safe_branches := false
 ) -> void:
+	if safe_branches:
+		var species := Blocks.NATURAL_CONIFER if variant == TREE_TALL else Blocks.NATURAL_OAK
+		_set_block(chunks, x, base_y + 1, z, species)
+		for i in range(1, trunk_height):
+			_set_block(chunks, x, base_y + 1 + i, z, Blocks.NATURAL_TRUNK)
+		return
 	for i in range(trunk_height):
 		_set_block(chunks, x, base_y + 1 + i, z, Blocks.WOOD)
 

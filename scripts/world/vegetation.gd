@@ -14,10 +14,16 @@ const PLANTS: Texture2D = preload("res://assets/blocks/plants.png")
 ## Card dimensions in blocks. Columns 5–7 hold the top views of the flowers.
 const SHAPES := {
 	Blocks.TALL_GRASS: {"column": 0, "size": Vector2(0.70, 0.60)},
+	Blocks.SHORT_GRASS: {"column": 0, "size": Vector2(0.46, 0.30)},
 	Blocks.FLOWER_RED: {"column": 1, "size": Vector2(0.54, 0.50)},
 	Blocks.FLOWER_YELLOW: {"column": 2, "size": Vector2(0.49, 0.46)},
 	Blocks.FLOWER_BLUE: {"column": 3, "size": Vector2(0.52, 0.49)},
 	Blocks.BUSH: {"column": 4, "size": Vector2(1.04, 0.89)},
+	Blocks.DECOR_SHRUB: {"column": 4, "size": Vector2(0.72, 0.55)},
+	Blocks.BERRY_BUSH: {"column": 4, "size": Vector2(0.88, 0.72)},
+	Blocks.WILD_CARROT: {"column": 0, "size": Vector2(0.38, 0.43)},
+	Blocks.WILD_POTATO: {"column": 4, "size": Vector2(0.58, 0.42)},
+	Blocks.WILD_TOMATO: {"column": 1, "size": Vector2(0.64, 0.70)},
 }
 
 static var _stone_material := StandardMaterial3D.new()
@@ -52,7 +58,7 @@ static func build_chunk_vegetation(chunks: Dictionary, chunk_pos: Vector2i) -> D
 				var cell := Vector3i(origin.x + x, y, origin.z + z)
 				var angle := _hash01(cell.x, cell.y * 31 + cell.z, 7) * TAU
 				var scale_value := 0.82 + _hash01(cell.z, cell.x, 11) * 0.36
-				if block_id == Blocks.BUSH:
+				if block_id in [Blocks.BUSH, Blocks.DECOR_SHRUB, Blocks.BERRY_BUSH]:
 					scale_value = 0.9 + _hash01(cell.z, cell.x, 11) * 0.25
 				# Plants lean away from the cell centre a little, so even a dense
 				# patch reads as separate tufts rather than a flat carpet.
@@ -68,8 +74,16 @@ static func build_chunk_vegetation(chunks: Dictionary, chunk_pos: Vector2i) -> D
 				var shade := _hash01(cell.x + 13, cell.z + 29, 17)
 				var hue := _hash01(cell.x + 31, cell.z + 7, 23)
 				var tint := Color(0.88 + hue * 0.20, 0.90 + shade * 0.16, 0.86 + hue * 0.18)
-				if block_id == Blocks.BUSH:
+				if block_id in [Blocks.BUSH, Blocks.DECOR_SHRUB, Blocks.BERRY_BUSH]:
 					tint = Color(0.84 + hue * 0.18, 0.88 + shade * 0.20, 0.84 + hue * 0.16)
+				elif block_id == Blocks.SHORT_GRASS:
+					tint = Color(0.72 + hue * 0.12, 0.84 + shade * 0.14, 0.70 + hue * 0.10)
+				elif block_id == Blocks.WILD_CARROT:
+					tint = Color(0.72, 0.94 + shade * 0.08, 0.66)
+				elif block_id == Blocks.WILD_POTATO:
+					tint = Color(0.82, 0.90 + shade * 0.10, 0.73)
+				elif block_id == Blocks.WILD_TOMATO:
+					tint = Color(0.94 + hue * 0.06, 0.86 + shade * 0.08, 0.82)
 				var color_list: Array = colors.get(block_id, [])
 				color_list.append(tint)
 				colors[block_id] = color_list
@@ -117,7 +131,13 @@ static func mesh_for(block_id: int) -> ArrayMesh:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rise := Vector3.UP * size.y
-	for across: Vector3 in [Vector3.RIGHT, Vector3.BACK]:
+	# A third diagonal card gives taller tufts and shrubs depth from oblique
+	# angles without changing the authoritative scatter density.
+	var cards := [Vector3.RIGHT, Vector3.BACK]
+	if block_id in [Blocks.TALL_GRASS, Blocks.BUSH, Blocks.DECOR_SHRUB, Blocks.BERRY_BUSH,
+			Blocks.WILD_POTATO, Blocks.WILD_TOMATO]:
+		cards.append(Vector3(0.707, 0.0, 0.707))
+	for across: Vector3 in cards:
 		var half_width := across * size.x * 0.5
 		_card(surface, [-half_width + rise, half_width + rise, half_width, -half_width], column)
 	if block_id in [Blocks.FLOWER_RED, Blocks.FLOWER_YELLOW, Blocks.FLOWER_BLUE]:

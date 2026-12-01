@@ -86,3 +86,32 @@ can reach finite world edges. The neighbor filter reduces isolated pools but doe
 not perform connected-component pruning. Full NPC route coverage for every seed
 is not guaranteed. Future agriculture and wildlife can consume cached climate
 and biome data without changing controller or rendering architecture.
+
+## Version 9 natural worlds (default)
+
+Version 9 is the ordinary new-world generator; `--island-prototype` is an
+ignored compatibility alias and there is no separate prototype save. It chooses
+a world-level palette before local placement, then shapes one finite island
+inside the existing 4×4, 6×6, 8×8 or experimental 12×12 chunk map. Automatic
+selection only uses plains and temperate forest; wetlands, desert and snowy
+highlands require an explicit allowed-biome list or a suitable preset. Snow is
+a highlands climate region above sea level + 6, never an automatic consequence
+of a tall temperate hill.
+
+The heightmap separates base elevation, broad low-frequency relief (bounded to
+14 blocks at maximum slider), small-scale surface variation, optional mountain
+regions, a wide coastal shelf and inland water. Mountain coverage zero adds no
+height at all, and a deterministic slope pass caps adjacent land steps at two
+blocks (three with mountains). The dry spawn core is roughly 16×16 blocks and
+blends into the surrounding lowlands. River, lake, mixed and none controls
+select one deliberate inland feature with a coast outlet or contained banks.
+Woodland comes from a low-frequency forest field with clearing gaps; ground
+cover uses meadow, patch and flower fields so open ground stays open. A starter
+grove and the spawn stone deposit keep early resources reachable.
+
+Version 9 settings are stored in new saves with settings format 2. Round 1
+prototype saves (generation version 8, settings format 1) and version 8 saves
+without settings are rejected clearly rather than regenerated. Version 7 saves
+keep their original climate-map algorithm. See
+[development](DEVELOPMENT.md#natural-world-generation) for launch and capture
+commands and `tests/test_generation_v8.gd` for the focused regression contract.

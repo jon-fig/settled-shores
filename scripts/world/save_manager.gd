@@ -118,15 +118,24 @@ static func validate_payload(payload: Dictionary) -> String:
 	var version := int(payload["format_version"])
 	if version > FORMAT_VERSION:
 		return "save file uses format version %d, this build supports up to %d" % [version, FORMAT_VERSION]
-	if payload.has("generation_version") and not Items.whole(payload.generation_version, 1, WorldGenerator.GENERATION_VERSION):
+	if payload.has("generation_version") and not Items.whole(payload.generation_version, 1, WorldGenerator.NATURAL_VERSION):
 		return "unsupported world-generation version"
+	if int(payload.get("generation_version", 1)) == WorldGenerator.RETIRED_PROTOTYPE_VERSION:
+		return "Round 1 prototype world is incompatible with this build"
+	if payload.has("generation_settings"):
+		var settings_error := GenerationSettings.validate(payload["generation_settings"])
+		if settings_error != "":
+			return settings_error
+	if int(payload.get("generation_version", 1)) >= WorldGenerator.V9_NATURAL_VERSION and not payload.has("generation_settings"):
+		return "natural world save is missing its generation settings"
 
 	for key: String in ["seed", "chunks_x", "chunks_z", "chunks"]:
 		if not payload.has(key):
 			return "save file is missing '%s'" % key
 	if typeof(payload["chunks"]) != TYPE_DICTIONARY:
 		return "save chunk data is malformed"
-	if not Items.whole(payload.chunks_x, 1, 8) or not Items.whole(payload.chunks_z, 1, 8):
+	# 12×12 chunks (192×192 blocks) is the experimental extra-large preset.
+	if not Items.whole(payload.chunks_x, 1, 12) or not Items.whole(payload.chunks_z, 1, 12):
 		return "save file has invalid world dimensions"
 	if not Items.whole(payload.seed, -9007199254740991, 9007199254740991):
 		return "invalid world seed"

@@ -5,6 +5,8 @@ const WORLD_SCENE := preload("res://scenes/world.tscn")
 const PLAYER_SCENE := preload("res://scenes/player.tscn")
 ## Save location; tests point this at a temporary file.
 var save_path: String = WorldConfig.SAVE_PATH
+## --island-prototype is accepted as a no-op alias: version 9 islands are now the
+## ordinary new-world generator, so there is no separate prototype session.
 
 var world: VoxelWorld = null
 var player: Player = null
@@ -39,6 +41,8 @@ var _prompt_timer := 0.0
 @onready var ui_layer: CanvasLayer = $UI
 
 func _ready() -> void:
+	# Round 1's --island-prototype flag is intentionally ignored; every launch
+	# uses the same natural-world generator and the same single save slot.
 	InputActions.setup()
 	randomize()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -134,12 +138,20 @@ func _start_bridge_from_command_line() -> void:
 	if not bool(result["ok"]):
 		push_warning("Dev bridge not started: %s" % String(result["error"]))
 
-func _on_new_world_requested(seed_value: int, preset_key := WorldConfig.DEFAULT_PRESET) -> void:
-	_start_new_world(seed_value, preset_key)
+func _on_new_world_requested(
+	seed_value: int,
+	preset_key := WorldConfig.DEFAULT_PRESET,
+	generation_settings: Dictionary = {}
+) -> void:
+	_start_new_world(seed_value, preset_key, generation_settings)
 
 ## Shows the generation status for two frames, then builds the world with
 ## incremental render preparation so the window keeps responding.
-func _start_new_world(seed_value: int, preset_key: String) -> void:
+func _start_new_world(
+	seed_value: int,
+	preset_key: String,
+	generation_settings: Dictionary = {}
+) -> void:
 	var dims := WorldConfig.preset_chunks(preset_key)
 	if menu != null:
 		menu.show_status("Generating %d x %d chunks (%d x %d blocks)..." % [
@@ -147,7 +159,7 @@ func _start_new_world(seed_value: int, preset_key: String) -> void:
 		])
 	await get_tree().process_frame
 	await get_tree().process_frame
-	await start_new_game_prepared(seed_value, false, preset_key)
+	await start_new_game_prepared(seed_value, false, preset_key, generation_settings)
 
 func _on_continue_requested() -> void:
 	await start_new_game_prepared(int(Time.get_unix_time_from_system()), true)
@@ -160,7 +172,8 @@ func _on_quit_requested() -> void:
 func start_new_game(
 	seed_value: int,
 	load_save := false,
-	preset_key := WorldConfig.DEFAULT_PRESET
+	preset_key := WorldConfig.DEFAULT_PRESET,
+	generation_settings: Dictionary = {}
 ) -> void:
 	if not _create_session():
 		return
@@ -179,8 +192,8 @@ func start_new_game(
 			world.world_seed, world.chunks_x, world.chunks_z,
 		], "success")
 	else:
-		world.generation_version = WorldGenerator.GENERATION_VERSION
-		_populate_new_world(seed_value, preset_key)
+		world.generation_version = WorldGenerator.NATURAL_VERSION
+		_populate_new_world(seed_value, preset_key, generation_settings)
 		_finish_start("Hold left click on a trunk for logs. Press I to open inventory and craft.", "info", 6.0)
 
 ## Interactive entry point: generation data is created immediately, then chunk
@@ -188,7 +201,8 @@ func start_new_game(
 func start_new_game_prepared(
 	seed_value: int,
 	load_save := false,
-	preset_key := WorldConfig.DEFAULT_PRESET
+	preset_key := WorldConfig.DEFAULT_PRESET,
+	generation_settings: Dictionary = {}
 ) -> void:
 	if not _create_session():
 		return
@@ -210,7 +224,7 @@ func start_new_game_prepared(
 			world.world_seed, world.chunks_x, world.chunks_z,
 		], "success")
 	else:
-		_populate_new_world_data(seed_value, preset_key)
+		_populate_new_world_data(seed_value, preset_key, generation_settings)
 		var dims := world.get_world_state()
 		await _prepare_render("Preparing %d × %d world" % [int(dims["chunks_x"]), int(dims["chunks_z"])])
 		if world == null or not is_instance_valid(world):
@@ -259,14 +273,19 @@ func _create_session() -> bool:
 	_activity_order.clear()
 	return true
 
-func _populate_new_world(seed_value: int, preset_key: String) -> void:
-	_populate_new_world_data(seed_value, preset_key)
+func _populate_new_world(seed_value: int, preset_key: String, generation_settings: Dictionary = {}) -> void:
+	_populate_new_world_data(seed_value, preset_key, generation_settings)
 	world.rebuild_all()
 	npc_manager.spawn_default_villagers()
 
 ## Generates deterministic voxel data without committing any chunk geometry.
-func _populate_new_world_data(seed_value: int, preset_key: String) -> void:
-	world.generation_version = WorldGenerator.GENERATION_VERSION
+func _populate_new_world_data(
+	seed_value: int,
+	preset_key: String,
+	generation_settings: Dictionary = {}
+) -> void:
+	world.generation_version = WorldGenerator.NATURAL_VERSION
+	world.generation_settings = GenerationSettings.normalized(generation_settings)
 	var dims := WorldConfig.preset_chunks(preset_key)
 	world.generate(seed_value, dims.x, dims.y, false)
 	world.establish_spring()
@@ -494,7 +513,7 @@ func _change_pause_preference(key: String, value: Variant) -> void:
 		"graphics_preset":
 			error = settings.set_graphics_preset(String(value))
 			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
-		"ao", "fog", "clouds", "wind":
+		"ao", "fog", "clouds", "wind", "water":
 			settings.effects[key] = bool(value)
 			error = settings.save_settings()
 			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)

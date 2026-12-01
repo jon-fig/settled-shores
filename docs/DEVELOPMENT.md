@@ -56,6 +56,7 @@ The `fly [on|off]` developer command enables collision-preserving free flight. W
 | Command | Purpose |
 | --- | --- |
 | `godot --headless --path . --script res://tests/bench_worlds.gd` | World generation and preparation phases |
+| `godot --headless --path . --script res://tests/bench_natural_world.gd` | Version 9 data generation and initial mesh/collision cost |
 | `godot --headless --path . --script res://tests/bench_mesh.gd` | Visible-face mesh and collision cost |
 | `godot --headless --path . --script res://tests/bench_edits.gd` | Interior and border edit costs |
 | `godot --headless --path . --script res://tests/bench_npcs.gd` | NPC workload |
@@ -83,3 +84,28 @@ The `fly [on|off]` developer command enables collision-preserving free flight. W
 | `tests/` | Automated suites, smoke checks, diagnostics and benchmarks |
 
 Voxel data is authoritative for terrain, collision and navigation. New gameplay work should use existing inventory transactions and world edit APIs so failed operations cannot leave partial state. Existing save formats and generation versions have regression coverage. The [architecture guide](ARCHITECTURE.md) explains these contracts, and the [NPC guide](NPC_SYSTEM.md) describes the controller boundary.
+
+## Natural-world generation
+
+Every launch creates version 9 finite islands; no flag is needed. The ordinary
+command is `mangohud godot --path . -- --dev-bridge`. `--island-prototype` is
+accepted as a no-op alias. All sessions use the single `user://saves/world_save.json`
+slot. Round 1 prototype saves (version 8) fail to load with a clear message;
+existing version 7 saves keep their original terrain.
+
+The creation menu offers Temperate, Highland, Tropical and Arid island types.
+Each selects a coherent internal terrain, climate, woodland, vegetation and
+freshwater profile; individual generator controls remain available to developer
+tooling rather than the normal player menu. Settings are stored with the save
+and reapplied on load. Saves without generation settings, with an incompatible
+settings format or with out-of-range values are rejected instead of regenerating
+terrain from guessed values. See [biomes](BIOMES.md#version-9-natural-worlds-default)
+for the generation contract.
+
+Recommended review seeds with the balanced default: 7777, 4242, 2026 and 31337.
+Visual review: `godot --path . --resolution 1280x720 --windowed --script
+res://tests/natural_world_capture.gd` writes menu, elevated and walking-height
+frames to the ignored `.godot/natural_world/` directory. Quantitative terrain
+measurements: `godot --headless --path . --script
+res://tests/terrain_report_v8.gd -- 7777 4`. Headless generation and preparation
+cost: `godot --headless --path . --script res://tests/bench_natural_world.gd`.

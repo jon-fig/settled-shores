@@ -33,6 +33,7 @@ const DEFINITIONS := {
 	"potato": {"name": "Potato", "category": "food", "stack": 16, "recovery": 16.0},
 	"tomato_seed": {"name": "Tomato seeds", "category": "seed", "stack": 32},
 	"tomato": {"name": "Tomato", "category": "food", "stack": 16, "recovery": 18.0},
+	"coconut": {"name": "Coconut", "category": "food", "stack": 12, "recovery": 24.0, "hydration": 18.0},
 }
 
 const HARVEST := {
@@ -42,19 +43,47 @@ const HARVEST := {
 	Blocks.STONE: {"item": "stone", "seconds": 1.4, "tool": "pickaxe", "required": true},
 	Blocks.LOOSE_STONE: {"item": "stone", "quantity": 3, "seconds": 0.7},
 	Blocks.BUSH: {"item": "food", "seconds": 0.5},
+	Blocks.BERRY_BUSH: {"item": "food", "seconds": 0.5},
+	Blocks.DECOR_SHRUB: {"seconds": 0.18},
+	Blocks.SHORT_GRASS: {"item": "wheat_seed", "chance": 0.10, "seconds": 0.12},
+	Blocks.WILD_CARROT: {"item": "carrot", "seconds": 0.22},
+	Blocks.WILD_POTATO: {"item": "potato", "seconds": 0.24},
+	Blocks.WILD_TOMATO: {"item": "tomato_seed", "bonus_item": "tomato", "bonus_chance": 0.35, "seconds": 0.28},
+	Blocks.NATURAL_OAK: {"item": "log", "quantity": 5, "seconds": 1.8, "tool": "axe"},
+	Blocks.NATURAL_CONIFER: {"item": "log", "quantity": 6, "seconds": 1.9, "tool": "axe"},
+	Blocks.NATURAL_PALM: {"item": "log", "quantity": 5, "bonus_item": "coconut", "bonus_quantity": 3, "bonus_chance": 1.0, "seconds": 1.9, "tool": "axe"},
+	Blocks.NATURAL_TRUNK: {"item": "log", "seconds": 1.8, "tool": "axe"},
 	Blocks.LEAVES: {"item": "leaves", "seconds": 0.25},
 	Blocks.DIRT: {"item": "dirt", "seconds": 0.45},
 	Blocks.GRASS: {"item": "dirt", "seconds": 0.45},
 	# Legacy tables can be removed from old worlds, but never return a crafting-table item.
 	Blocks.CRAFTING_TABLE: {"seconds": 0.8, "tool": "axe"},
 	Blocks.PLANKS: {"item": "plank", "seconds": 0.6, "tool": "axe"},
-	Blocks.COBBLESTONE: {"item": "cobblestone", "seconds": 1.2, "tool": "pickaxe", "required": true}, Blocks.TALL_GRASS: {"item": "wheat_seed", "seconds": 0.15},
+	Blocks.COBBLESTONE: {"item": "cobblestone", "seconds": 1.2, "tool": "pickaxe", "required": true}, Blocks.TALL_GRASS: {"item": "wheat_seed", "chance": 0.25, "seconds": 0.15},
 	Blocks.SAND: {"item": "sand", "seconds": 0.45},
 	Blocks.GRAVEL: {"item": "gravel", "seconds": 0.65, "tool": "pickaxe"},
-	Blocks.FLOWER_RED: {"item": "tomato_seed", "seconds": 0.15}, Blocks.FLOWER_BLUE: {"item": "potato", "seconds": 0.15},
-	Blocks.FLOWER_YELLOW: {"item": "carrot", "seconds": 0.15},
+	Blocks.FLOWER_RED: {"seconds": 0.15}, Blocks.FLOWER_BLUE: {"seconds": 0.15},
+	Blocks.FLOWER_YELLOW: {"seconds": 0.15},
 	Blocks.FARMLAND: {"item": "dirt", "seconds": 0.45},
 }
+
+## Stable position-based yield rolls prevent save/reload or cancelled work from
+## rerolling a plant. Both player and NPC harvesting call this helper.
+static func harvest_yields(block: int, cell: Vector3i, world_seed: int) -> Dictionary:
+	var rule: Dictionary = HARVEST.get(block, {})
+	var result := {}
+	var item := String(rule.get("item", ""))
+	if item != "" and _yield_roll(cell, world_seed, 17) < float(rule.get("chance", 1.0)):
+		result[item] = int(rule.get("quantity", 1))
+	var bonus := String(rule.get("bonus_item", ""))
+	if bonus != "" and _yield_roll(cell, world_seed, 29) < float(rule.get("bonus_chance", 0.0)):
+		result[bonus] = int(rule.get("bonus_quantity", 1))
+	return result
+
+static func _yield_roll(cell: Vector3i, world_seed: int, salt: int) -> float:
+	var h := cell.x * 73856093 ^ cell.y * 83492791 ^ cell.z * 19349663 ^ world_seed ^ salt * 265443576
+	h = (h ^ (h >> 13)) * 1274126177
+	return float((h ^ (h >> 16)) & 0x7fffffff) / float(0x7fffffff)
 
 static func placeable_block(id: String) -> int:
 	return int(DEFINITIONS.get(id, {}).get("block", Blocks.AIR))

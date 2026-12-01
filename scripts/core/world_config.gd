@@ -20,8 +20,9 @@ const WORLD_PRESETS := {
 	"small": {"label": "Small — 4x4 chunks (64x64 blocks)", "chunks_x": 4, "chunks_z": 4},
 	"medium": {"label": "Medium — 6x6 chunks (96x96 blocks)", "chunks_x": 6, "chunks_z": 6},
 	"large": {"label": "Large — 8x8 chunks (128x128 blocks)", "chunks_x": 8, "chunks_z": 8},
+	"xlarge": {"label": "Extra Large (experimental) — 12x12 chunks (192x192 blocks)", "chunks_x": 12, "chunks_z": 12},
 }
-const PRESET_ORDER := ["small", "medium", "large"]
+const PRESET_ORDER := ["small", "medium", "large", "xlarge"]
 const DEFAULT_PRESET := "small"
 
 ## Sparse vegetation densities, as a chance per grass column.

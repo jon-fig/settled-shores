@@ -20,8 +20,8 @@ shape = SubResource("CapsuleShape3D_player")
 [node name="Camera" type="Camera3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.55, 0)
 fov = 75.0
-near = 0.05
-far = 300.0
+near = 0.12
+far = 1200.0
 
 [node name="BuildingTool" type="Node" parent="."]
 script = ExtResource("2_tool")

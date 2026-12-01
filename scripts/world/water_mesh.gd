@@ -79,6 +79,7 @@ class Snapshot extends RefCounted:
 	var stride: int
 	var max_y: int
 	var has_water: bool
+	var hide_exterior_faces := false
 	var world_generation := 0
 	var checked_coords: Array[Vector2i] = []
 	var checked_revisions: Array[int] = []
@@ -157,7 +158,8 @@ static func neighbor_coords(coord: Vector2i) -> Array[Vector2i]:
 ## to the world's current per-chunk revision; `world_generation` changes whenever
 ## the whole world is replaced. Both are stored on the snapshot for later checks.
 static func make_snapshot(chunks: Dictionary, coord: Vector2i,
-		revisions: Dictionary = {}, world_generation := 0) -> Snapshot:
+		revisions: Dictionary = {}, world_generation := 0,
+		hide_exterior_faces := false) -> Snapshot:
 	var chunk: Chunk = chunks.get(coord)
 	if chunk == null:
 		return null
@@ -173,6 +175,7 @@ static func make_snapshot(chunks: Dictionary, coord: Vector2i,
 		if neighbor != null:
 			snapshot.max_y = maxi(snapshot.max_y, neighbor.get_max_non_air_y())
 	snapshot.has_water = chunk.has_water()
+	snapshot.hide_exterior_faces = hide_exterior_faces
 	snapshot.world_generation = world_generation
 	snapshot.center = chunk.blocks.duplicate()
 	snapshot.right = _copy_blocks(chunks, coord + Vector2i.RIGHT)
@@ -244,6 +247,8 @@ static func build_geometry(snapshot: Snapshot) -> Dictionary:
 				var cell := origin_vector + Vector3(float(x), float(y), float(z))
 				for face_index in range(6):
 					var normal: Vector3i = _normals[face_index]
+					if snapshot.hide_exterior_faces and _is_exterior_side(snapshot, x, z, normal):
+						continue
 					var neighbor := snapshot.block(x + normal.x, y + normal.y, z + normal.z)
 					if Blocks.is_solid(neighbor) or Blocks.is_water(neighbor):
 						continue
@@ -291,6 +296,12 @@ static func build_geometry(snapshot: Snapshot) -> Dictionary:
 		return {}
 	return {"vertices": vertices, "normals": normals, "uvs": uvs}
 
+static func _is_exterior_side(snapshot: Snapshot, x: int, z: int, normal: Vector3i) -> bool:
+	return (x == 0 and normal.x < 0 and snapshot.left.is_empty()) \
+		or (x == snapshot.size - 1 and normal.x > 0 and snapshot.right.is_empty()) \
+		or (z == 0 and normal.z < 0 and snapshot.back.is_empty()) \
+		or (z == snapshot.size - 1 and normal.z > 0 and snapshot.front.is_empty())
+
 ## GPU phase: ArrayMesh creation stays on the main thread.
 static func mesh_from_geometry(geometry: Dictionary) -> ArrayMesh:
 	var vertices: PackedVector3Array = geometry.get("vertices", PackedVector3Array())
@@ -306,8 +317,8 @@ static func mesh_from_geometry(geometry: Dictionary) -> ArrayMesh:
 	return mesh
 
 ## Synchronous path for generation, save loading and tests.
-static func build(chunks: Dictionary, coord: Vector2i) -> ArrayMesh:
-	return mesh_from_geometry(build_geometry(make_snapshot(chunks, coord)))
+static func build(chunks: Dictionary, coord: Vector2i, hide_exterior_faces := false) -> ArrayMesh:
+	return mesh_from_geometry(build_geometry(make_snapshot(chunks, coord, {}, 0, hide_exterior_faces)))
 
 ## Effective height of one cell: a full block when water sits above it, else the
 ## cell's own flow level. Reading the cell above is what connects a falling
@@ -388,7 +399,12 @@ static func _fill_smooth_corners(y: int, max_y: int, layer_cells: int, padded: i
 							continue
 						var surface := float(layer) + effective[slot]
 						var distance := absf(surface - target)
-						if distance < best_distance:
+						# Full stacked columns put the lower and current
+						# surfaces exactly 0.5 m from target. Prefer the
+						# higher surface on that tie so sea water at y=12
+						# draws at y=13 instead of a false shelf at y=12.
+						if distance < best_distance - 0.00001 \
+								or (absf(distance - best_distance) <= 0.00001 and surface > best):
 							best_distance = distance
 							best = surface
 					if best >= 0.0:

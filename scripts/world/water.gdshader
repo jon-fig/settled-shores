@@ -1,15 +1,28 @@
 shader_type spatial;
-// Ordinary alpha blending keeps overlapping sheets visible and lets opaque
-// terrain show through. Chunk water instances are sorted by their real AABB
-// centre (see chunk_node.gd); writing depth here made near faces cut off the
-// rest of a waterfall and occlude later transparent objects.
+// Ordinary alpha blending lets opaque terrain show through. Chunk water
+// instances are sorted by their real AABB centre (see chunk_node.gd); writing
+// depth here made near faces cut off the rest of a waterfall.
 render_mode blend_mix, depth_draw_opaque, cull_disabled, shadows_disabled;
+
+uniform vec3 fog_color : source_color = vec3(0.56, 0.71, 0.77);
+uniform float fog_start = 36.0;
+uniform float fog_end = 520.0;
+uniform float animation = 1.0;
+uniform vec2 world_size = vec2(0.0);
+uniform float coastal_fade = 8.0;
 
 varying vec3 world_position;
 varying vec3 world_normal;
 varying vec2 surface_uv;
 
 void vertex() {
+    // A sub-centimetre vertical ripple is purely cosmetic; authoritative flow
+    // levels, collision and interaction targeting keep their exact voxel state.
+    if (NORMAL.y > 0.85 && animation > 0.0) {
+        vec3 base = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+        VERTEX.y += sin(base.x * 1.9 + base.z * 1.4 + TIME * 1.6)
+                  * sin(base.z * 2.2 - TIME * 1.1) * 0.012 * animation;
+    }
     world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
     world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
     surface_uv = UV;
@@ -52,5 +65,24 @@ void fragment() {
                  * surface_uv.x * vertical;
     float foam = impact * (0.7 + 0.3 * sin(world_position.x * 7.0 + world_position.z * 6.0 + TIME * 5.0));
     ALBEDO = mix(ALBEDO, vec3(0.42, 0.66, 0.70), foam * 0.22);
-    ALPHA = clamp(0.56 + ripple * 0.035 + foam * 0.10, 0.0, 0.9);
+
+    // Shallow tongues stay readable over sand; deeper sheets lose a little
+    // transparency so rivers and coastal water do not read as one flat plane.
+    float shallow_sheet = (1.0 - smoothstep(0.18, 0.92, surface_uv.y)) * (1.0 - vertical);
+    ALPHA = clamp(0.50 + ripple * 0.035 + foam * 0.10 + shallow_sheet * 0.10, 0.0, 0.88);
+
+    // Natural worlds place this voxel sheet over a decorative ocean. Ease the
+    // outer water cells into that sheet so a high camera cannot see a sharp
+    // rectangular difference in transparency at the finite map boundary.
+    if (world_size.x > 0.0) {
+        float edge = min(min(world_position.x, world_size.x - world_position.x),
+                         min(world_position.z, world_size.y - world_position.z));
+        ALPHA *= smoothstep(0.0, coastal_fade, edge);
+    }
+
+    // Match the decorative ocean and scene fog at distance. Nearby water keeps
+    // its own colour so submerged terrain stays legible during gameplay.
+    float distance_to_eye = length(world_position - CAMERA_POSITION_WORLD);
+    float far_blend = smoothstep(fog_start, fog_end, distance_to_eye);
+    ALBEDO = mix(ALBEDO, fog_color, far_blend * 0.80);
 }
