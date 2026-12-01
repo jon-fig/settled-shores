@@ -53,7 +53,7 @@ and the decorative ocean sheet receive the same range through their
 | --- | --- |
 | Data available | A `Chunk` exists in `chunks`; always true for a generated world |
 | Queued | Position is in the nearest-first stream queue |
-| Resident | A `ChunkNode` has terrain mesh, vegetation and water surface |
+| Resident | A `ChunkNode` has terrain mesh, vegetation and (once its worker job lands) water surface |
 | Collision held | The chunk has a terrain and tree collision shape |
 | Released | Surfaces dropped; data and (for a margin) collision retained |
 
@@ -69,6 +69,11 @@ session is playing:
    an unbuilt chunk.
 3. Build queued chunks until the per-frame budget is spent. One chunk always
    completes, so a single build can exceed the nominal budget.
+4. Hand each newly resident chunk with water to the bounded worker queue
+   (`queue_water_rebuild`). `step_water_rebuilds` then dispatches nearest-first,
+   keeps at most three jobs in flight and applies finished surfaces on the main
+   thread, so activating a streamed chunk never pays for synchronous water
+   geometry. A chunk with no water cells clears its surface without a snapshot.
 
 The queue is bounded by the region size, never grows without a matching release,
 and a chunk is only enqueued once because the queue and a pending set share the
@@ -102,9 +107,12 @@ ring is built before movement is processed.
   builds from current bytes when it is revealed. Hidden chunks never carry a
   stale mesh, because they carry no mesh at all.
 - **Water** keeps its authoritative simulation and its worker-built meshes.
-  A finished water job is discarded for application when its chunk is no longer
-  resident; the revision bookkeeping stays correct, so the surface is rebuilt
-  when the chunk returns. Propagation itself is unaffected by visibility.
+  Streamed chunk activation and water edits use the same queue: requests are
+  coalesced per chunk, ordered nearest the player, and limited to three jobs in
+  flight. Releasing a chunk drops queued work, and a finished job whose chunk is
+  no longer resident is discarded without recording its revision as applied, so
+  the surface is rebuilt correctly when the chunk returns. Propagation itself is
+  unaffected by visibility.
 - **Vegetation and trees** are rebuilt with the chunk. Harvested trees stay
   harvested because the tree marker lives in voxel data, not in the
   `MultiMesh`.
@@ -134,5 +142,7 @@ the change keeps its original dimensions and reports `custom` through
 - Data unloading or generation on demand; authoritative data stays fully
   resident, which is what keeps navigation, harvesting and saves simple.
 - Vertical chunk sections; the world remains one 64-block column.
-- Off-thread terrain meshing; only water geometry has a worker path.
+- Off-thread terrain meshing; only water geometry has a worker path. Terrain
+  meshing (about 10 ms per chunk on the development host) and the unbudgeted
+  player guarantee ring are the remaining main-thread streaming costs.
 - Distance- or angle-based visual levels of detail inside the radius.

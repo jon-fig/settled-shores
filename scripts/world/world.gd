@@ -89,6 +89,14 @@ var _water_queue: Array[Vector2i] = []
 var _water_pending: Dictionary = {}
 var _water_jobs: Dictionary = {}
 var _water_max_pending := 0
+## Workers in flight for one world. A completed job is applied by the step that
+## observes it, so this also bounds the finished-result backlog. Once the cap is
+## reached the remaining requests stay queued nearest-first.
+const WATER_MAX_JOBS := 3
+## Requests that arrived while the chunk already had queued or in-flight work.
+var water_duplicate_requests := 0
+## Completed results dropped because their chunk was no longer rendered.
+var water_results_discarded := 0
 ## Number of completed worker results dropped because the world or a chunk had
 ## changed since their snapshot was taken.
 var water_stale_results := 0
@@ -1213,6 +1221,9 @@ func queue_water_rebuild(chunk_pos: Vector2i) -> void:
 	if streaming_enabled and not _resident.has(chunk_pos):
 		return
 	if _water_pending.has(chunk_pos) or _water_jobs.has(chunk_pos):
+		water_duplicate_requests += 1
+		if profiler.enabled:
+			profiler.add_count("water_duplicate_requests", 1)
 		return
 	_water_pending[chunk_pos] = geometry_revision
 	_water_queue.append(chunk_pos)
@@ -1243,23 +1254,52 @@ func step_water_rebuilds(budget_ms := 3.0) -> int:
 			if int(_water_applied_revision.get(chunk_pos, -1)) < int(_chunk_revisions.get(chunk_pos, 0)):
 				queue_water_rebuild(chunk_pos)
 			continue
+		if streaming_enabled and not _resident.has(chunk_pos):
+			# Released while the job was running. The chunk must not regain a
+			# surface, and the reveal rebuilds it from current bytes.
+			water_results_discarded += 1
+			if profiler.enabled:
+				profiler.add_count("water_results_discarded", 1)
+			continue
 		_apply_water_geometry(chunk_pos, job, entry)
 		applied += 1
 		if applied >= 1 and Time.get_ticks_usec() - started >= budget_us:
 			break
 
+	# Nearest pending surfaces first. A focus jump can queue a whole region at
+	# once, and the player should not wait for the far edge of it.
+	if _water_queue.size() > 1:
+		var priority_focus := _focus_chunk()
+		_water_queue.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+			return _chunk_distance(a, priority_focus) < _chunk_distance(b, priority_focus))
+
 	var dispatched := 0
 	while not _water_queue.is_empty():
 		if dispatched > 0 and Time.get_ticks_usec() - started >= budget_us:
 			break
+		if _water_jobs.size() >= WATER_MAX_JOBS:
+			break
 		var chunk_pos: Vector2i = _water_queue.pop_front()
 		if not _water_pending.erase(chunk_pos) or not chunk_nodes.has(chunk_pos):
+			continue
+		if streaming_enabled and not _resident.has(chunk_pos):
+			# Released while queued: the surface is rebuilt when it returns.
+			_water_applied_revision.erase(chunk_pos)
 			continue
 		var revision := int(_chunk_revisions.get(chunk_pos, 0))
 		if int(_water_applied_revision.get(chunk_pos, -1)) >= revision:
 			continue
+		var source_chunk: Chunk = chunks.get(chunk_pos)
+		if source_chunk == null or not source_chunk.has_water():
+			# A chunk with no water cells emits no faces, whatever its
+			# neighbours hold, so it needs no snapshot copy at all.
+			chunk_nodes[chunk_pos].water_instance.mesh = null
+			_water_applied_revision[chunk_pos] = revision
+			continue
+		var prepare_started := Time.get_ticks_usec()
 		var snapshot := WaterMesh.make_snapshot(chunks, chunk_pos, _chunk_revisions, water_generation,
 			WorldGenerator.is_natural_version(generation_version))
+		var prepare_us := Time.get_ticks_usec() - prepare_started
 		if snapshot == null or not snapshot.has_water:
 			# A drained chunk clears a stale mesh without a worker round trip.
 			chunk_nodes[chunk_pos].water_instance.mesh = null
@@ -1273,6 +1313,9 @@ func step_water_rebuilds(budget_ms := 3.0) -> int:
 			"job": job, "snapshot": snapshot, "task_id": task_id, "revision": revision,
 		}
 		dispatched += 1
+		if profiler.enabled:
+			profiler.record("water_worker_prepare", prepare_us)
+			profiler.add_count("async_water_requests", 1)
 
 	if profiler.enabled:
 		profiler.set_gauge("water_pending_chunks", _water_pending.size() + _water_jobs.size())
@@ -1285,9 +1328,15 @@ func _apply_water_geometry(chunk_pos: Vector2i, job: WaterMesh.Job, entry: Dicti
 	var node: ChunkNode = chunk_nodes.get(chunk_pos)
 	if node != null and (not streaming_enabled or _resident.has(chunk_pos)):
 		node.water_instance.mesh = WaterMesh.mesh_from_geometry(job.geometry)
-	_water_applied_revision[chunk_pos] = int(entry["revision"])
+		_water_applied_revision[chunk_pos] = int(entry["revision"])
+	else:
+		# A released chunk must not record the revision as applied, or the
+		# reveal would skip the rebuild its surface needs.
+		_water_applied_revision.erase(chunk_pos)
+	var elapsed := Time.get_ticks_usec() - started
 	if profiler.enabled:
-		profiler.record("water_mesh", Time.get_ticks_usec() - started)
+		profiler.record("water_mesh", elapsed)
+		profiler.record("water_result_apply", elapsed)
 		profiler.record("water_mesh_build", int(job.elapsed_us))
 		profiler.add_count("water_chunks_built", 1)
 
@@ -1326,7 +1375,8 @@ func _rebuild_vegetation(chunk_pos: Vector2i) -> int:
 		return 0
 	var started_us := Time.get_ticks_usec()
 	node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos), _plant_material)
-	node.set_trees(Trees.build_chunk(chunks, chunk_pos), Trees.collision_faces(chunks, chunk_pos))
+	var markers := Trees.scan(chunks, chunk_pos)
+	node.set_trees(Trees.build_chunk_from(markers), Trees.collision_faces_from(markers))
 	var elapsed_us := Time.get_ticks_usec() - started_us
 	chunk_rebuilt.emit(chunk_pos)
 	return elapsed_us
@@ -1347,19 +1397,37 @@ func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false, build_wate
 		_water_applied_revision[chunk_pos] = int(_chunk_revisions.get(chunk_pos, 0))
 		water_us = Time.get_ticks_usec() - started_us
 	var geometry := ChunkMesher.build_chunk_geometry(chunks, chunk_pos, false, _ao)
-	var mesh_build_us := Time.get_ticks_usec() - started_us
+	var mesh_build_us := Time.get_ticks_usec() - started_us - water_us
 	var timings := node.set_geometry(geometry["mesh"], _material, geometry["faces"])
-	node.set_trees(Trees.build_chunk(chunks, chunk_pos), Trees.collision_faces(chunks, chunk_pos))
+	# One marker discovery pass feeds both the MultiMesh batches and the trunk
+	# collision boxes, instead of scanning the chunk column twice.
+	var tree_started := Time.get_ticks_usec()
+	var markers := Trees.scan(chunks, chunk_pos)
+	var tree_scan_us := Time.get_ticks_usec() - tree_started
+	var visual_started := Time.get_ticks_usec()
+	var tree_visuals := Trees.build_chunk_from(markers)
+	var tree_visual_us := Time.get_ticks_usec() - visual_started
+	var tree_collision_started := Time.get_ticks_usec()
+	var tree_faces := Trees.collision_faces_from(markers)
+	var tree_collision_us := Time.get_ticks_usec() - tree_collision_started
+	node.set_trees(tree_visuals, tree_faces)
+	var mesh_assign_us := int(timings["mesh_us"])
 	if profiler.enabled:
 		if build_water:
 			profiler.record("water_mesh", water_us)
-		profiler.record("terrain_mesh", maxi(0, mesh_build_us - water_us))
+			profiler.add_count("synchronous_water_builds", 1)
+		profiler.record("terrain_mesh", mesh_build_us)
+		profiler.record("terrain_mesh_assign", mesh_assign_us)
 		profiler.record("collision", int(timings["collision_us"]))
+		profiler.record("tree_scan", tree_scan_us)
+		profiler.record("tree_visuals", tree_visual_us)
+		profiler.record("tree_collision", tree_collision_us)
 		profiler.record("chunk_rebuild", Time.get_ticks_usec() - started_us)
-	var mesh_assign_us := int(timings["mesh_us"])
+		profiler.add_count("visual_chunk_builds", 1)
 	timings["mesh_us"] = mesh_build_us + mesh_assign_us
 	timings["mesh_build_us"] = mesh_build_us
 	timings["mesh_assign_us"] = mesh_assign_us
+	timings["tree_collision_us"] = tree_collision_us
 	timings["vegetation_us"] = 0
 	if rebuild_vegetation:
 		var veg_started := Time.get_ticks_usec()
@@ -1556,20 +1624,34 @@ func chunk_streaming_state() -> Dictionary:
 func step_streaming(budget_ms := 4.0) -> int:
 	if not streaming_enabled or chunks.is_empty() or _preparing:
 		return 0
+	var step_started := Time.get_ticks_usec()
 	var radius := draw_distance_chunks()
 	if is_inf(_stream_origin.x) or _stream_origin.distance_squared_to(stream_focus) >= 16.0:
+		var region_started := Time.get_ticks_usec()
 		_refresh_stream_region(radius)
+		if profiler.enabled:
+			profiler.record("stream_region", Time.get_ticks_usec() - region_started)
 	var focus := _focus_chunk()
 	# The chunk the player stands in, and its neighbours, must exist before the
-	# next movement step or collision would arrive too late.
+	# next movement step or collision would arrive too late. These builds are
+	# deliberately unbudgeted: falling through the world is worse than a spike.
 	var guarantee := DrawDistance.GUARANTEE_CHUNKS
+	var guarantee_started := Time.get_ticks_usec()
+	var guarantee_builds := 0
 	for offset_x in range(-guarantee, guarantee + 1):
 		for offset_z in range(-guarantee, guarantee + 1):
 			var pos := focus + Vector2i(offset_x, offset_z)
 			if chunks.has(pos) and not _resident.has(pos) and not _preparing:
 				_build_stream_chunk(pos)
+				guarantee_builds += 1
+	if profiler.enabled and guarantee_builds > 0:
+		profiler.record("guarantee_ring", Time.get_ticks_usec() - guarantee_started)
+		profiler.add_count("guarantee_ring_builds", guarantee_builds)
+	var villager_started := Time.get_ticks_usec()
 	for point: Vector3 in stream_focus_points:
 		_ensure_collision_ring(point, DrawDistance.GUARANTEE_CHUNKS)
+	if profiler.enabled and not stream_focus_points.is_empty():
+		profiler.record("villager_ring", Time.get_ticks_usec() - villager_started)
 	var started := Time.get_ticks_usec()
 	var budget_us := maxi(0, int(maxf(0.0, budget_ms) * 1000.0))
 	var built := 0
@@ -1584,6 +1666,10 @@ func step_streaming(budget_ms := 4.0) -> int:
 		built += 1
 		if Time.get_ticks_usec() - started >= budget_us:
 			break
+	if profiler.enabled:
+		profiler.record("stream_step", Time.get_ticks_usec() - step_started)
+		profiler.set_gauge("stream_pending", _stream_queue.size())
+		profiler.set_gauge("resident_chunks", _resident.size())
 	return built
 
 ## Recomputes the desired resident region, releases what is clearly outside it
@@ -1591,14 +1677,20 @@ func step_streaming(budget_ms := 4.0) -> int:
 func _refresh_stream_region(radius: int) -> void:
 	_stream_origin = stream_focus
 	var focus := _focus_chunk()
+	var release_started := Time.get_ticks_usec()
+	var released := 0
 	for pos: Vector2i in _resident.keys():
 		if _chunk_distance(pos, focus) > radius + DrawDistance.RELEASE_MARGIN_CHUNKS:
 			_release_chunk_visual(pos)
+			released += 1
 	var collision_radius := radius + DrawDistance.COLLISION_MARGIN_CHUNKS + DrawDistance.RELEASE_MARGIN_CHUNKS
 	var local_radius := DrawDistance.GUARANTEE_CHUNKS + DrawDistance.RELEASE_MARGIN_CHUNKS
 	for pos: Vector2i in _collision_held.keys():
 		if _chunk_distance(pos, focus) > collision_radius and not _near_focus_point(pos, local_radius):
 			_release_chunk_collision(pos)
+	if profiler.enabled and released > 0:
+		profiler.record("release", Time.get_ticks_usec() - release_started)
+		profiler.add_count("released_chunks", released)
 	_stream_queue.clear()
 	_stream_pending.clear()
 	for offset_x in range(-radius, radius + 1):
@@ -1618,7 +1710,16 @@ func _build_stream_chunk(chunk_pos: Vector2i) -> void:
 	# Registered first so the rebuild is allowed to write surfaces.
 	_resident[chunk_pos] = true
 	_collision_held[chunk_pos] = true
-	_rebuild_chunk(chunk_pos, true, true)
+	# During gameplay the water surface goes through the existing worker queue
+	# drained by `step_water_rebuilds`, so activating a streamed chunk no longer
+	# blocks the main thread on synchronous water construction. Worlds that never
+	# drain that queue (direct tests, generation) keep the synchronous path.
+	var deferred_water := defer_water_rebuilds
+	_rebuild_chunk(chunk_pos, true, not deferred_water)
+	if deferred_water and chunks[chunk_pos].has_water():
+		queue_water_rebuild(chunk_pos)
+		if profiler.enabled:
+			profiler.add_count("stream_water_requests", 1)
 	node.visible = true
 	_stream_built += 1
 
@@ -1628,7 +1729,18 @@ func _release_chunk_visual(chunk_pos: Vector2i) -> void:
 		node.clear_visual()
 	_resident.erase(chunk_pos)
 	_water_applied_revision.erase(chunk_pos)
+	_drop_water_work(chunk_pos)
 	_stream_released += 1
+
+## Drops queued (not yet dispatched) water work for a chunk that is no longer
+## resident. An in-flight worker is left alone: its result is discarded by the
+## residency check and never marks the revision as applied.
+func _drop_water_work(chunk_pos: Vector2i) -> void:
+	if not _water_pending.erase(chunk_pos):
+		return
+	var index := _water_queue.find(chunk_pos)
+	if index >= 0:
+		_water_queue.remove_at(index)
 
 func _release_chunk_collision(chunk_pos: Vector2i) -> void:
 	var node: ChunkNode = chunk_nodes.get(chunk_pos)
@@ -1637,7 +1749,9 @@ func _release_chunk_collision(chunk_pos: Vector2i) -> void:
 	_collision_held.erase(chunk_pos)
 
 ## Collision-only build for a chunk that is not near the player. It keeps a
-## villager standing on ground that is currently outside the view.
+## villager standing on ground that is currently outside the view. Only data
+## the physics server needs is created: no terrain render mesh is retained, no
+## tree MultiMesh, no vegetation and no water surface.
 func _ensure_collision_ring(point: Vector3, radius: int) -> void:
 	var center := _chunk_of(point)
 	for offset_x in range(-radius, radius + 1):
@@ -1648,11 +1762,25 @@ func _ensure_collision_ring(point: Vector3, radius: int) -> void:
 			var node: ChunkNode = chunk_nodes.get(pos)
 			if node == null:
 				continue
+			var started := Time.get_ticks_usec()
 			var geometry := ChunkMesher.build_chunk_geometry(chunks, pos, false, _ao)
+			var geometry_us := Time.get_ticks_usec() - started
+			var terrain_started := Time.get_ticks_usec()
 			node.set_collision(geometry["faces"])
-			node.set_trees(Trees.build_chunk(chunks, pos), Trees.collision_faces(chunks, pos))
+			var terrain_us := Time.get_ticks_usec() - terrain_started
+			var tree_started := Time.get_ticks_usec()
+			var tree_faces := Trees.collision_faces(chunks, pos)
+			var tree_us := Time.get_ticks_usec() - tree_started
+			node.set_tree_collision(tree_faces)
 			_collision_held[pos] = true
 			_stream_collision_built += 1
+			if profiler.enabled:
+				profiler.record("collision_only", Time.get_ticks_usec() - started)
+				profiler.record("collision_only_geometry", geometry_us)
+				profiler.record("collision_only_tree", tree_us)
+				profiler.record("collision", terrain_us)
+				profiler.add_count("collision_chunk_builds", 1)
+				profiler.add_count("villager_collision_builds", 1)
 
 func _focus_chunk() -> Vector2i:
 	return _chunk_of(stream_focus)

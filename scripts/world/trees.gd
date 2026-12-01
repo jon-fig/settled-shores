@@ -9,41 +9,91 @@ extends RefCounted
 
 static var _meshes := {}
 static var _material: StandardMaterial3D
+## id-indexed tree flag, so the marker scan does not repeat dictionary lookups
+## for every cell of a chunk column.
+static var _tree_lookup := PackedByteArray()
 
-static func build_chunk(chunks: Dictionary, chunk_pos: Vector2i) -> Dictionary:
+## Unit cube corners and the outward-facing quad winding of a trunk collision
+## box. Shared so `collision_faces_from()` can write vertices in place instead
+## of allocating eight corners and six arrays per tree.
+const BOX_CORNERS: Array[Vector3] = [
+	Vector3(-0.5, -0.5, -0.5), Vector3(0.5, -0.5, -0.5), Vector3(0.5, 0.5, -0.5), Vector3(-0.5, 0.5, -0.5),
+	Vector3(-0.5, -0.5, 0.5), Vector3(0.5, -0.5, 0.5), Vector3(0.5, 0.5, 0.5), Vector3(-0.5, 0.5, 0.5),
+]
+const BOX_QUADS: Array[Array] = [
+	[0, 2, 1, 0, 3, 2], [5, 6, 4, 4, 6, 7], [1, 6, 5, 1, 2, 6],
+	[4, 7, 0, 0, 7, 3], [3, 7, 2, 2, 7, 6], [4, 0, 5, 5, 0, 1],
+]
+
+## Everything one voxel-column pass discovers about a chunk's trees: the
+## grouped visual transforms and the world-space centres that need trunk
+## collision. Visual construction and collision construction both consume this
+## list, so a chunk build never scans its column twice.
+class Markers extends RefCounted:
+	var groups: Dictionary = {}
+	var collision_cells := PackedVector3Array()
+
+## One scan of the chunk's tree markers. Safe to call on its own for a chunk
+## that only needs collision.
+static func scan(chunks: Dictionary, chunk_pos: Vector2i) -> Markers:
+	var markers := Markers.new()
 	var chunk: Chunk = chunks.get(chunk_pos)
-	var grouped := {}
 	if chunk == null:
-		return grouped
-	var origin := WorldConfig.chunk_origin(chunk_pos)
+		return markers
+	_ensure_lookup()
+	var lookup := _tree_lookup
+	var data := chunk.blocks
 	var size := WorldConfig.CHUNK_SIZE
-	for y in range(chunk.get_max_non_air_y() + 1):
+	var layer_stride := size * size
+	var max_y := chunk.get_max_non_air_y()
+	var origin := WorldConfig.chunk_origin(chunk_pos)
+	for y in range(max_y + 1):
+		var layer := y * layer_stride
 		for z in range(size):
+			var row := layer + z * size
 			for x in range(size):
-				var id := chunk.get_block(Vector3i(x, y, z))
-				if id not in [Blocks.NATURAL_OAK, Blocks.NATURAL_CONIFER, Blocks.NATURAL_PALM]:
+				var id := int(data[row + x])
+				if lookup[id] != 1:
+					continue
+				markers.collision_cells.append(
+					Vector3(origin.x + x + 0.5, y + 0.5, origin.z + z + 0.5))
+				# A trunk cell is part of the root's mesh, never a root itself.
+				if id == Blocks.NATURAL_TRUNK:
 					continue
 				var height := 1
-				while y + height < WorldConfig.WORLD_HEIGHT and chunk.get_block(Vector3i(x, y + height, z)) == Blocks.NATURAL_TRUNK:
+				var above := row + x + layer_stride
+				while y + height < WorldConfig.WORLD_HEIGHT and above < data.size() \
+						and int(data[above]) == Blocks.NATURAL_TRUNK:
 					height += 1
+					above += layer_stride
 				var variant := clampi(height, 4, 8)
 				var key := "%d:%d" % [id, variant]
-				var list: Array = grouped.get(key, [])
+				var list: Array = markers.groups.get(key, [])
 				var cell := Vector3i(origin.x + x, y, origin.z + z)
 				var angle := Vegetation._hash01(cell.x, cell.z, 401) * TAU
 				var scale := 0.92 + Vegetation._hash01(cell.x, cell.z, 409) * 0.16
 				var basis := (Basis(Vector3.UP, angle) * Basis.IDENTITY).scaled(Vector3(scale, scale, scale))
 				list.append(Transform3D(basis, Vector3(cell) + Vector3(0.5, 0.0, 0.5)))
-				grouped[key] = list
+				markers.groups[key] = list
+	return markers
+
+static func build_chunk(chunks: Dictionary, chunk_pos: Vector2i) -> Dictionary:
+	return build_chunk_from(scan(chunks, chunk_pos))
+
+## MultiMesh batches for an already discovered marker list.
+static func build_chunk_from(markers: Markers) -> Dictionary:
 	var result := {}
-	for key: String in grouped:
+	if markers == null:
+		return result
+	for key: String in markers.groups:
+		var transforms: Array = markers.groups[key]
 		var parts := key.split(":")
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = mesh_for(int(parts[0]), int(parts[1]))
-		mm.instance_count = grouped[key].size()
-		for index in range(mm.instance_count):
-			mm.set_instance_transform(index, grouped[key][index])
+		mm.instance_count = transforms.size()
+		for index in range(transforms.size()):
+			mm.set_instance_transform(index, transforms[index])
 		result[key] = mm
 	return result
 
@@ -153,31 +203,31 @@ static func _frond_segment(surface: SurfaceTool, a: Vector3, b: Vector3,
 	FacetedMesh.triangle(surface, right_a, right_b, left_b, tint.lightened(0.06))
 
 static func collision_faces(chunks: Dictionary, chunk_pos: Vector2i) -> PackedVector3Array:
-	var chunk: Chunk = chunks.get(chunk_pos)
+	return collision_faces_from(scan(chunks, chunk_pos))
+
+## Narrow trunk collision boxes for an already discovered marker list. Written
+## into one pre-sized array: 36 vertices per tree marker cell.
+static func collision_faces_from(markers: Markers) -> PackedVector3Array:
 	var faces := PackedVector3Array()
-	if chunk == null:
+	if markers == null or markers.collision_cells.is_empty():
 		return faces
-	var origin := WorldConfig.chunk_origin(chunk_pos)
-	for y in range(chunk.get_max_non_air_y() + 1):
-		for z in range(WorldConfig.CHUNK_SIZE):
-			for x in range(WorldConfig.CHUNK_SIZE):
-				if not Blocks.is_tree(chunk.get_block(Vector3i(x, y, z))):
-					continue
-				var center := Vector3(origin.x + x + 0.5, y + 0.5, origin.z + z + 0.5)
-				_append_box_faces(faces, center, Vector3(0.46, 1.0, 0.46))
+	faces.resize(markers.collision_cells.size() * 36)
+	var size := Vector3(0.46, 1.0, 0.46)
+	var offset := 0
+	for center: Vector3 in markers.collision_cells:
+		for quad: Array in BOX_QUADS:
+			for corner: int in quad:
+				faces[offset] = center + BOX_CORNERS[corner] * size
+				offset += 1
 	return faces
 
-static func _append_box_faces(out: PackedVector3Array, center: Vector3, size: Vector3) -> void:
-	var half := size * 0.5
-	var corners := [
-		center + Vector3(-half.x, -half.y, -half.z), center + Vector3(half.x, -half.y, -half.z),
-		center + Vector3(half.x, half.y, -half.z), center + Vector3(-half.x, half.y, -half.z),
-		center + Vector3(-half.x, -half.y, half.z), center + Vector3(half.x, -half.y, half.z),
-		center + Vector3(half.x, half.y, half.z), center + Vector3(-half.x, half.y, half.z),
-	]
-	for q in [[0, 2, 1, 0, 3, 2], [5, 6, 4, 4, 6, 7], [1, 6, 5, 1, 2, 6], [4, 7, 0, 0, 7, 3], [3, 7, 2, 2, 7, 6], [4, 0, 5, 5, 0, 1]]:
-		for index: int in q:
-			out.append(corners[index])
+static func _ensure_lookup() -> void:
+	if _tree_lookup.size() == 256:
+		return
+	_tree_lookup.resize(256)
+	for key: int in Blocks.DEFINITIONS.keys():
+		if bool(Blocks.DEFINITIONS[key].get("tree", false)):
+			_tree_lookup[key] = 1
 
 static func _tree_material() -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()

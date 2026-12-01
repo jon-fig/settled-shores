@@ -135,6 +135,41 @@ A windowed Compatibility / OpenGL 3.3 run on the same host (GTX 750 Ti) of the
 waterfall/pool capture scene measured 16.7 ms/frame over 120 frames on a wide
 water view, with no noticeable change from the transparency-mode switch.
 
+## Round 1 streaming: async water, shared tree scan, collision-only chunks
+
+Headless CPU measurement of one gameplay physics frame per step
+(`tests/bench_streaming_round1.gd`), 4.3 m/s walking at the medium draw
+distance, seed `4242 + chunks * 17`, version 11. Each step is
+`step_streaming(4.0)` followed by `step_water_rebuilds(3.0)`, matching
+`main.gd`'s order with `defer_runtime_rebuilds` and `defer_water_rebuilds` on.
+Profiling was enabled for both runs. These are main-thread processing costs, not
+rendered frame intervals.
+
+| Scenario | Metric | Before | After |
+| --- | --- | ---: | ---: |
+| Medium (128²) walk, 1,786 steps | mean / p99 / peak | 0.74 / 35.09 / 38.27 ms | 0.30 / 13.10 / 15.15 ms |
+| Large (256²) walk, 3,572 steps | mean / p99 / peak | 1.33 / 33.72 / 39.05 ms | 0.61 / 13.51 / 15.32 ms |
+| Huge (512²) walk, 7,144 steps | mean / p99 / peak | 1.37 / 32.91 / 38.21 ms | 0.66 / 13.11 / 15.18 ms |
+| Large teleport | p99 / peak | 39.18 / 172.28 ms | 15.14 / 56.17 ms |
+| Large villager walk | p99 / peak | 31.07 / 91.19 ms | 13.46 / 55.16 ms |
+| Large stationary control | p99 / peak | 35.27 / 37.05 ms | 15.10 / 15.11 ms |
+
+Per-chunk attribution changed as follows on the Medium walk:
+
+| Stage | Before | After |
+| --- | ---: | ---: |
+| Synchronous water on the main thread | 13.73 ms avg, 19.48 ms worst | 0 ms (worker build 14.99 ms avg off-thread) |
+| Water result application | counted in the above | 0.08 ms avg, 0.11 ms worst |
+| Tree markers, visuals and collision | part of the rebuild | 0.33 / 0.01 / 0.02 ms avg |
+| Whole chunk rebuild | 32.97 ms avg, 37.51 ms worst | 12.02 ms avg, 14.23 ms worst |
+
+Remaining costs are unchanged and are not claimed solved: terrain meshing is
+still synchronous (about 10 ms per chunk), a focus jump's guarantee ring builds
+up to nine chunks in one step (32–45 ms), and villager collision rings are
+unbudgeted (33–61 ms worst in the villager scenarios). Collision-only chunks now
+skip tree MultiMeshes, vegetation and water, and measure 10–11 ms each, almost
+all of it the synchronous terrain mesher.
+
 ## NPC water movement and frame spikes
 
 A one-block-deep crossing with one villager produced 65 `STEP_JUMP_VELOCITY`

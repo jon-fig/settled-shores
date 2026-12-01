@@ -11,6 +11,7 @@ const SUITES := [
 	preload("res://tests/test_water_phase3.gd"),
 	preload("res://tests/test_water_surface.gd"),
 	preload("res://tests/test_water_rebuild.gd"),
+	preload("res://tests/test_streaming_round1.gd"),
 	preload("res://tests/test_chunk.gd"),
 	preload("res://tests/test_world.gd"),
 	preload("res://tests/test_mesh.gd"),

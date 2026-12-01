@@ -157,6 +157,14 @@ rebuilt for it. During gameplay `main.gd` enables `defer_water_rebuilds` next to
 steps the queue with a 3 ms default budget, applying at least one finished
 surface per step.
 
+Streamed chunk activation uses this same queue: a chunk that becomes resident
+with water asks for a worker rebuild instead of building the surface inline.
+Requests are dispatched nearest the player, at most three jobs are in flight at
+once, and a chunk with no water cells clears its surface without a snapshot.
+Releasing a chunk removes queued work; an in-flight result for a released chunk
+is discarded and does not mark the revision as applied, so the surface is
+rebuilt when the chunk is revealed again.
+
 Construction runs on `WorkerThreadPool` from a snapshot containing the chunk and
 all eight neighbours used for shared corners, plus their revisions and the world
 generation. Only `ArrayMesh` creation and scene assignment happen on the main

@@ -11,8 +11,22 @@ extends RefCounted
 const SPIKE_MS := 8.0
 const MAX_SPIKES := 32
 const SECTIONS := [
-	"water_tick", "water_mesh", "water_mesh_build", "terrain_mesh", "collision",
-	"farm_growth", "farm_visuals", "simulation", "chunk_rebuild", "edit", "pathfinding", "npc_tick", "boat", "save", "preparation",
+	"water_tick", "water_mesh", "water_mesh_build", "water_worker_prepare",
+	"water_result_apply", "terrain_mesh", "terrain_mesh_assign", "collision",
+	"farm_growth", "farm_visuals", "simulation", "chunk_rebuild", "edit", "pathfinding",
+	"npc_tick", "boat", "save", "preparation",
+	# Round 1 streaming attribution.
+	"stream_step", "stream_region", "guarantee_ring", "villager_ring",
+	"collision_only", "collision_only_geometry", "collision_only_tree",
+	"tree_scan", "tree_visuals", "tree_collision", "release",
+]
+## Counters recorded with [method add_count]: how many operations happened, not
+## how long they took. Reported separately so a count never pollutes a timing.
+const COUNTERS := [
+	"visual_chunk_builds", "collision_chunk_builds", "synchronous_water_builds",
+	"stream_water_requests", "async_water_requests", "water_duplicate_requests",
+	"water_stale_results", "water_results_discarded", "water_chunks_built",
+	"guarantee_ring_builds", "villager_collision_builds", "released_chunks",
 ]
 
 var enabled := false
@@ -103,12 +117,17 @@ func summary() -> Dictionary:
 	for name: String in SECTIONS:
 		if _sections.has(name):
 			sections[name] = section_stats(name)
+	var counters := {}
+	for name: String in COUNTERS:
+		if _sections.has(name):
+			counters[name] = int(_sections[name]["count"])
 	var spike_summary: Array = []
 	for spike: Dictionary in _spikes:
 		spike_summary.append(spike.duplicate())
 	return {
 		"enabled": enabled,
 		"sections": sections,
+		"counters": counters,
 		"gauges": _gauges.duplicate(),
 		"frames": frame_count,
 		"average_frame_ms": float(frame_total_us) / float(maxi(1, frame_count)) / 1000.0,
@@ -127,6 +146,12 @@ func report() -> String:
 		lines.append("  %-14s count %-6d avg %7.2f ms  worst %7.2f ms  last %6.2f ms" % [
 			name, int(stats["count"]), stats["average_ms"], stats["worst_ms"], stats["last_ms"],
 		])
+	var counter_parts: Array[String] = []
+	for name: String in COUNTERS:
+		if _sections.has(name):
+			counter_parts.append("%s=%d" % [name, int(_sections[name]["count"])])
+	if not counter_parts.is_empty():
+		lines.append("  counters: " + ", ".join(counter_parts))
 	if not _gauges.is_empty():
 		var gauge_parts: Array[String] = []
 		for key: String in _gauges.keys():
