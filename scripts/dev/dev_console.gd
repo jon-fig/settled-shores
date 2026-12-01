@@ -210,6 +210,7 @@ func _register_commands() -> void:
 	registry.register("vsync", "vsync on|off", "Enable or disable V-Sync", 1, 1, _cmd_vsync)
 	registry.register("fps_limit", "fps_limit N", "Set the FPS cap (0 = uncapped)", 1, 1, _cmd_fps_limit)
 	registry.register("chunks", "chunks", "Show chunk count and world size", 0, 0, _cmd_chunks)
+	registry.register("draw_distance", "draw_distance [low|medium|high|very_high]", "Show or set the rendered chunk distance", 0, 1, _cmd_draw_distance)
 	registry.register("water_info", "water_info", "Water at player feet", 0, 0, _cmd_water_info)
 	registry.register("water_stats", "water_stats", "Water queue workload", 0, 0, _cmd_water_stats)
 	registry.register("water_source", "water_source X Y Z [remove]", "Create or remove a source", 3, 4, _cmd_water_source)
@@ -445,7 +446,8 @@ func _cmd_chunks(_args: PackedStringArray) -> String:
 	if world == null:
 		return NO_SESSION
 	var state: Dictionary = world.get_world_state()
-	return "Chunks: %d (%dx%d), world %dx%d blocks, height %d, %d modified." % [
+	var streaming: Dictionary = world.chunk_streaming_state()
+	return "Chunks: %d (%dx%d), world %dx%d blocks, height %d, %d modified; %d/%d rendered at %s (%d blocks), %d collision, %d pending." % [
 		int(state["chunks_loaded"]),
 		int(state["chunks_x"]),
 		int(state["chunks_z"]),
@@ -453,6 +455,41 @@ func _cmd_chunks(_args: PackedStringArray) -> String:
 		int(state["chunks_z"]) * int(state["chunk_size"]),
 		int(state["height"]),
 		int(state["chunks_modified"]),
+		int(streaming["chunks_resident"]),
+		int(streaming["chunks_total"]),
+		String(streaming["draw_distance"]),
+		int(streaming["draw_blocks"]),
+		int(streaming["chunks_collision"]),
+		int(streaming["stream_pending"]),
+	]
+
+func _cmd_draw_distance(args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	if args.is_empty():
+		var state: Dictionary = world.chunk_streaming_state()
+		return "Draw distance: %s (%d chunks, %d blocks); %d/%d chunks rendered, %d with collision, %d pending." % [
+			String(state["draw_distance"]),
+			int(state["draw_chunks"]),
+			int(state["draw_blocks"]),
+			int(state["chunks_resident"]),
+			int(state["chunks_total"]),
+			int(state["chunks_collision"]),
+			int(state["stream_pending"]),
+		]
+	var key := String(args[0]).strip_edges().to_lower()
+	if not DrawDistance.is_key(key):
+		return "Error: draw_distance expects one of %s" % ", ".join(DrawDistance.ORDER)
+	if main != null and main.has_method("apply_draw_distance"):
+		var error: String = main.apply_draw_distance(key)
+		if error != "":
+			return "Error: %s" % error
+	else:
+		world.set_draw_distance(key)
+	var applied: Dictionary = world.chunk_streaming_state()
+	return "Draw distance set to %s: %d chunks (%d blocks), fog ends at %d m." % [
+		key, int(applied["draw_chunks"]), int(applied["draw_blocks"]), int(DrawDistance.fog_end(key)),
 	]
 
 func _cmd_seed(_args: PackedStringArray) -> String:

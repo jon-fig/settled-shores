@@ -175,6 +175,18 @@ func _canopy() -> void:
 	tf.check(is_equal_approx(player.camera.position.y, Player.EYE_HEIGHT), "standing camera returns to eye height")
 
 func _generated_canopy() -> void:
+	# Natural trees now render from marker columns and a shared mesh, so there is
+	# no incidental LEAVES terrain to walk on. Build a deterministic stepped
+	# crown inside the spawn clearing: two adjacent canopy heights exercise the
+	# same capsule and crouch behaviour without depending on the seed.
+	var edits := []
+	for x in range(26, 30):
+		for z in range(27, 31):
+			edits.append({"position": Vector3i(x, 30, z), "block": Blocks.LEAVES})
+	for x in range(30, 34):
+		for z in range(27, 31):
+			edits.append({"position": Vector3i(x, 31, z), "block": Blocks.LEAVES})
+	world.set_blocks(edits)
 	var ledge := Vector3i.ZERO
 	var step := 0
 	for z in range(2, world.chunks_z * WorldConfig.CHUNK_SIZE - 2):
@@ -187,7 +199,7 @@ func _generated_canopy() -> void:
 				break
 		if step != 0:
 			break
-	tf.check(step != 0, "generated terrain contains adjacent stepped leaf surfaces")
+	tf.check(step != 0, "the purpose-built canopy contains adjacent stepped leaf surfaces")
 	if step == 0:
 		return
 	var start := VoxelNavigation.center_of(ledge)
@@ -200,7 +212,7 @@ func _generated_canopy() -> void:
 	Input.action_release("jump")
 	Input.action_release(direction)
 	await _frames(65)
-	tf.check(player.is_on_floor() and absf(player.position.y - (start.y - 1)) < 0.02, "jump lands on the adjacent lower generated crown")
+	tf.check(player.is_on_floor() and absf(player.position.y - (start.y - 1)) < 0.02, "jump lands on the adjacent lower purpose-built crown")
 	var blocked := PlayerSafety.is_body_blocked(world, player.position, player.get_body_size())
 	if blocked:
 		var box := PlayerSafety.body_aabb(player.position, player.get_body_size())
@@ -329,7 +341,10 @@ func _villager_work() -> void:
 	var mining_diagnostics: Dictionary = npc.tasks.last_result.get("diagnostics", {})
 	tf.check(mining_diagnostics.has("search_origin") and mining_diagnostics.has("path_probes") and mining_diagnostics.has("resource_probes"), "successful mining reports search origin and bounded probe counts")
 	tf.check(saw_pick, "working villager switches to the stone pickaxe")
-	npc.survival.needs.hydration = 5.0
+	# One flask restores 55 hydration and the drink cooldown is 30 s, so a
+	# starting reserve of 20 is the lowest value one drink can bring above the
+	# 65 recovery threshold inside this bounded wait.
+	npc.survival.needs.hydration = 20.0
 	for _i in range(600):
 		await tree.physics_frame
 		if npc.survival.needs.hydration >= npc.tasks.recovered_threshold:

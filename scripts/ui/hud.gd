@@ -707,8 +707,15 @@ func _refresh_debug() -> void:
 	_fps_label.text = "FPS  %d" % fps
 	_perf_label.text = "Frame  %.2f ms" % (1000.0 / maxf(1.0, float(fps)))
 	if world != null and is_instance_valid(world):
-		var state: Dictionary = world.get_world_state()
-		_world_label.text = "Chunks %d   ·   Seed %d" % [int(state["chunks_loaded"]), int(state["seed"])]
+		# Streaming counters only. get_world_state() scans every chunk, so it is
+		# deliberately not called from a per-frame overlay.
+		var state: Dictionary = world.chunk_streaming_state()
+		_world_label.text = "Chunks %d/%d   ·   Draw %d m   ·   Seed %d" % [
+			int(state["chunks_resident"]),
+			int(state["chunks_total"]),
+			int(state["draw_blocks"]),
+			world.world_seed,
+		]
 	if player != null and is_instance_valid(player):
 		var position: Vector3 = player.global_position
 		_pos_label.text = "XYZ  %.1f, %.1f, %.1f" % [position.x, position.y, position.z]

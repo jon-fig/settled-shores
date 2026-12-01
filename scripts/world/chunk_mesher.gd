@@ -143,7 +143,7 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 			for x in range(size):
 				var index := row + x
 				var block_id := int(data[index])
-				if block_id == Blocks.AIR or Blocks.is_water(block_id):
+				if block_id == Blocks.AIR or Blocks.is_water(block_id) or Blocks.is_tree(block_id):
 					continue
 				# Decorations are drawn as instanced quads and never collide.
 				if decoration[block_id] == 1:

@@ -15,6 +15,7 @@ var _status: Label
 var _display: OptionButton
 var _internal_resolution: OptionButton
 var _graphics: OptionButton
+var _draw_distance: OptionButton
 var _shadows: CheckButton
 var _effect_buttons := {}
 var _vsync: CheckButton
@@ -80,6 +81,14 @@ func _ready() -> void:
 	for preset: String in GameSettings.GRAPHICS_PRESETS:
 		_graphics.add_item("Medium (Recommended)" if preset == "medium" else preset.capitalize())
 	_row(_preferences, "Graphics preset", _graphics)
+	_draw_distance = OptionButton.new()
+	for key: String in DrawDistance.ORDER:
+		_draw_distance.add_item(DrawDistance.label(key))
+		_draw_distance.set_item_metadata(_draw_distance.item_count - 1, key)
+	_draw_distance.tooltip_text = "Distance at which chunk terrain is rendered. Fog conceals the edge; collision is kept beyond it either way."
+	_row(_preferences, "Draw distance", _draw_distance)
+	_draw_distance.item_selected.connect(func(index: int) -> void:
+		preference_changed.emit("draw_distance", _draw_distance.get_item_metadata(index)))
 	_shadows = _toggle(_preferences, "Directional shadows", "shadows_enabled")
 	for key: String in GameSettings.EFFECTS:
 		_effect_buttons[key] = _toggle(_preferences, GameSettings.EFFECTS[key], key)
@@ -173,6 +182,7 @@ func open(settings: GameSettings, ai := {}) -> void:
 	_display.select(DisplaySettings.MODES.keys().find(settings.display_mode))
 	_internal_resolution.select(maxi(0, DisplaySettings.INTERNAL_RESOLUTION_ORDER.find(settings.internal_resolution)))
 	_graphics.select(GameSettings.GRAPHICS_PRESETS.find(settings.graphics_preset))
+	_draw_distance.select(maxi(0, DrawDistance.ORDER.find(settings.draw_distance)))
 	_shadows.disabled = settings.graphics_preset == "low"
 	_shadows.set_pressed_no_signal(settings.shadows_enabled)
 	for key: String in _effect_buttons:

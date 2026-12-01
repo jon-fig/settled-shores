@@ -149,6 +149,10 @@ func _face_bounds(faces: PackedVector3Array) -> AABB:
 		box = box.expand(point)
 	return box
 
+## Trunk bases of the current natural trees. Round 4 replaced the voxel
+## WOOD/LEAVES tree with marker columns, so a base is the root marker (oak or
+## conifer) with another marker directly above it. Palms have their own tighter
+## grove spacing and are excluded from the oak-spacing check.
 func _trunk_bases(world: VoxelWorld) -> Array[Vector2i]:
 	var bases: Array[Vector2i] = []
 	var width := world.chunks_x * WorldConfig.CHUNK_SIZE
@@ -156,13 +160,11 @@ func _trunk_bases(world: VoxelWorld) -> Array[Vector2i]:
 	for z in range(depth):
 		for x in range(width):
 			for y in range(1, WorldConfig.WORLD_HEIGHT - 1):
-				if world.get_block(Vector3i(x, y, z)) != Blocks.WOOD:
+				if world.get_block(Vector3i(x, y, z)) not in [Blocks.NATURAL_OAK, Blocks.NATURAL_CONIFER]:
 					continue
-				# A trunk base is grass-supported wood that continues upward;
-				# short horizontal branch blocks are not counted as trees.
-				if world.get_block(Vector3i(x, y - 1, z)) != Blocks.GRASS:
+				if Blocks.is_tree(world.get_block(Vector3i(x, y - 1, z))):
 					continue
-				if world.get_block(Vector3i(x, y + 1, z)) != Blocks.WOOD:
+				if not Blocks.is_tree(world.get_block(Vector3i(x, y + 1, z))):
 					continue
 				bases.append(Vector2i(x, z))
 	return bases

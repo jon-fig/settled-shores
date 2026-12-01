@@ -11,6 +11,8 @@ func run(tf: TestFramework) -> void:
 	_cascade_slope(tf)
 	_deep_drop_stays_a_waterfall(tf)
 	_flat_lake(tf)
+	_stacked_full_water_keeps_surface(tf)
+	_natural_edge_hides_outer_faces(tf)
 	_no_internal_faces(tf)
 	_chunk_border_corners(tf)
 	_tapered_weak_flow(tf)
@@ -189,6 +191,34 @@ func _flat_lake(tf: TestFramework) -> void:
 		return
 	for vertex: Vector3 in _vertices(mesh, Vector3.UP):
 		tf.check(_near(vertex.y, 13.0), "all sixteen lake top corners stay flat")
+
+func _stacked_full_water_keeps_surface(tf: TestFramework) -> void:
+	tf.begin_suite("Water surface: stacked full columns")
+	var chunks := _chunk_with({
+		Vector3i(4, 11, 4): Blocks.SPRING,
+		Vector3i(4, 12, 4): Blocks.SPRING,
+	})
+	var mesh := WaterMesh.build(chunks, Vector2i.ZERO)
+	tf.check(mesh != null, "the stacked water column produces a mesh")
+	if mesh == null:
+		return
+	for vertex: Vector3 in _vertices(mesh, Vector3.UP):
+		tf.check(_near(vertex.y, 13.0), "the top face remains at the current full-water level")
+
+func _natural_edge_hides_outer_faces(tf: TestFramework) -> void:
+	tf.begin_suite("Water surface: natural world border")
+	var chunks := _chunk_with({Vector3i(0, 12, 4): Blocks.SPRING})
+	var ordinary := WaterMesh.build(chunks, Vector2i.ZERO)
+	var coastal := WaterMesh.build(chunks, Vector2i.ZERO, true)
+	tf.check(ordinary != null and coastal != null, "both edge mesh modes produce water")
+	if ordinary == null or coastal == null:
+		return
+	tf.check(_vertices(ordinary, Vector3.LEFT).size() > 0,
+		"ordinary water keeps its exposed border face")
+	tf.equal(_vertices(coastal, Vector3.LEFT).size(), 0,
+		"natural coastal water omits the exterior vertical face")
+	tf.check(_vertices(coastal, Vector3.UP).size() > 0,
+		"coastal water still has a visible surface from above")
 
 func _no_internal_faces(tf: TestFramework) -> void:
 	tf.begin_suite("Water surface: no internal faces")

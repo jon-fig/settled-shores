@@ -20,6 +20,8 @@ const WORLD_HEIGHT := WorldConfig.WORLD_HEIGHT
 var world_seed: int = 0
 var biome_environment: Dictionary = {}
 var generation_version: int = WorldGenerator.GENERATION_VERSION
+## Version 9 natural-world inputs. Empty means the balanced island defaults.
+var generation_settings: Dictionary = {}
 var chunks_x: int = WorldConfig.DEFAULT_CHUNKS_X
 var chunks_z: int = WorldConfig.DEFAULT_CHUNKS_Z
 var spawn_position: Vector3 = Vector3(8.5, 30.0, 8.5)
@@ -105,7 +107,34 @@ var profiler := PerfProfiler.new()
 var water := WaterSimulation.new()
 var farm: Agriculture
 
+# ---------------------------------------------------------------------------
+# Draw distance and chunk residency (rendering only)
+# ---------------------------------------------------------------------------
+## Authoritative voxel data is always resident. These fields only decide which
+## chunks also carry a mesh, vegetation, water surface and collision. Streaming
+## never regenerates terrain, never changes a save and never touches the block
+## data other systems query.
+var streaming_enabled := false
+var draw_distance := DrawDistance.DEFAULT_KEY
+## Point the rendered region follows. Set by the session each frame; spawn is a
+## safe default for headless callers that never enable streaming.
+var stream_focus := Vector3.ZERO
+## Extra points whose chunks need local collision even outside the visual
+## radius (for example villagers working beyond the player's view).
+var stream_focus_points: Array[Vector3] = []
+var stream_budget_ms := 4.0
+var _resident: Dictionary = {}
+var _collision_held: Dictionary = {}
+var _stream_queue: Array[Vector2i] = []
+var _stream_pending: Dictionary = {}
+var _stream_origin := Vector3(INF, INF, INF)
+var _stream_built := 0
+var _stream_released := 0
+var _stream_collision_built := 0
+
 func _physics_process(delta: float) -> void:
+	if streaming_enabled and not _preparing and not simulation_paused:
+		step_streaming(stream_budget_ms)
 	if defer_runtime_rebuilds and not simulation_paused:
 		step_runtime_rebuilds(rebuild_budget_ms)
 	if defer_water_rebuilds and not simulation_paused:
@@ -307,6 +336,11 @@ func _ensure_environment() -> void:
 		environment.ambient_light_color = Color(0.62, 0.70, 0.80)
 		environment.ambient_light_sky_contribution = 0.0
 		environment.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+		# A gentle filmic curve restores contrast without crushing shaded voxel
+		# faces. The old linear output made sun and ambient contributions nearly
+		# indistinguishable on the pale grass atlas.
+		environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+		environment.tonemap_exposure = GraphicsConfig.TONEMAP_EXPOSURE
 		_environment_node = WorldEnvironment.new()
 		_environment_node.name = "Environment"
 		_environment_node.environment = environment
@@ -328,6 +362,7 @@ func _ensure_environment() -> void:
 		_sky_disk.light_energy = 1.25
 		add_child(_sky_disk)
 		apply_graphics(_graphics_preset, _shadows_enabled, effect_preferences)
+		apply_fog_range()
 
 	_apply_visuals()
 
@@ -350,7 +385,7 @@ func apply_graphics(preset: String, shadows: bool, effects := {}) -> void:
 	var high := preset == "high"
 	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if high else DirectionalLight3D.SHADOW_ORTHOGONAL
 	_sun.directional_shadow_blend_splits = high
-	_sun.directional_shadow_max_distance = 44.0 if high else 26.0
+	_sun.directional_shadow_max_distance = GraphicsConfig.SHADOW_DISTANCE_HIGH if high else GraphicsConfig.SHADOW_DISTANCE_MEDIUM
 	var shading := BaseMaterial3D.SHADING_MODE_UNSHADED if preset == "low" else BaseMaterial3D.SHADING_MODE_PER_PIXEL
 	_material.shading_mode = shading
 	villager_material.shading_mode = shading
@@ -417,11 +452,17 @@ func update_daylight() -> void:
 	var env := _environment_node.environment
 	env.background_color = horizon
 	if lit:
-		env.ambient_light_color = Color("#909dbb").lerp(Color("#e7e5e0"), light).lerp(Color("#e8bea1"), twilight * 0.45)
-		env.ambient_light_energy = lerpf(0.56, 0.77, light)
+		# Cool fill in shade, warm at twilight, and much weaker than the sun at
+		# midday so voxel faces keep their own light/dark structure.
+		env.ambient_light_color = Color("#7f8fae").lerp(Color("#d5dde5"), light).lerp(Color("#e0a884"), twilight * 0.55)
+		env.ambient_light_energy = lerpf(
+			GraphicsConfig.AMBIENT_NIGHT_ENERGY,
+			GraphicsConfig.AMBIENT_MIDDAY_ENERGY,
+			light
+		)
 	else:
-		env.ambient_light_color = Color(0.24, 0.28, 0.42).lerp(Color(0.62, 0.70, 0.80), light)
-		env.ambient_light_energy = 0.9
+		env.ambient_light_color = Color(0.22, 0.26, 0.40).lerp(Color(0.55, 0.64, 0.76), light)
+		env.ambient_light_energy = lerpf(0.42, 0.72, light)
 	if env.sky != null:
 		if lit:
 			var atmosphere := env.sky.sky_material as ShaderMaterial
@@ -441,8 +482,8 @@ func update_daylight() -> void:
 				env.sky.sky_material = atmosphere
 			horizon = horizon.lerp(Color("#e6ac92"), twilight * 0.85)
 			atmosphere.set_shader_parameter("horizon", horizon)
-			atmosphere.set_shader_parameter("zenith", Color("#17233d").lerp(Color("#5996ce"), light))
-			atmosphere.set_shader_parameter("cloud_cover", 0.48 if effect_preferences.get("clouds", true) else -1.0)
+			atmosphere.set_shader_parameter("zenith", Color("#17233d").lerp(Color("#3f86c4"), light))
+			atmosphere.set_shader_parameter("cloud_cover", 0.38 if effect_preferences.get("clouds", true) else -1.0)
 			atmosphere.set_shader_parameter("daylight", light)
 			atmosphere.set_shader_parameter("sun_direction", Basis.from_euler(Vector3(-angle, deg_to_rad(38.0), 0.0)).z)
 		else:
@@ -458,8 +499,15 @@ func update_daylight() -> void:
 			sky.sky_horizon_color = horizon
 			sky.ground_horizon_color = horizon
 	env.fog_enabled = lit and effect_preferences.get("fog", true)
-	env.fog_density = 0.005 if _graphics_preset == "high" else 0.003
-	env.fog_light_color = horizon
+	var fog_density := GraphicsConfig.FOG_DENSITY_HIGH if _graphics_preset == "high" else GraphicsConfig.FOG_DENSITY_MEDIUM
+	env.fog_density = lerpf(GraphicsConfig.FOG_DENSITY_NIGHT, fog_density, light)
+	# Depth fog is what actually hides the edge of the rendered region, so it
+	# follows the selected draw distance instead of a fixed distance.
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_depth_begin = DrawDistance.fog_start(draw_distance)
+	env.fog_depth_end = DrawDistance.fog_end(draw_distance)
+	env.fog_depth_curve = 1.0
+	env.fog_light_color = horizon.lerp(Color("#9bb9c6"), light * 0.35)
 	env.fog_sky_affect = 0.0
 	_sky_disk.rotation = Vector3(-angle, deg_to_rad(38.0), 0.0)
 	_sky_disk.visible = _enhanced_visuals and elevation > -0.04
@@ -470,15 +518,28 @@ func update_daylight() -> void:
 		_sky_disk.visible = _enhanced_visuals
 		_sky_disk.light_color = Color("#b7cbe4")
 	_sun.visible = lit and elevation > 0.0
-	_sun.light_color = Color("#ffc997").lerp(Color("#fff5e7"), direct)
-	_sun.light_energy = 0.27 * direct
+	_sun.light_color = Color("#ffb87e").lerp(Color("#fff3dc"), direct)
+	_sun.light_energy = lerpf(GraphicsConfig.SUN_SUNSET_ENERGY, GraphicsConfig.SUN_MIDDAY_ENERGY, direct)
 
 	_sun.shadow_enabled = lit and _shadows_enabled and elevation > 0.10
-	_sun.shadow_opacity = 0.72 * smoothstep(0.10, 0.32, elevation)
+	_sun.shadow_opacity = GraphicsConfig.SUN_SHADOW_OPACITY * smoothstep(0.10, 0.32, elevation)
 
 	_material.albedo_color = Color.WHITE if lit else Color(0.52, 0.56, 0.68).lerp(Color.WHITE, light)
-	_plant_material.set_shader_parameter("wind_strength", 0.032 if lit and effect_preferences.get("wind", true) else 0.0)
+	_plant_material.set_shader_parameter("wind_strength", GraphicsConfig.WIND_GRASS if lit and effect_preferences.get("wind", true) else 0.0)
 	_plant_material.set_shader_parameter("tint", Color("#65718a").lerp(Color.WHITE, light) if lit else Color.WHITE)
+	var water_fog := env.fog_light_color
+	for node: ChunkNode in chunk_nodes.values():
+		var material := node.water_instance.material_override as ShaderMaterial
+		if material != null:
+			material.set_shader_parameter("fog_color", water_fog)
+			material.set_shader_parameter("animation", GraphicsConfig.WATER_ANIMATION if effect_preferences.get("water", true) else 0.0)
+			material.set_shader_parameter("world_size", Vector2(chunks_x * CHUNK_SIZE, chunks_z * CHUNK_SIZE)
+				if WorldGenerator.is_natural_version(generation_version) else Vector2.ZERO)
+			material.set_shader_parameter("coastal_fade", GraphicsConfig.COASTAL_WATER_FADE)
+	if _ocean_material != null:
+		_ocean_material.set_shader_parameter("horizon_color", water_fog.lerp(GraphicsConfig.OCEAN_HORIZON, 0.55))
+		_ocean_material.set_shader_parameter("animation", 1.0 if effect_preferences.get("water", true) else 0.0)
+		_ocean_material.set_shader_parameter("daylight", light)
 
 func spring_cell() -> Vector3i:
 	return Vector3i(chunks_x * CHUNK_SIZE / 2 + 4, WorldGenerator.SPAWN_LEVEL, chunks_z * CHUNK_SIZE / 2 - 4)
@@ -521,7 +582,9 @@ func generate(
 			var chunk_pos := Vector2i(cx, cz)
 			chunks[chunk_pos] = Chunk.new(chunk_pos)
 
-	spawn_position = WorldGenerator.generate(chunks, world_seed, chunks_x, chunks_z, generation_version)
+	spawn_position = WorldGenerator.generate(
+		chunks, world_seed, chunks_x, chunks_z, generation_version, generation_settings
+	)
 	biome_environment = WorldGenerator.last_environment.duplicate(true)
 
 	# Terrain generation is not a player edit: chunks start unmodified so saves
@@ -530,6 +593,12 @@ func generate(
 		chunk.modified = false
 
 	_create_chunk_nodes()
+	if streaming_enabled:
+		# A fresh world is entered at its spawn; the session may move the focus
+		# afterwards (save loading restores the player position).
+		stream_focus = spawn_position
+		_stream_origin = Vector3(INF, INF, INF)
+	apply_fog_range()
 	if p_rebuild:
 		rebuild_all()
 
@@ -614,6 +683,9 @@ func _take_drop(cell: Vector3i, remaining: int) -> bool:
 	return true
 
 func clear() -> void:
+	if is_instance_valid(_ocean_horizon):
+		_ocean_horizon.free()
+	_ocean_horizon = null
 	sim_speed = 1
 	last_sim_steps = 1
 	farm = Agriculture.new(self)
@@ -634,12 +706,18 @@ func clear() -> void:
 	placed_resources.clear()
 	_chunk_revisions.clear()
 	_water_applied_revision.clear()
+	_resident.clear()
+	_collision_held.clear()
+	_stream_queue.clear()
+	_stream_pending.clear()
+	_stream_origin = Vector3(INF, INF, INF)
 
 func _exit_tree() -> void:
 	# A worker must never outlive the job it writes into.
 	cancel_water_rebuilds()
 
 func _create_chunk_nodes() -> void:
+	_build_ocean_horizon()
 	for chunk_pos: Vector2i in chunks.keys():
 		var node := ChunkNode.new(chunk_pos)
 		chunk_nodes[chunk_pos] = node
@@ -720,10 +798,18 @@ func get_world_state() -> Dictionary:
 		"chunks_z": chunks_z,
 		"chunk_size": CHUNK_SIZE,
 		"height": WORLD_HEIGHT,
+		"generation_version": generation_version,
+		"generation_settings": generation_settings.duplicate(true),
+		"palette": biome_environment.get("palette", []).duplicate(),
 		"chunks_loaded": chunks.size(),
 		"chunks_modified": modified,
 		"non_air_blocks": non_air,
 		"spawn": spawn_position,
+		"streaming_enabled": streaming_enabled,
+		"draw_distance": draw_distance,
+		"draw_blocks": int(DrawDistance.blocks(draw_distance)),
+		"chunks_visible": _resident.size(),
+		"chunks_collision": _collision_held.size(),
 	}
 
 # ---------------------------------------------------------------------------
@@ -735,6 +821,44 @@ func set_block(world_pos: Vector3i, block_id: int, built := false, paid := false
 
 func remove_block(world_pos: Vector3i) -> bool:
 	return set_block(world_pos, Blocks.AIR)
+
+func tree_root(cell: Vector3i) -> Vector3i:
+	if not Blocks.is_tree(get_block(cell)):
+		return cell
+	var probe := cell
+	while probe.y > 0 and get_block(probe) == Blocks.NATURAL_TRUNK:
+		probe += Vector3i.DOWN
+	return probe
+
+## Removes one natural tree identity in a single edit and briefly animates its
+## shared mesh around the base. The authoritative markers vanish immediately,
+## preventing duplicate harvests and resource-search reservations.
+func fell_tree(cell: Vector3i) -> bool:
+	var root := tree_root(cell)
+	var species := get_block(root)
+	if species not in [Blocks.NATURAL_OAK, Blocks.NATURAL_CONIFER, Blocks.NATURAL_PALM]:
+		return false
+	var height := 1
+	while get_block(root + Vector3i.UP * height) == Blocks.NATURAL_TRUNK:
+		height += 1
+	var edits: Array = []
+	for offset in range(height):
+		edits.append({"position": root + Vector3i.UP * offset, "block": Blocks.AIR})
+	if not set_blocks(edits):
+		return false
+	if is_inside_tree():
+		var pivot := Node3D.new()
+		pivot.position = Vector3(root) + Vector3(0.5, 0.0, 0.5)
+		var visual := MeshInstance3D.new()
+		visual.mesh = Trees.mesh_for(species, clampi(height, 4, 8))
+		pivot.add_child(visual)
+		add_child(pivot)
+		var direction := -1.0 if Vegetation._hash01(root.x, root.z, world_seed + 503) < 0.5 else 1.0
+		var tween := pivot.create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		tween.tween_property(pivot, "rotation:z", direction * 1.48, 0.85)
+		tween.tween_interval(0.18)
+		tween.tween_callback(pivot.queue_free)
+	return true
 
 func place_bed(cell: Vector3i, facing: int) -> bool:
 	if not beds.place(self, cell, facing):
@@ -787,6 +911,12 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 		if chunk == null:
 			return false
 		var local := WorldConfig.local_from_world(world_pos)
+		# A natural tree is one harvestable identity. Never overwrite its marker
+		# or trunk with a different block: that would leave an orphaned column
+		# with no root and no valid felling animation. Clearing it to AIR is how
+		# harvesting and support collapse remove trees.
+		if block_id != Blocks.AIR and Blocks.is_tree(chunk.get_block(local)):
+			return false
 		writes.append({"chunk": chunk, "local": local, "block": block_id, "position": world_pos})
 
 	var changed_positions: Array[Vector3i] = []
@@ -811,6 +941,10 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 
 	# Decorations cannot float: removing whatever supported one removes it too.
 	_remove_dangling_decorations(changed, changed_positions)
+	# A tree is anchored at its root. Digging out the soil beneath that root
+	# collapses the whole marker column rather than leaving a floating tree that
+	# can still be harvested in mid-air.
+	_collapse_unsupported_trees(changed, changed_positions)
 	farm.blocks_changed(changed)
 	if built:
 		# A shelter can incorporate an existing log. Its ownership changes
@@ -874,6 +1008,10 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 			queue_runtime_rebuild(chunk_pos, vegetation_dirty.has(chunk_pos))
 	else:
 		for chunk_pos: Vector2i in dirty.keys():
+			# A hidden chunk has no surfaces to refresh; its bytes are already
+			# authoritative and the mesh is built on reveal.
+			if streaming_enabled and not _resident.has(chunk_pos):
+				continue
 			var timings := _rebuild_chunk(chunk_pos, vegetation_dirty.has(chunk_pos))
 			mesh_chunks += 1
 			mesh_us += int(timings["mesh_us"])
@@ -898,7 +1036,8 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 			if dirty.has(chunk_pos) or not chunk_nodes.has(chunk_pos):
 				continue
 			var water_started := Time.get_ticks_usec()
-			chunk_nodes[chunk_pos].water_instance.mesh = WaterMesh.build(chunks, chunk_pos)
+			chunk_nodes[chunk_pos].water_instance.mesh = WaterMesh.build(chunks, chunk_pos,
+				WorldGenerator.is_natural_version(generation_version))
 			_water_applied_revision[chunk_pos] = int(_chunk_revisions.get(chunk_pos, 0))
 			if profiler.enabled:
 				# The immediate water-only path used to be invisible to the profiler.
@@ -948,6 +1087,39 @@ func _remove_dangling_decorations(changed: Array[Dictionary], changed_positions:
 			})
 			changed_positions.append(position)
 
+## A natural tree remains only while its root still sits on solid ground. Losing
+## that support removes the entire marker column in the same edit, so the visual
+## mesh, collision, resource search and save data all agree about the tree.
+func _collapse_unsupported_trees(changed: Array[Dictionary], changed_positions: Array[Vector3i]) -> void:
+	var roots := {}
+	for change: Dictionary in changed:
+		var root := Vector3i(change.position) + Vector3i.UP
+		var species := get_block(root)
+		if species in [Blocks.NATURAL_OAK, Blocks.NATURAL_CONIFER, Blocks.NATURAL_PALM] and not Blocks.is_solid(get_block(root + Vector3i.DOWN)):
+			roots[root] = true
+	for root: Vector3i in roots.keys():
+		var height := 1
+		while get_block(root + Vector3i.UP * height) == Blocks.NATURAL_TRUNK:
+			height += 1
+		for offset in range(height):
+			var position := root + Vector3i.UP * offset
+			var chunk: Chunk = chunks.get(WorldConfig.world_to_chunk(position))
+			if chunk == null:
+				continue
+			var local := WorldConfig.local_from_world(position)
+			var previous := chunk.get_block(local)
+			if not Blocks.is_tree(previous):
+				continue
+			if chunk.set_block(local, Blocks.AIR):
+				placed_resources.erase(position)
+				changed.append({
+					"position": position,
+					"local": local,
+					"previous": previous,
+					"block": Blocks.AIR,
+				})
+				changed_positions.append(position)
+
 func _add_if_loaded(dirty: Dictionary, chunk_pos: Vector2i) -> void:
 	if chunk_nodes.has(chunk_pos):
 		dirty[chunk_pos] = true
@@ -980,6 +1152,10 @@ func _mark_water_dirty(water_dirty: Dictionary, chunk_pos: Vector2i, local: Vect
 func queue_runtime_rebuild(chunk_pos: Vector2i, with_vegetation := false) -> void:
 	if not chunk_nodes.has(chunk_pos):
 		return
+	# A hidden chunk has no surfaces to refresh. Its block data is already
+	# authoritative; the mesh is built from current bytes when it is revealed.
+	if streaming_enabled and not _resident.has(chunk_pos):
+		return
 	if with_vegetation:
 		_rebuild_vegetation_flags[chunk_pos] = true
 	if _rebuild_pending.has(chunk_pos):
@@ -997,6 +1173,8 @@ func step_runtime_rebuilds(budget_ms := 5.0) -> int:
 	while not _rebuild_queue.is_empty():
 		var chunk_pos: Vector2i = _rebuild_queue.pop_front()
 		if not _rebuild_pending.erase(chunk_pos):
+			continue
+		if streaming_enabled and not _resident.has(chunk_pos):
 			continue
 		# During gameplay the water queue owns the surface, so a terrain rebuild
 		# does not duplicate that work or block on it.
@@ -1031,6 +1209,8 @@ func cancel_runtime_rebuilds() -> void:
 ## from current bytes.
 func queue_water_rebuild(chunk_pos: Vector2i) -> void:
 	if not chunk_nodes.has(chunk_pos):
+		return
+	if streaming_enabled and not _resident.has(chunk_pos):
 		return
 	if _water_pending.has(chunk_pos) or _water_jobs.has(chunk_pos):
 		return
@@ -1078,7 +1258,8 @@ func step_water_rebuilds(budget_ms := 3.0) -> int:
 		var revision := int(_chunk_revisions.get(chunk_pos, 0))
 		if int(_water_applied_revision.get(chunk_pos, -1)) >= revision:
 			continue
-		var snapshot := WaterMesh.make_snapshot(chunks, chunk_pos, _chunk_revisions, water_generation)
+		var snapshot := WaterMesh.make_snapshot(chunks, chunk_pos, _chunk_revisions, water_generation,
+			WorldGenerator.is_natural_version(generation_version))
 		if snapshot == null or not snapshot.has_water:
 			# A drained chunk clears a stale mesh without a worker round trip.
 			chunk_nodes[chunk_pos].water_instance.mesh = null
@@ -1102,7 +1283,7 @@ func step_water_rebuilds(budget_ms := 3.0) -> int:
 func _apply_water_geometry(chunk_pos: Vector2i, job: WaterMesh.Job, entry: Dictionary) -> void:
 	var started := Time.get_ticks_usec()
 	var node: ChunkNode = chunk_nodes.get(chunk_pos)
-	if node != null:
+	if node != null and (not streaming_enabled or _resident.has(chunk_pos)):
 		node.water_instance.mesh = WaterMesh.mesh_from_geometry(job.geometry)
 	_water_applied_revision[chunk_pos] = int(entry["revision"])
 	if profiler.enabled:
@@ -1145,6 +1326,7 @@ func _rebuild_vegetation(chunk_pos: Vector2i) -> int:
 		return 0
 	var started_us := Time.get_ticks_usec()
 	node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos), _plant_material)
+	node.set_trees(Trees.build_chunk(chunks, chunk_pos), Trees.collision_faces(chunks, chunk_pos))
 	var elapsed_us := Time.get_ticks_usec() - started_us
 	chunk_rebuilt.emit(chunk_pos)
 	return elapsed_us
@@ -1160,12 +1342,14 @@ func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false, build_wate
 	var started_us := Time.get_ticks_usec()
 	var water_us := 0
 	if build_water:
-		node.water_instance.mesh = WaterMesh.build(chunks, chunk_pos)
+		node.water_instance.mesh = WaterMesh.build(chunks, chunk_pos,
+			WorldGenerator.is_natural_version(generation_version))
 		_water_applied_revision[chunk_pos] = int(_chunk_revisions.get(chunk_pos, 0))
 		water_us = Time.get_ticks_usec() - started_us
 	var geometry := ChunkMesher.build_chunk_geometry(chunks, chunk_pos, false, _ao)
 	var mesh_build_us := Time.get_ticks_usec() - started_us
 	var timings := node.set_geometry(geometry["mesh"], _material, geometry["faces"])
+	node.set_trees(Trees.build_chunk(chunks, chunk_pos), Trees.collision_faces(chunks, chunk_pos))
 	if profiler.enabled:
 		if build_water:
 			profiler.record("water_mesh", water_us)
@@ -1189,8 +1373,15 @@ func rebuild_all() -> void:
 	cancel_preparation()
 	cancel_runtime_rebuilds()
 	cancel_water_rebuilds()
+	_resident.clear()
+	_collision_held.clear()
 	for chunk_pos: Vector2i in chunks.keys():
 		_rebuild_chunk(chunk_pos, true)
+		var node: ChunkNode = chunk_nodes.get(chunk_pos)
+		if node != null:
+			node.visible = true
+		_resident[chunk_pos] = true
+		_collision_held[chunk_pos] = true
 
 # ---------------------------------------------------------------------------
 # Incremental preparation
@@ -1198,13 +1389,30 @@ func rebuild_all() -> void:
 
 ## Queues every chunk for a bounded, frame-by-frame geometry build. Deterministic
 ## generation is unchanged; only render/collision construction is spread out.
-func begin_preparation() -> bool:
+## Queues chunks for the bounded preparation pass. With streaming enabled the
+## default is a small region around the focus: the rest of the radius is built
+## afterwards by [method step_streaming], so a large island becomes playable
+## without waiting for every chunk.
+func begin_preparation(near_chunks := -1) -> bool:
 	cancel_preparation()
 	if chunks.is_empty():
 		return false
+	var radius := near_chunks
+	if radius < 0 and streaming_enabled:
+		radius = DrawDistance.INITIAL_CHUNKS
 	_prep_queue.clear()
-	for chunk_pos: Vector2i in chunks.keys():
-		_prep_queue.append(chunk_pos)
+	if radius >= 0:
+		var focus := _focus_chunk()
+		for offset_x in range(-radius, radius + 1):
+			for offset_z in range(-radius, radius + 1):
+				var pos := focus + Vector2i(offset_x, offset_z)
+				if chunks.has(pos):
+					_prep_queue.append(pos)
+		_prep_queue.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+			return _chunk_distance(a, focus) < _chunk_distance(b, focus))
+	else:
+		for chunk_pos: Vector2i in chunks.keys():
+			_prep_queue.append(chunk_pos)
 	_prep_total = _prep_queue.size()
 	_prep_index = 0
 	_prep_revision = geometry_revision
@@ -1228,6 +1436,11 @@ func step_preparation(budget_ms := 4.0) -> Dictionary:
 		_prep_index += 1
 		chunk_started = Time.get_ticks_usec()
 		_rebuild_chunk(chunk_pos, true)
+		var prepared_node: ChunkNode = chunk_nodes.get(chunk_pos)
+		if prepared_node != null:
+			prepared_node.visible = true
+		_resident[chunk_pos] = true
+		_collision_held[chunk_pos] = true
 		if profiler.enabled:
 			profiler.record("preparation", Time.get_ticks_usec() - chunk_started)
 		if Time.get_ticks_usec() - started >= budget_us:
@@ -1263,6 +1476,198 @@ func _preparation_state() -> Dictionary:
 		"total": _prep_total,
 		"progress": float(_prep_index) / float(_prep_total) if _prep_total > 0 else 1.0,
 	}
+
+# ---------------------------------------------------------------------------
+# Draw distance and chunk residency
+# ---------------------------------------------------------------------------
+
+## Turns chunk visibility management on for a gameplay session. Headless
+## callers and existing tests keep the previous behaviour (every chunk built)
+## unless they opt in, which keeps authoritative queries deterministic.
+func enable_streaming(enabled: bool) -> void:
+	if streaming_enabled == enabled:
+		return
+	streaming_enabled = enabled
+	_stream_queue.clear()
+	_stream_pending.clear()
+	_stream_origin = Vector3(INF, INF, INF)
+
+## Selects a draw-distance preset. This never regenerates terrain; it releases
+## or builds rendered geometry and updates the fog that conceals the boundary.
+func set_draw_distance(key: String) -> void:
+	draw_distance = DrawDistance.normalized_key(key)
+	_stream_origin = Vector3(INF, INF, INF)
+	apply_fog_range()
+
+func draw_distance_chunks() -> int:
+	return DrawDistance.chunks(draw_distance)
+
+## Applies the fog range belonging to the current draw distance to the scene
+## environment, the decorative ocean and every water surface.
+func apply_fog_range() -> void:
+	var start := DrawDistance.fog_start(draw_distance)
+	var end := DrawDistance.fog_end(draw_distance)
+	if _environment_node != null and _environment_node.environment != null:
+		var env := _environment_node.environment
+		env.fog_mode = Environment.FOG_MODE_DEPTH
+		env.fog_depth_begin = start
+		env.fog_depth_end = end
+		env.fog_depth_curve = 1.0
+	if _ocean_material != null:
+		_ocean_material.set_shader_parameter("fog_start", start)
+		_ocean_material.set_shader_parameter("fog_end", end)
+	for pos: Vector2i in chunk_nodes:
+		var node: ChunkNode = chunk_nodes[pos]
+		if node == null:
+			continue
+		var material := node.water_instance.material_override as ShaderMaterial
+		if material != null:
+			material.set_shader_parameter("fog_start", start)
+			material.set_shader_parameter("fog_end", end)
+
+## Sets the point the rendered region follows. Extra points only keep local
+## collision, so villagers outside the view can still walk and work.
+func set_stream_focus(origin: Vector3, extra: Array[Vector3] = []) -> void:
+	stream_focus = origin
+	stream_focus_points = extra
+
+func is_chunk_resident(chunk_pos: Vector2i) -> bool:
+	return _resident.has(chunk_pos)
+
+## Read-only counters for the developer console, the debug overlay and tests.
+func chunk_streaming_state() -> Dictionary:
+	return {
+		"streaming_enabled": streaming_enabled,
+		"draw_distance": draw_distance,
+		"draw_chunks": draw_distance_chunks(),
+		"draw_blocks": int(DrawDistance.blocks(draw_distance)),
+		"chunks_total": chunks.size(),
+		"chunks_resident": _resident.size(),
+		"chunks_collision": _collision_held.size(),
+		"stream_pending": _stream_queue.size(),
+		"stream_built": _stream_built,
+		"stream_released": _stream_released,
+		"stream_collision_built": _stream_collision_built,
+	}
+
+## Builds bounded work near the focus and releases geometry behind it. One
+## chunk is always allowed to finish, so a slow build can exceed the budget.
+## Returns the number of chunks built in this step.
+func step_streaming(budget_ms := 4.0) -> int:
+	if not streaming_enabled or chunks.is_empty() or _preparing:
+		return 0
+	var radius := draw_distance_chunks()
+	if is_inf(_stream_origin.x) or _stream_origin.distance_squared_to(stream_focus) >= 16.0:
+		_refresh_stream_region(radius)
+	var focus := _focus_chunk()
+	# The chunk the player stands in, and its neighbours, must exist before the
+	# next movement step or collision would arrive too late.
+	var guarantee := DrawDistance.GUARANTEE_CHUNKS
+	for offset_x in range(-guarantee, guarantee + 1):
+		for offset_z in range(-guarantee, guarantee + 1):
+			var pos := focus + Vector2i(offset_x, offset_z)
+			if chunks.has(pos) and not _resident.has(pos) and not _preparing:
+				_build_stream_chunk(pos)
+	for point: Vector3 in stream_focus_points:
+		_ensure_collision_ring(point, DrawDistance.GUARANTEE_CHUNKS)
+	var started := Time.get_ticks_usec()
+	var budget_us := maxi(0, int(maxf(0.0, budget_ms) * 1000.0))
+	var built := 0
+	while not _stream_queue.is_empty():
+		var pos: Vector2i = _stream_queue.pop_front()
+		_stream_pending.erase(pos)
+		if not chunks.has(pos) or _resident.has(pos):
+			continue
+		if _chunk_distance(pos, focus) > radius:
+			continue
+		_build_stream_chunk(pos)
+		built += 1
+		if Time.get_ticks_usec() - started >= budget_us:
+			break
+	return built
+
+## Recomputes the desired resident region, releases what is clearly outside it
+## and queues the rest nearest-first.
+func _refresh_stream_region(radius: int) -> void:
+	_stream_origin = stream_focus
+	var focus := _focus_chunk()
+	for pos: Vector2i in _resident.keys():
+		if _chunk_distance(pos, focus) > radius + DrawDistance.RELEASE_MARGIN_CHUNKS:
+			_release_chunk_visual(pos)
+	var collision_radius := radius + DrawDistance.COLLISION_MARGIN_CHUNKS + DrawDistance.RELEASE_MARGIN_CHUNKS
+	var local_radius := DrawDistance.GUARANTEE_CHUNKS + DrawDistance.RELEASE_MARGIN_CHUNKS
+	for pos: Vector2i in _collision_held.keys():
+		if _chunk_distance(pos, focus) > collision_radius and not _near_focus_point(pos, local_radius):
+			_release_chunk_collision(pos)
+	_stream_queue.clear()
+	_stream_pending.clear()
+	for offset_x in range(-radius, radius + 1):
+		for offset_z in range(-radius, radius + 1):
+			var pos := focus + Vector2i(offset_x, offset_z)
+			if not chunks.has(pos) or _resident.has(pos):
+				continue
+			_stream_queue.append(pos)
+			_stream_pending[pos] = true
+	_stream_queue.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return _chunk_distance(a, focus) < _chunk_distance(b, focus))
+
+func _build_stream_chunk(chunk_pos: Vector2i) -> void:
+	var node: ChunkNode = chunk_nodes.get(chunk_pos)
+	if node == null or not chunks.has(chunk_pos):
+		return
+	# Registered first so the rebuild is allowed to write surfaces.
+	_resident[chunk_pos] = true
+	_collision_held[chunk_pos] = true
+	_rebuild_chunk(chunk_pos, true, true)
+	node.visible = true
+	_stream_built += 1
+
+func _release_chunk_visual(chunk_pos: Vector2i) -> void:
+	var node: ChunkNode = chunk_nodes.get(chunk_pos)
+	if node != null:
+		node.clear_visual()
+	_resident.erase(chunk_pos)
+	_water_applied_revision.erase(chunk_pos)
+	_stream_released += 1
+
+func _release_chunk_collision(chunk_pos: Vector2i) -> void:
+	var node: ChunkNode = chunk_nodes.get(chunk_pos)
+	if node != null:
+		node.clear_collision()
+	_collision_held.erase(chunk_pos)
+
+## Collision-only build for a chunk that is not near the player. It keeps a
+## villager standing on ground that is currently outside the view.
+func _ensure_collision_ring(point: Vector3, radius: int) -> void:
+	var center := _chunk_of(point)
+	for offset_x in range(-radius, radius + 1):
+		for offset_z in range(-radius, radius + 1):
+			var pos := center + Vector2i(offset_x, offset_z)
+			if not chunks.has(pos) or _collision_held.has(pos) or _resident.has(pos):
+				continue
+			var node: ChunkNode = chunk_nodes.get(pos)
+			if node == null:
+				continue
+			var geometry := ChunkMesher.build_chunk_geometry(chunks, pos, false, _ao)
+			node.set_collision(geometry["faces"])
+			node.set_trees(Trees.build_chunk(chunks, pos), Trees.collision_faces(chunks, pos))
+			_collision_held[pos] = true
+			_stream_collision_built += 1
+
+func _focus_chunk() -> Vector2i:
+	return _chunk_of(stream_focus)
+
+func _chunk_of(point: Vector3) -> Vector2i:
+	return WorldConfig.world_to_chunk(Vector3i(floori(point.x), 0, floori(point.z)))
+
+func _chunk_distance(a: Vector2i, b: Vector2i) -> int:
+	return maxi(absi(a.x - b.x), absi(a.y - b.y))
+
+func _near_focus_point(chunk_pos: Vector2i, radius: int) -> bool:
+	for point: Vector3 in stream_focus_points:
+		if _chunk_distance(chunk_pos, _chunk_of(point)) <= radius:
+			return true
+	return false
 
 # ---------------------------------------------------------------------------
 # Voxel ray casting (used by building tools and available to future agents)
@@ -1352,11 +1757,19 @@ func can_place_structure(template_id: String, origin: Vector3i, rotation := 0, a
 	# The shelter is hollow, so checking its block cells is not enough: a player
 	# standing in the empty interior would otherwise build the hut around
 	# themselves and be trapped. Reject placements whose footprint the player
-	# occupies.
-	if avoid.has_volume():
-		var placed_bounds := structure_bounds(template_id, origin, rotation)
-		if placed_bounds.has_volume() and avoid.intersects(placed_bounds):
-			return {"ok": false, "error": "you are standing inside the structure footprint"}
+	# occupies. The same full-volume check rejects tree trunks inside the hollow
+	# space, which would otherwise be overwritten by the surrounding roof.
+	var placed_bounds := structure_bounds(template_id, origin, rotation)
+	if avoid.has_volume() and placed_bounds.has_volume() and avoid.intersects(placed_bounds):
+		return {"ok": false, "error": "you are standing inside the structure footprint"}
+	if placed_bounds.has_volume():
+		var start := Vector3i(placed_bounds.position.floor())
+		var end := Vector3i((placed_bounds.position + placed_bounds.size).ceil())
+		for x in range(maxi(0, start.x), mini(chunks_x * WorldConfig.CHUNK_SIZE, end.x)):
+			for y in range(maxi(0, start.y), mini(WorldConfig.WORLD_HEIGHT, end.y)):
+				for z in range(maxi(0, start.z), mini(chunks_z * WorldConfig.CHUNK_SIZE, end.z)):
+					if Blocks.is_tree(get_block(Vector3i(x, y, z))):
+						return {"ok": false, "error": "structure would intersect a tree trunk"}
 
 	return {"ok": true, "error": "", "cells": blocks.size()}
 
@@ -1403,6 +1816,8 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 		world_seed, chunks_x, chunks_z, spawn_position, player_position, player_look, chunks
 	)
 	payload.generation_version = generation_version
+	if generation_version >= WorldGenerator.V9_NATURAL_VERSION:
+		payload.generation_settings = GenerationSettings.normalized(generation_settings)
 	payload.beds = []
 	for cell: Vector3i in beds.entries:
 		var facing: int = beds.entries[cell].facing
@@ -1499,6 +1914,9 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 
 	# Skip the first build: loaded chunks are swapped in below and rebuilt once.
 	generation_version = int(payload.get("generation_version", 1))
+	generation_settings = GenerationSettings.normalized(payload.get("generation_settings", {}))
+	if generation_version < WorldGenerator.V9_NATURAL_VERSION:
+		generation_settings = {}
 	generate(int(payload["seed"]), int(payload["chunks_x"]), int(payload["chunks_z"]), false)
 
 	for chunk_pos: Vector2i in loaded.keys():
@@ -1569,3 +1987,66 @@ static func _destroy_node(node: Node) -> void:
 	if parent != null:
 		parent.remove_child(node)
 	node.free()
+
+
+var _ocean_horizon: Node3D
+var _ocean_material: ShaderMaterial
+
+## One continuous, non-colliding ocean sheet under the simulated waterline.
+## It spans the playable rectangle and the sea beyond it, so the finite map edge
+## never shows as a seam. It sits well below the authoritative water surface,
+## removing the near-coplanar overlap that caused altitude-dependent flicker.
+func _build_ocean_horizon() -> void:
+	if not WorldGenerator.is_natural_version(generation_version):
+		return
+	if is_instance_valid(_ocean_horizon):
+		_ocean_horizon.free()
+	_ocean_horizon = Node3D.new()
+	_ocean_horizon.name = "OceanHorizon"
+	add_child(_ocean_horizon)
+	var width := float(chunks_x * WorldConfig.CHUNK_SIZE)
+	var depth := float(chunks_z * WorldConfig.CHUNK_SIZE)
+	var reach := GraphicsConfig.OCEAN_REACH
+	# Simulated ocean water spans y=12..13. A plane at y=12.25 is above the
+	# seabed but 0.75 m below the water surface: no coplanar faces, and shallow
+	# water still blends over a coherent dark ocean colour instead of bright
+	# exposed seabed.
+	var y := float(WorldGenerator.V8_SEA_LEVEL) + GraphicsConfig.OCEAN_SURFACE_OFFSET
+	var vertices := PackedVector3Array([
+		Vector3(-reach, y, -reach), Vector3(width + reach, y, -reach),
+		Vector3(width + reach, y, depth + reach), Vector3(-reach, y, depth + reach),
+	])
+	var normals := PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP])
+	var uvs := PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
+	var indices := PackedInt32Array([0, 1, 2, 0, 2, 3])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	_ocean_material = ShaderMaterial.new()
+	_ocean_material.shader = preload("res://scripts/world/ocean.gdshader")
+	_ocean_material.set_shader_parameter("shallow_color", GraphicsConfig.OCEAN_SHALLOW)
+	_ocean_material.set_shader_parameter("deep_color", GraphicsConfig.OCEAN_DEEP)
+	_ocean_material.set_shader_parameter("horizon_color", GraphicsConfig.OCEAN_HORIZON)
+	_ocean_material.set_shader_parameter("foam_color", GraphicsConfig.OCEAN_FOAM)
+	_ocean_material.set_shader_parameter("wave_speed", GraphicsConfig.OCEAN_WAVE_SPEED)
+	_ocean_material.set_shader_parameter("world_min", Vector2.ZERO)
+	_ocean_material.set_shader_parameter("world_max", Vector2(width, depth))
+	_ocean_material.set_shader_parameter("fog_start", DrawDistance.fog_start(draw_distance))
+	_ocean_material.set_shader_parameter("fog_end", DrawDistance.fog_end(draw_distance))
+	_ocean_material.set_shader_parameter("animation", 1.0 if effect_preferences.get("water", true) else 0.0)
+	var sheet := MeshInstance3D.new()
+	sheet.mesh = mesh
+	sheet.material_override = _ocean_material
+	sheet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ocean_horizon.add_child(sheet)
+
+
+func inside_offshore_limit(point: Vector3) -> bool:
+	if not WorldGenerator.is_natural_version(generation_version):
+		return true
+	return point.x >= 2.0 and point.z >= 2.0 and point.x <= chunks_x * WorldConfig.CHUNK_SIZE - 2.0 and point.z <= chunks_z * WorldConfig.CHUNK_SIZE - 2.0

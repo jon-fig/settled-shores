@@ -272,6 +272,13 @@ func _physics_process(delta: float) -> void:
 	velocity.x = direction.x * speed
 	velocity.z = direction.z * speed
 	move_and_slide()
+	if world != null and not world.inside_offshore_limit(global_position):
+		global_position.x = clampf(global_position.x, 2.0, world.chunks_x * WorldConfig.CHUNK_SIZE - 2.0)
+		global_position.z = clampf(global_position.z, 2.0, world.chunks_z * WorldConfig.CHUNK_SIZE - 2.0)
+		velocity.x = 0.0
+		velocity.z = 0.0
+		if hud != null:
+			hud.show_message("Open sea — offshore travel limit.", 2.0)
 	if boat_standing and boat != null and is_instance_valid(boat) and not boat.supports_standing(global_position):
 		# Walking, jumping, falling or swimming away is a physical dismount. Keep
 		# the player's actual position and release the boat without teleporting.

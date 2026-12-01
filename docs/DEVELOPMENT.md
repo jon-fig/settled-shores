@@ -56,6 +56,7 @@ The `fly [on|off]` developer command enables collision-preserving free flight. W
 | Command | Purpose |
 | --- | --- |
 | `godot --headless --path . --script res://tests/bench_worlds.gd` | World generation and preparation phases |
+| `godot --headless --path . --script res://tests/bench_natural_world.gd` | Version 9 data generation and initial mesh/collision cost |
 | `godot --headless --path . --script res://tests/bench_mesh.gd` | Visible-face mesh and collision cost |
 | `godot --headless --path . --script res://tests/bench_edits.gd` | Interior and border edit costs |
 | `godot --headless --path . --script res://tests/bench_npcs.gd` | NPC workload |
@@ -83,3 +84,117 @@ The `fly [on|off]` developer command enables collision-preserving free flight. W
 | `tests/` | Automated suites, smoke checks, diagnostics and benchmarks |
 
 Voxel data is authoritative for terrain, collision and navigation. New gameplay work should use existing inventory transactions and world edit APIs so failed operations cannot leave partial state. Existing save formats and generation versions have regression coverage. The [architecture guide](ARCHITECTURE.md) explains these contracts, and the [NPC guide](NPC_SYSTEM.md) describes the controller boundary.
+
+## Natural-world generation
+
+Every launch creates version 11 finite islands; no flag is needed. The ordinary
+command is `mangohud godot --path . -- --dev-bridge`. `--island-prototype` is
+accepted as a no-op alias. All sessions use the single `user://saves/world_save.json`
+slot. Round 1 prototype saves (version 8) fail to load with a clear message;
+existing version 7 saves keep their original terrain. Versions 9 and 10 keep
+their original vegetation, including the pre-Round-7 Arid palm scatter, so
+untouched chunks of an existing world regenerate exactly as before.
+
+The creation menu offers Temperate, Highland, Tropical, Arid and Custom island
+types. A standard type selects a coherent, immutable terrain, climate, woodland,
+vegetation and freshwater profile. Settings are stored with the save and
+reapplied on load. Saves without generation settings, with an incompatible
+settings format or with out-of-range values are rejected instead of regenerating
+terrain from guessed values. See [biomes](BIOMES.md#version-9-natural-worlds-default)
+for the generation contract.
+
+### Custom islands
+
+Custom starts from a deep copy of one base environment (Temperate, Tropical,
+Arid or Highland) and exposes six bounded controls plus the inland-water choice.
+Every range is narrower than the raw 0..1 schema and is clamped by
+`GenerationSettings.clamp_custom()` before generation, so no slider combination
+can request an unplayable island or an unreasonable generation cost.
+
+| Control | Setting | Safe range | Neutral value |
+| --- | --- | --- | --- |
+| Land coverage | `land_coverage` | 0.30–0.85 | base preset |
+| Terrain elevation | `relief` | 0.00–0.70 | base preset |
+| Rocky terrain | `mountains` | 0.00–0.70 | base preset |
+| Tree cover | `forest` | 0.05–0.75 | base preset |
+| Ground vegetation | `vegetation` | 0.05–1.00 | base preset |
+| Stone abundance | `resources` | 0.00–1.00 | 0.50 |
+| Inland water | `water` | `none`…`mixed` | base preset |
+
+`resources` is a multiplier around the standard outcrop count: 0.5 is exactly
+the original scatter, 0.0 keeps 20% and 1.0 keeps 180%. Standard presets and
+pre-Round-7 saves therefore keep their original stone. "Reset to base defaults"
+restores every control from the selected base environment, including its biome
+palette (Arid stays desert-only, so a Custom desert island still uses the Arid
+palm-grove layout).
+
+Custom settings are resolved values, not slider positions: the save stores the
+full dictionary plus `custom_base`, so loading an island never depends on the
+current preset table. Selecting a standard type returns a fresh copy of that
+preset and never reads the Custom dictionary, so edits cannot leak between
+worlds. Settings format 4 adds `resources` and `custom_base`; format 3 saves are
+still accepted and normalise to the neutral multiplier.
+
+Focused checks:
+
+```text
+godot --headless --path . --script res://tests/run_round7_tests.gd
+```
+
+Recommended review seeds with the balanced default: 7777, 4242, 2026 and 31337.
+Visual review: `godot --path . --resolution 1280x720 --windowed --script
+res://tests/natural_world_capture.gd` writes menu, elevated and walking-height
+frames to the ignored `.godot/natural_world/` directory. Quantitative terrain
+measurements: `godot --headless --path . --script
+res://tests/terrain_report_v8.gd -- 7777 4`. Headless generation and preparation
+cost: `godot --headless --path . --script res://tests/bench_natural_world.gd`.
+Round 7 world-scale, preparation and traversal numbers:
+`godot --headless --path . --script res://tests/bench_round7_worlds.gd`.
+Preset balance and resource reachability:
+`godot --headless --path . --script res://tests/bench_world_balance.gd`.
+
+## World scale and draw distance
+
+New worlds use one of four size presets. Medium is the default.
+
+| Preset | Playable blocks | Chunks |
+| --- | ---: | ---: |
+| Small | 64 × 64 | 4 × 4 |
+| Medium | 128 × 128 | 8 × 8 |
+| Large | 256 × 256 | 16 × 16 |
+| Huge (experimental) | 512 × 512 | 32 × 32 |
+
+Huge is exposed but remains experimental: its data generation is quadratic in
+area and measured 22.9 s on the development host for 32 × 32, before any meshes
+or collision. See [performance notes](PERFORMANCE.md#round-7-world-scale-measured).
+Preset dimensions are stored in the save, so changing the table never alters an
+existing world; a superseded grid loads as `custom`.
+
+Only chunks inside the draw distance carry a mesh, vegetation, water surface and
+collision. Voxel data for the whole island always exists, so saves, navigation,
+harvesting and villagers never depend on what the camera can see.
+
+| Draw distance | Rendered radius | Blocks |
+| --- | ---: | ---: |
+| Low | 3 chunks | 48 |
+| Medium (default) | 6 chunks | 96 |
+| High | 9 chunks | 144 |
+| Very High | 12 chunks | 192 |
+
+Depth fog covers 52% to 95% of the rendered radius (Round 7 moved the start in
+from 45% so nearby terrain is clearer), which still hides the boundary before
+geometry ends.
+
+Collision is kept three chunks beyond the visible radius, and villagers keep
+their own local collision ring outside the view. The setting lives in
+`user://settings.cfg` (Graphics page of the pause menu), never in a world save,
+and changing it does not regenerate terrain. See [chunk residency](STREAMING.md).
+
+Focused checks for this layer:
+
+```text
+godot --headless --path . --script res://tests/run_round6_tests.gd
+```
+
+Developer console: `chunks` reports total, rendered and collision chunk counts,
+and `draw_distance [low|medium|high|very_high]` changes the distance live.

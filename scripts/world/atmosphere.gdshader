@@ -30,8 +30,9 @@ void sky() {
 	COLOR = col;
 	if (cloud_cover > 0.0 && d.y > 0.07) {
 		vec2 p = d.xz / max(0.09,d.y) * 2.0 + TIME * cloud_speed * vec2(1.0,0.35);
-		float field = texture(cloud_texture, p * 0.065).r;
+		float field = texture(cloud_texture, p * 0.11).r;
 		float cloud = smoothstep(1.0-cloud_cover,1.07-cloud_cover,field)*smoothstep(0.07,0.24,d.y);
-		COLOR = mix(col,mix(horizon,vec3(1.0),daylight*0.68),cloud*0.82);
+		vec3 cloud_tone = mix(horizon, vec3(1.0, 0.97, 0.92), daylight * 0.62);
+		COLOR = mix(col, cloud_tone, cloud * 0.72);
 	}
 }

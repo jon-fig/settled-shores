@@ -137,6 +137,11 @@ func diagnostics() -> Dictionary:
 func _matches(material: int, wanted: int) -> bool:
 	if _full_source_only:
 		return material == Blocks.SPRING
+	# Legacy generated bushes remain valid food in old saves.
+	if wanted == Blocks.BERRY_BUSH:
+		return material in [Blocks.BERRY_BUSH, Blocks.BUSH]
+	if wanted == Blocks.WOOD:
+		return material == Blocks.WOOD or Blocks.is_tree(material)
 	return Blocks.is_water(material) if wanted == Blocks.SPRING else material == wanted
 
 static func _interaction_directions(block: int) -> Array[Vector2i]:

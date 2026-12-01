@@ -5,6 +5,8 @@ const WORLD_SCENE := preload("res://scenes/world.tscn")
 const PLAYER_SCENE := preload("res://scenes/player.tscn")
 ## Save location; tests point this at a temporary file.
 var save_path: String = WorldConfig.SAVE_PATH
+## --island-prototype is accepted as a no-op alias: version 9 islands are now the
+## ordinary new-world generator, so there is no separate prototype session.
 
 var world: VoxelWorld = null
 var player: Player = null
@@ -39,6 +41,8 @@ var _prompt_timer := 0.0
 @onready var ui_layer: CanvasLayer = $UI
 
 func _ready() -> void:
+	# Round 1's --island-prototype flag is intentionally ignored; every launch
+	# uses the same natural-world generator and the same single save slot.
 	InputActions.setup()
 	randomize()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -134,12 +138,20 @@ func _start_bridge_from_command_line() -> void:
 	if not bool(result["ok"]):
 		push_warning("Dev bridge not started: %s" % String(result["error"]))
 
-func _on_new_world_requested(seed_value: int, preset_key := WorldConfig.DEFAULT_PRESET) -> void:
-	_start_new_world(seed_value, preset_key)
+func _on_new_world_requested(
+	seed_value: int,
+	preset_key := WorldConfig.DEFAULT_PRESET,
+	generation_settings: Dictionary = {}
+) -> void:
+	_start_new_world(seed_value, preset_key, generation_settings)
 
 ## Shows the generation status for two frames, then builds the world with
 ## incremental render preparation so the window keeps responding.
-func _start_new_world(seed_value: int, preset_key: String) -> void:
+func _start_new_world(
+	seed_value: int,
+	preset_key: String,
+	generation_settings: Dictionary = {}
+) -> void:
 	var dims := WorldConfig.preset_chunks(preset_key)
 	if menu != null:
 		menu.show_status("Generating %d x %d chunks (%d x %d blocks)..." % [
@@ -147,7 +159,7 @@ func _start_new_world(seed_value: int, preset_key: String) -> void:
 		])
 	await get_tree().process_frame
 	await get_tree().process_frame
-	await start_new_game_prepared(seed_value, false, preset_key)
+	await start_new_game_prepared(seed_value, false, preset_key, generation_settings)
 
 func _on_continue_requested() -> void:
 	await start_new_game_prepared(int(Time.get_unix_time_from_system()), true)
@@ -160,7 +172,8 @@ func _on_quit_requested() -> void:
 func start_new_game(
 	seed_value: int,
 	load_save := false,
-	preset_key := WorldConfig.DEFAULT_PRESET
+	preset_key := WorldConfig.DEFAULT_PRESET,
+	generation_settings: Dictionary = {}
 ) -> void:
 	if not _create_session():
 		return
@@ -179,8 +192,8 @@ func start_new_game(
 			world.world_seed, world.chunks_x, world.chunks_z,
 		], "success")
 	else:
-		world.generation_version = WorldGenerator.GENERATION_VERSION
-		_populate_new_world(seed_value, preset_key)
+		world.generation_version = WorldGenerator.NATURAL_VERSION
+		_populate_new_world(seed_value, preset_key, generation_settings)
 		_finish_start("Hold left click on a trunk for logs. Press I to open inventory and craft.", "info", 6.0)
 
 ## Interactive entry point: generation data is created immediately, then chunk
@@ -188,7 +201,8 @@ func start_new_game(
 func start_new_game_prepared(
 	seed_value: int,
 	load_save := false,
-	preset_key := WorldConfig.DEFAULT_PRESET
+	preset_key := WorldConfig.DEFAULT_PRESET,
+	generation_settings: Dictionary = {}
 ) -> void:
 	if not _create_session():
 		return
@@ -210,7 +224,7 @@ func start_new_game_prepared(
 			world.world_seed, world.chunks_x, world.chunks_z,
 		], "success")
 	else:
-		_populate_new_world_data(seed_value, preset_key)
+		_populate_new_world_data(seed_value, preset_key, generation_settings)
 		var dims := world.get_world_state()
 		await _prepare_render("Preparing %d × %d world" % [int(dims["chunks_x"]), int(dims["chunks_z"])])
 		if world == null or not is_instance_valid(world):
@@ -229,6 +243,10 @@ func _create_session() -> bool:
 	world.defer_runtime_rebuilds = true
 	world.defer_water_rebuilds = true
 	world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
+	# Only chunks near the player keep rendered geometry and collision. Voxel
+	# data stays complete for navigation, harvesting, saves and villagers.
+	world.enable_streaming(true)
+	world.set_draw_distance(settings.draw_distance)
 
 	player = PLAYER_SCENE.instantiate()
 	add_child(player)
@@ -259,18 +277,24 @@ func _create_session() -> bool:
 	_activity_order.clear()
 	return true
 
-func _populate_new_world(seed_value: int, preset_key: String) -> void:
-	_populate_new_world_data(seed_value, preset_key)
+func _populate_new_world(seed_value: int, preset_key: String, generation_settings: Dictionary = {}) -> void:
+	_populate_new_world_data(seed_value, preset_key, generation_settings)
 	world.rebuild_all()
 	npc_manager.spawn_default_villagers()
 
 ## Generates deterministic voxel data without committing any chunk geometry.
-func _populate_new_world_data(seed_value: int, preset_key: String) -> void:
-	world.generation_version = WorldGenerator.GENERATION_VERSION
+func _populate_new_world_data(
+	seed_value: int,
+	preset_key: String,
+	generation_settings: Dictionary = {}
+) -> void:
+	world.generation_version = WorldGenerator.NATURAL_VERSION
+	world.generation_settings = GenerationSettings.normalized(generation_settings)
 	var dims := WorldConfig.preset_chunks(preset_key)
 	world.generate(seed_value, dims.x, dims.y, false)
 	world.establish_spring()
 	player.apply_saved_transform(world.spawn_position, [0.0, 0.0])
+	world.set_stream_focus(player.global_position)
 
 ## Steps the world's bounded preparation queue once per frame.
 func _prepare_render(title: String) -> void:
@@ -280,7 +304,9 @@ func _prepare_render(title: String) -> void:
 	ChunkMesher.warm_up()
 	Vegetation.warm_up()
 	if not world.is_preparing():
-		world.begin_preparation()
+		# A small region is enough to start playing; the rest of the draw
+		# distance streams in while the player looks around.
+		world.begin_preparation(DrawDistance.INITIAL_CHUNKS)
 	var state := world.get_preparation_progress()
 	hud.visible = true
 	hud.show_loading(title, "0 / %d chunks" % int(state["total"]))
@@ -494,13 +520,15 @@ func _change_pause_preference(key: String, value: Variant) -> void:
 		"graphics_preset":
 			error = settings.set_graphics_preset(String(value))
 			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
-		"ao", "fog", "clouds", "wind":
+		"ao", "fog", "clouds", "wind", "water":
 			settings.effects[key] = bool(value)
 			error = settings.save_settings()
 			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
 		"shadows_enabled":
 			error = settings.set_shadows_enabled(bool(value))
 			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
+		"draw_distance":
+			error = apply_draw_distance(String(value))
 		"vsync":
 			error = settings.set_vsync(bool(value))
 			settings.apply_engine_preferences()
@@ -657,6 +685,10 @@ func _restore_actors(data: Dictionary) -> void:
 	if not resolved.ok:
 		resolved = PlayerSafety.find_safe_position(world, world.spawn_position, player.get_body_size())
 	player.apply_saved_transform(resolved.get("position", world.spawn_position), entry.get("look", [0.0, 0.0]))
+	# The loading pass prepared the region around spawn. A save restored far
+	# from spawn needs its own collision before the player gains control.
+	world.set_stream_focus(player.global_position)
+	world.step_streaming(8.0)
 	# A save made while rowing restores the boat first and re-seats the player.
 	# If the boat is missing or occupied, the normal safe position above stands.
 	var attachment := String(entry.get("aboard_boat", ""))
@@ -962,7 +994,28 @@ func _task_summary(result: Dictionary) -> String:
 		_:
 			return "the task"
 
+## Applies a draw-distance preference to the running world without regenerating
+## terrain, and remembers it for the next session.
+func apply_draw_distance(key: String) -> String:
+	var error := settings.set_draw_distance(key)
+	if error != "":
+		return error
+	if world != null and is_instance_valid(world):
+		world.set_draw_distance(settings.draw_distance)
+	return ""
+
+func _stream_extras() -> Array[Vector3]:
+	var points: Array[Vector3] = []
+	if npc_manager == null or not is_instance_valid(npc_manager):
+		return points
+	for npc: Villager in npc_manager.npcs:
+		if npc != null and is_instance_valid(npc):
+			points.append(npc.global_position)
+	return points
+
 func _process(delta: float) -> void:
+	if world != null and is_instance_valid(world) and player != null and is_instance_valid(player):
+		world.set_stream_focus(player.global_position, _stream_extras())
 	if not is_playing() or hud == null:
 		return
 	if world.is_preparing() or world.sim_speed > 1:

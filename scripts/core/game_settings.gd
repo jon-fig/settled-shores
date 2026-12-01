@@ -12,6 +12,9 @@ const LEGACY_DISPLAY_PATH := "user://display.cfg"
 const SECTION := "settings"
 const GRAPHICS_PRESETS := ["low", "medium", "high"]
 const DEFAULT_GRAPHICS := "medium"
+## Rendering distance is a machine preference: it never enters a save and never
+## changes generated terrain. See [DrawDistance] for the presets.
+const DEFAULT_DRAW_DISTANCE := DrawDistance.DEFAULT_KEY
 
 var preference_path: String
 var legacy_display_path: String
@@ -22,7 +25,8 @@ var fps_limit := 0
 var hud_visible := true
 var debug_overlay_visible := false
 var graphics_preset := DEFAULT_GRAPHICS
-const EFFECTS := {"ao": "Voxel AO (rebuilds terrain)", "fog": "Distance fog", "clouds": "Moving clouds", "wind": "Vegetation sway"}
+var draw_distance := DEFAULT_DRAW_DISTANCE
+const EFFECTS := {"ao": "Voxel AO (rebuilds terrain)", "fog": "Distance fog", "clouds": "Moving clouds", "wind": "Vegetation sway", "water": "Water animation"}
 var effects := EFFECTS.duplicate()
 var shadows_enabled := true
 
@@ -51,6 +55,7 @@ func load_settings() -> String:
 	hud_visible = true
 	debug_overlay_visible = false
 	graphics_preset = DEFAULT_GRAPHICS
+	draw_distance = DEFAULT_DRAW_DISTANCE
 	shadows_enabled = true
 	for key: String in EFFECTS:
 		effects[key] = true
@@ -94,6 +99,9 @@ func load_settings() -> String:
 		var shadows: Variant = config.get_value(SECTION, "shadows_enabled", shadows_enabled)
 		if shadows is bool:
 			shadows_enabled = shadows
+		var distance: Variant = config.get_value(SECTION, "draw_distance", draw_distance)
+		if distance is String and DrawDistance.is_key(String(distance)):
+			draw_distance = String(distance)
 		var ai_provider_value: Variant = config.get_value(SECTION, "ai_provider", ai_provider)
 		if ai_provider_value is String and LlmConfig.is_provider(ai_provider_value):
 			ai_provider = String(ai_provider_value)
@@ -136,6 +144,7 @@ func save_settings() -> String:
 	config.set_value(SECTION, "hud_visible", hud_visible)
 	config.set_value(SECTION, "debug_overlay_visible", debug_overlay_visible)
 	config.set_value(SECTION, "graphics_preset", graphics_preset)
+	config.set_value(SECTION, "draw_distance", draw_distance)
 	config.set_value(SECTION, "shadows_enabled", shadows_enabled)
 	config.set_value(SECTION, "ai_provider", ai_provider)
 	config.set_value(SECTION, "ai_model", ai_model)
@@ -197,6 +206,12 @@ func set_shadows_enabled(enabled: bool) -> String:
 	shadows_enabled = enabled
 	return save_settings()
 
+func set_draw_distance(key: String) -> String:
+	if not DrawDistance.is_key(key):
+		return "Unknown draw distance."
+	draw_distance = key
+	return save_settings()
+
 func set_ai_provider(value: String) -> String:
 	if not LlmConfig.is_provider(value):
 		return "Unknown AI provider."
@@ -249,6 +264,7 @@ func as_dictionary() -> Dictionary:
 		"fps_limit": fps_limit,
 		"hud_visible": hud_visible,
 		"graphics_preset": graphics_preset,
+		"draw_distance": draw_distance,
 		"shadows_enabled": shadows_enabled,
 		"effects": effects.duplicate(),
 		"debug_overlay_visible": debug_overlay_visible,

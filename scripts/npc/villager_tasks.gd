@@ -6,8 +6,9 @@ extends RefCounted
 signal started(task: Dictionary)
 signal finished(result: Dictionary)
 
-const RESOURCES := {"wood": Blocks.WOOD, "stone": Blocks.STONE, "food": Blocks.BUSH,
-	"wheat_seed": Blocks.TALL_GRASS, "carrot": Blocks.FLOWER_YELLOW, "potato": Blocks.FLOWER_BLUE, "tomato_seed": Blocks.FLOWER_RED}
+const RESOURCES := {"wood": Blocks.WOOD, "stone": Blocks.STONE, "food": Blocks.BERRY_BUSH,
+	"wheat_seed": Blocks.TALL_GRASS, "carrot": Blocks.WILD_CARROT,
+	"potato": Blocks.WILD_POTATO, "tomato_seed": Blocks.WILD_TOMATO}
 const TIMEOUT := 90.0
 const MAX_RETRIES := 2
 const NEED_COOLDOWN := 30.0
@@ -382,7 +383,8 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 				return
 		_phase = "approaching"
 	var target_block := npc.world.get_block(_target)
-	if not (Blocks.is_water(target_block) if block == Blocks.SPRING else target_block == block):
+	var target_matches := (target_block == Blocks.WOOD or Blocks.is_tree(target_block)) if block == Blocks.WOOD else target_block == block
+	if not (Blocks.is_water(target_block) if block == Blocks.SPRING else target_matches):
 		_retry(npc, "Target unavailable.")
 		return
 	if npc.world.placed_resources.has(_target):

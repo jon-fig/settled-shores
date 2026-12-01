@@ -193,9 +193,15 @@ func _find_harvest_site() -> Dictionary:
 	var depth: int = _world.chunks_z * WorldConfig.CHUNK_SIZE
 	for z in range(1, depth - 1):
 		for x in range(1, width - 1):
-			for y in range(20, 45):
+			for y in range(12, 45):
 				var cell := Vector3i(x, y, z)
-				if _world.get_block(cell) != Blocks.WOOD:
+				# Current natural trees are marker columns; WOOD is kept for the
+				# legacy voxel trees the other suites still build.
+				if _world.get_block(cell) not in [
+					Blocks.WOOD, Blocks.NATURAL_OAK, Blocks.NATURAL_CONIFER, Blocks.NATURAL_PALM,
+				]:
+					continue
+				if Blocks.is_tree(_world.get_block(cell + Vector3i.DOWN)):
 					continue
 				for dir: Vector2i in VoxelNavigation.DIRS_4:
 					var side := cell + Vector3i(dir.x, 0, dir.y)
@@ -221,7 +227,8 @@ func _clear_competing_wood(start_cell: Vector3i, target_cell: Vector3i) -> void:
 				continue
 			var local := WorldConfig.local_from_world(column)
 			for y in range(1, 45):
-				if chunk.get_block(Vector3i(local.x, y, local.z)) == Blocks.WOOD:
+				var block := chunk.get_block(Vector3i(local.x, y, local.z))
+				if block == Blocks.WOOD or Blocks.is_tree(block):
 					chunk.set_block(Vector3i(local.x, y, local.z), Blocks.AIR)
 
 func _find_approach(stand: Vector3i, resource: Vector3i) -> Vector3i:

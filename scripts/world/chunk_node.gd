@@ -12,9 +12,12 @@ var water_instance: MeshInstance3D
 var mesh_instance: MeshInstance3D
 var static_body: StaticBody3D
 var collision_shape: CollisionShape3D
+var tree_body: StaticBody3D
+var tree_collision: CollisionShape3D
 
 var _farm_nodes := {}
 var _vegetation_nodes: Dictionary = {}
+var _tree_nodes: Dictionary = {}
 
 func _init(p_chunk_pos: Vector2i = Vector2i.ZERO) -> void:
 	chunk_pos = p_chunk_pos
@@ -27,6 +30,9 @@ func _init(p_chunk_pos: Vector2i = Vector2i.ZERO) -> void:
 	water_instance.sorting_use_aabb_center = true
 	var water_material := ShaderMaterial.new()
 	water_material.shader = preload("res://scripts/world/water.gdshader")
+	water_material.set_shader_parameter("fog_start", GraphicsConfig.FOG_START)
+	water_material.set_shader_parameter("fog_end", GraphicsConfig.FOG_END)
+	water_material.set_shader_parameter("animation", GraphicsConfig.WATER_ANIMATION)
 	water_instance.material_override = water_material
 	water_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(water_instance)
@@ -45,27 +51,70 @@ func _init(p_chunk_pos: Vector2i = Vector2i.ZERO) -> void:
 	collision_shape.name = "Shape"
 	static_body.add_child(collision_shape)
 
+	tree_body = StaticBody3D.new()
+	tree_body.name = "TreeCollision"
+	tree_body.collision_layer = 1
+	tree_body.collision_mask = 0
+	add_child(tree_body)
+	tree_collision = CollisionShape3D.new()
+	tree_body.add_child(tree_collision)
+
 ## Swaps in freshly generated geometry. A null/empty mesh means "all air".
 ## [param faces] is the triangle list from the mesher; passing it avoids
 ## extracting the vertex data from the mesh again for the collision shape.
 ## Returns timing data so the world can report edit costs without extra clocks.
 func set_geometry(mesh: ArrayMesh, material: Material, faces := PackedVector3Array()) -> Dictionary:
 	var started := Time.get_ticks_usec()
-	mesh_instance.mesh = mesh
-	mesh_instance.material_override = material
+	set_visual(mesh, material)
 	var mesh_us := Time.get_ticks_usec() - started
 
 	started = Time.get_ticks_usec()
+	set_collision(faces, mesh)
+	var collision_us := Time.get_ticks_usec() - started
+	return {"mesh_us": mesh_us, "collision_us": collision_us}
+
+## Terrain surface only. Kept separate from collision so a chunk can be hidden
+## without changing what the player and villagers can stand on.
+func set_visual(mesh: ArrayMesh, material: Material) -> void:
+	mesh_instance.mesh = mesh
+	mesh_instance.material_override = material
+
+## Replaces only the terrain collision shape. Passing an empty face list falls
+## back to the mesh when one exists, otherwise the chunk becomes non-solid.
+func set_collision(faces := PackedVector3Array(), mesh: ArrayMesh = null) -> void:
 	if faces.size() >= 3:
 		var shape := ConcavePolygonShape3D.new()
 		shape.set_faces(faces)
 		collision_shape.shape = shape
-	elif mesh == null or mesh.get_surface_count() == 0:
-		collision_shape.shape = null
-	else:
+	elif mesh != null and mesh.get_surface_count() > 0:
 		collision_shape.shape = mesh.create_trimesh_shape()
-	var collision_us := Time.get_ticks_usec() - started
-	return {"mesh_us": mesh_us, "collision_us": collision_us}
+	else:
+		collision_shape.shape = null
+
+func has_visual() -> bool:
+	return mesh_instance.mesh != null
+
+func has_collision() -> bool:
+	return collision_shape.shape != null
+
+## Drops rendered surfaces while keeping the node and its collision available.
+## Used by the visibility manager for chunks outside the draw distance.
+func clear_visual() -> void:
+	water_instance.mesh = null
+	mesh_instance.mesh = null
+	for node: MultiMeshInstance3D in _vegetation_nodes.values():
+		node.multimesh = null
+		node.visible = false
+	for node: MultiMeshInstance3D in _tree_nodes.values():
+		node.multimesh = null
+		node.visible = false
+	visible = false
+
+## Drops terrain and tree collision as well. Only done beyond the collision
+## margin, never under the player or an active villager.
+func clear_collision() -> void:
+	collision_shape.shape = null
+	tree_collision.shape = null
 
 ## Replaces the chunk's decorative vegetation. [param multimeshes] maps block
 ## ids to MultiMesh instances; types that are absent are hidden.
@@ -88,17 +137,37 @@ func set_vegetation(multimeshes: Dictionary, plant_material: Material) -> void:
 			_vegetation_nodes[block_id] = node
 		node.multimesh = multimeshes[block_id]
 		node.visible = true
+		if plant_material != null and block_id != Blocks.LOOSE_STONE:
+			node.material_override = plant_material
 
 func get_vegetation_node(block_id: int) -> MultiMeshInstance3D:
 	return _vegetation_nodes.get(block_id)
 
+func set_trees(multimeshes: Dictionary, faces: PackedVector3Array) -> void:
+	for key: String in _tree_nodes.keys():
+		if multimeshes.has(key):
+			continue
+		_tree_nodes[key].multimesh = null
+		_tree_nodes[key].visible = false
+	for key: String in multimeshes:
+		var node: MultiMeshInstance3D = _tree_nodes.get(key)
+		if node == null:
+			node = MultiMeshInstance3D.new()
+			node.name = "Trees_%s" % key.replace(":", "_")
+			add_child(node)
+			_tree_nodes[key] = node
+		node.multimesh = multimeshes[key]
+		node.visible = true
+	if faces.size() >= 3:
+		var shape := ConcavePolygonShape3D.new()
+		shape.set_faces(faces)
+		tree_collision.shape = shape
+	else:
+		tree_collision.shape = null
+
 func clear_geometry() -> void:
-	water_instance.mesh = null
-	mesh_instance.mesh = null
-	collision_shape.shape = null
-	for node: MultiMeshInstance3D in _vegetation_nodes.values():
-		node.multimesh = null
-		node.visible = false
+	clear_visual()
+	clear_collision()
 
 func set_farm_batches(batches: Dictionary) -> void:
 	for key: String in _farm_nodes.keys():

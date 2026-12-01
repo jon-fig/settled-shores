@@ -309,6 +309,8 @@ func can_board() -> bool:
 
 ## Rejects movement into solid terrain and off the edge of a water body.
 func _blocked(target: Vector3) -> bool:
+	if not world.inside_offshore_limit(target):
+		return true
 	var cell := Vector3i(floori(target.x), floori(target.y), floori(target.z))
 	if not world.is_inside(cell):
 		return true

@@ -66,13 +66,21 @@ func _rebuild_skipping_tests(tf: TestFramework) -> void:
 func _world_size_tests(tf: TestFramework) -> void:
 	tf.begin_suite("World size presets")
 	tf.check(WorldConfig.preset_chunks("small") == Vector2i(4, 4), "small preset is 4x4 chunks")
-	tf.check(WorldConfig.preset_chunks("medium") == Vector2i(6, 6), "medium preset is 6x6 chunks")
-	tf.check(WorldConfig.preset_chunks("large") == Vector2i(8, 8), "large preset is 8x8 chunks")
-	tf.check(WorldConfig.preset_chunks("nonsense") == Vector2i(4, 4), "unknown preset falls back to small")
-	tf.equal(WorldConfig.preset_key_for(6, 6), "medium", "preset key is derived from dimensions")
+	tf.check(WorldConfig.preset_chunks("medium") == Vector2i(8, 8), "medium preset is 8x8 chunks")
+	tf.check(WorldConfig.preset_chunks("large") == Vector2i(16, 16), "large preset is 16x16 chunks")
+	tf.check(WorldConfig.preset_chunks("huge") == Vector2i(32, 32), "huge preset is 32x32 chunks")
+	tf.check(
+		WorldConfig.preset_chunks("nonsense") == WorldConfig.preset_chunks(WorldConfig.DEFAULT_PRESET),
+		"unknown preset falls back to the default"
+	)
+	tf.equal(WorldConfig.preset_key_for(8, 8), "medium", "preset key is derived from dimensions")
+	tf.equal(WorldConfig.preset_key_for(6, 6), "custom", "a superseded 6x6 grid loads as a custom size")
 
 	var generated := {}
-	for key: String in WorldConfig.PRESET_ORDER:
+	# Playable presets are generated here. Huge is mapping-checked above but not
+	# generated in the regression suite: its data pass is quadratic and belongs
+	# in the dedicated benchmark, not in every test run.
+	for key: String in ["small", "medium", "large"]:
 		var dims := WorldConfig.preset_chunks(key)
 		var world := VoxelWorld.new()
 		var started := Time.get_ticks_msec()
@@ -92,7 +100,7 @@ func _world_size_tests(tf: TestFramework) -> void:
 		)
 		generated[key] = world
 
-	var regenerated := _regenerate(2026, 6, 6)
+	var regenerated := _regenerate(2026, 8, 8)
 	tf.check(_identical(generated["medium"], regenerated), "terrain is deterministic per size")
 	regenerated.free()
 	tf.check(not _identical(generated["medium"], generated["large"]), "different sizes produce different worlds")
@@ -102,15 +110,15 @@ func _world_size_tests(tf: TestFramework) -> void:
 	var medium: VoxelWorld = generated["medium"]
 	medium.set_block(Vector3i(70, 40, 70), Blocks.COBBLESTONE)
 	var payload := medium.to_save_data(medium.spawn_position, Vector2.ZERO)
-	tf.equal(int(payload["chunks_x"]), 6, "save metadata stores the world width")
-	tf.equal(int(payload["chunks_z"]), 6, "save metadata stores the world depth")
+	tf.equal(int(payload["chunks_x"]), 8, "save metadata stores the world width")
+	tf.equal(int(payload["chunks_z"]), 8, "save metadata stores the world depth")
 	tf.equal(SaveManager.write_payload(payload, path), "", "sized world saves")
 
 	var restored := VoxelWorld.new()
 	var apply_error: String = restored.apply_save_data(SaveManager.load_file(path)["data"])
 	tf.equal(apply_error, "", "sized save loads")
-	tf.check(restored.chunks_x == 6 and restored.chunks_z == 6, "loaded world keeps its size")
-	tf.equal(restored.chunks.size(), 36, "loaded world has every chunk")
+	tf.check(restored.chunks_x == 8 and restored.chunks_z == 8, "loaded world keeps its size")
+	tf.equal(restored.chunks.size(), 64, "loaded world has every chunk")
 	tf.equal(restored.get_block(Vector3i(70, 40, 70)), Blocks.COBBLESTONE, "edits in a sized world are restored")
 	tf.check(
 		PlayerSafety.is_safe_standing_position(restored, restored.spawn_position, BODY_SIZE),
