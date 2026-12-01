@@ -109,3 +109,44 @@ frames to the ignored `.godot/natural_world/` directory. Quantitative terrain
 measurements: `godot --headless --path . --script
 res://tests/terrain_report_v8.gd -- 7777 4`. Headless generation and preparation
 cost: `godot --headless --path . --script res://tests/bench_natural_world.gd`.
+
+## World scale and draw distance
+
+New worlds use one of four size presets. Medium is the default.
+
+| Preset | Playable blocks | Chunks |
+| --- | ---: | ---: |
+| Small | 64 × 64 | 4 × 4 |
+| Medium | 128 × 128 | 8 × 8 |
+| Large | 256 × 256 | 16 × 16 |
+| Huge (experimental) | 512 × 512 | 32 × 32 |
+
+Huge is exposed but its data generation is quadratic (measured at roughly 18 s
+on the development host for 32 × 32). See [performance notes](PERFORMANCE.md).
+Preset dimensions are stored in the save, so changing the table never alters an
+existing world; a superseded grid loads as `custom`.
+
+Only chunks inside the draw distance carry a mesh, vegetation, water surface and
+collision. Voxel data for the whole island always exists, so saves, navigation,
+harvesting and villagers never depend on what the camera can see.
+
+| Draw distance | Rendered radius | Blocks |
+| --- | ---: | ---: |
+| Low | 3 chunks | 48 |
+| Medium (default) | 6 chunks | 96 |
+| High | 9 chunks | 144 |
+| Very High | 12 chunks | 192 |
+
+Collision is kept three chunks beyond the visible radius, and villagers keep
+their own local collision ring outside the view. The setting lives in
+`user://settings.cfg` (Graphics page of the pause menu), never in a world save,
+and changing it does not regenerate terrain. See [chunk residency](STREAMING.md).
+
+Focused checks for this layer:
+
+```text
+godot --headless --path . --script res://tests/run_round6_tests.gd
+```
+
+Developer console: `chunks` reports total, rendered and collision chunk counts,
+and `draw_distance [low|medium|high|very_high]` changes the distance live.

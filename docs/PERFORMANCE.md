@@ -190,3 +190,32 @@ The 7 ms observation budget stops a multiplier early when a step exceeds it;
 16x was still reached in this sample. No rendered frame-time claim is made from
 these headless numbers. Windowed captures of crop stages and first-person tools
 were reviewed on Compatibility/OpenGL; see `output.md`.
+
+## Round 6 world scale and residency
+
+Headless measurements on the development Linux host (Godot 4.7.2, no rendered
+frame) using `tests/bench_natural_world.gd`, version 9 balanced settings. These
+are data-generation and initial mesh/collision timings, not frame times.
+
+| World | Chunks | Data generation | Notes |
+| --- | ---: | ---: | --- |
+| Small 64×64 | 4 × 4 | 262.4 ms | 22 natural trees |
+| Medium 128×128 | 8 × 8 | 1,103.9 ms | 85 trees; 0.50–0.52 land coverage |
+| Large 256×256 | 16 × 16 | not measured | quadratic extrapolation ≈4.4 s |
+| Huge 512×512 | 32 × 32 | not measured | quadratic extrapolation ≈17.7 s |
+
+Data generation is quadratic in area because every column is resolved. Memory
+for authoritative bytes is 16 KiB per chunk: 1 MiB at Medium and 16 MiB at Huge,
+before edits.
+
+Initial mesh plus collision for a complete 4 × 4 world measured 824.7 ms. That
+full build is no longer the startup path: a streaming session prepares a 5 × 5
+chunk region around spawn (at most 25 chunks) and builds the rest of the draw
+radius from a bounded queue while the player looks around. The saving is
+proportional to the unused area, but the per-chunk build cost (tens of
+milliseconds, dominated by terrain meshing) is unchanged.
+
+Frame-time behaviour of streaming and the visual result of the fog boundary were
+**not** measured or reviewed in a windowed session. Per-frame budget work is
+bounded by one chunk minimum per step plus a 4 ms slice, and the queue is
+bounded by the rendered region, but no graphical sample exists for this round.

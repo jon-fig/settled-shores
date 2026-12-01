@@ -107,7 +107,34 @@ var profiler := PerfProfiler.new()
 var water := WaterSimulation.new()
 var farm: Agriculture
 
+# ---------------------------------------------------------------------------
+# Draw distance and chunk residency (rendering only)
+# ---------------------------------------------------------------------------
+## Authoritative voxel data is always resident. These fields only decide which
+## chunks also carry a mesh, vegetation, water surface and collision. Streaming
+## never regenerates terrain, never changes a save and never touches the block
+## data other systems query.
+var streaming_enabled := false
+var draw_distance := DrawDistance.DEFAULT_KEY
+## Point the rendered region follows. Set by the session each frame; spawn is a
+## safe default for headless callers that never enable streaming.
+var stream_focus := Vector3.ZERO
+## Extra points whose chunks need local collision even outside the visual
+## radius (for example villagers working beyond the player's view).
+var stream_focus_points: Array[Vector3] = []
+var stream_budget_ms := 4.0
+var _resident: Dictionary = {}
+var _collision_held: Dictionary = {}
+var _stream_queue: Array[Vector2i] = []
+var _stream_pending: Dictionary = {}
+var _stream_origin := Vector3(INF, INF, INF)
+var _stream_built := 0
+var _stream_released := 0
+var _stream_collision_built := 0
+
 func _physics_process(delta: float) -> void:
+	if streaming_enabled and not _preparing and not simulation_paused:
+		step_streaming(stream_budget_ms)
 	if defer_runtime_rebuilds and not simulation_paused:
 		step_runtime_rebuilds(rebuild_budget_ms)
 	if defer_water_rebuilds and not simulation_paused:
@@ -335,6 +362,7 @@ func _ensure_environment() -> void:
 		_sky_disk.light_energy = 1.25
 		add_child(_sky_disk)
 		apply_graphics(_graphics_preset, _shadows_enabled, effect_preferences)
+		apply_fog_range()
 
 	_apply_visuals()
 
@@ -473,6 +501,12 @@ func update_daylight() -> void:
 	env.fog_enabled = lit and effect_preferences.get("fog", true)
 	var fog_density := GraphicsConfig.FOG_DENSITY_HIGH if _graphics_preset == "high" else GraphicsConfig.FOG_DENSITY_MEDIUM
 	env.fog_density = lerpf(GraphicsConfig.FOG_DENSITY_NIGHT, fog_density, light)
+	# Depth fog is what actually hides the edge of the rendered region, so it
+	# follows the selected draw distance instead of a fixed distance.
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_depth_begin = DrawDistance.fog_start(draw_distance)
+	env.fog_depth_end = DrawDistance.fog_end(draw_distance)
+	env.fog_depth_curve = 1.0
 	env.fog_light_color = horizon.lerp(Color("#9bb9c6"), light * 0.35)
 	env.fog_sky_affect = 0.0
 	_sky_disk.rotation = Vector3(-angle, deg_to_rad(38.0), 0.0)
@@ -559,6 +593,12 @@ func generate(
 		chunk.modified = false
 
 	_create_chunk_nodes()
+	if streaming_enabled:
+		# A fresh world is entered at its spawn; the session may move the focus
+		# afterwards (save loading restores the player position).
+		stream_focus = spawn_position
+		_stream_origin = Vector3(INF, INF, INF)
+	apply_fog_range()
 	if p_rebuild:
 		rebuild_all()
 
@@ -666,6 +706,11 @@ func clear() -> void:
 	placed_resources.clear()
 	_chunk_revisions.clear()
 	_water_applied_revision.clear()
+	_resident.clear()
+	_collision_held.clear()
+	_stream_queue.clear()
+	_stream_pending.clear()
+	_stream_origin = Vector3(INF, INF, INF)
 
 func _exit_tree() -> void:
 	# A worker must never outlive the job it writes into.
@@ -760,6 +805,11 @@ func get_world_state() -> Dictionary:
 		"chunks_modified": modified,
 		"non_air_blocks": non_air,
 		"spawn": spawn_position,
+		"streaming_enabled": streaming_enabled,
+		"draw_distance": draw_distance,
+		"draw_blocks": int(DrawDistance.blocks(draw_distance)),
+		"chunks_visible": _resident.size(),
+		"chunks_collision": _collision_held.size(),
 	}
 
 # ---------------------------------------------------------------------------
@@ -958,6 +1008,10 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 			queue_runtime_rebuild(chunk_pos, vegetation_dirty.has(chunk_pos))
 	else:
 		for chunk_pos: Vector2i in dirty.keys():
+			# A hidden chunk has no surfaces to refresh; its bytes are already
+			# authoritative and the mesh is built on reveal.
+			if streaming_enabled and not _resident.has(chunk_pos):
+				continue
 			var timings := _rebuild_chunk(chunk_pos, vegetation_dirty.has(chunk_pos))
 			mesh_chunks += 1
 			mesh_us += int(timings["mesh_us"])
@@ -1098,6 +1152,10 @@ func _mark_water_dirty(water_dirty: Dictionary, chunk_pos: Vector2i, local: Vect
 func queue_runtime_rebuild(chunk_pos: Vector2i, with_vegetation := false) -> void:
 	if not chunk_nodes.has(chunk_pos):
 		return
+	# A hidden chunk has no surfaces to refresh. Its block data is already
+	# authoritative; the mesh is built from current bytes when it is revealed.
+	if streaming_enabled and not _resident.has(chunk_pos):
+		return
 	if with_vegetation:
 		_rebuild_vegetation_flags[chunk_pos] = true
 	if _rebuild_pending.has(chunk_pos):
@@ -1115,6 +1173,8 @@ func step_runtime_rebuilds(budget_ms := 5.0) -> int:
 	while not _rebuild_queue.is_empty():
 		var chunk_pos: Vector2i = _rebuild_queue.pop_front()
 		if not _rebuild_pending.erase(chunk_pos):
+			continue
+		if streaming_enabled and not _resident.has(chunk_pos):
 			continue
 		# During gameplay the water queue owns the surface, so a terrain rebuild
 		# does not duplicate that work or block on it.
@@ -1149,6 +1209,8 @@ func cancel_runtime_rebuilds() -> void:
 ## from current bytes.
 func queue_water_rebuild(chunk_pos: Vector2i) -> void:
 	if not chunk_nodes.has(chunk_pos):
+		return
+	if streaming_enabled and not _resident.has(chunk_pos):
 		return
 	if _water_pending.has(chunk_pos) or _water_jobs.has(chunk_pos):
 		return
@@ -1221,7 +1283,7 @@ func step_water_rebuilds(budget_ms := 3.0) -> int:
 func _apply_water_geometry(chunk_pos: Vector2i, job: WaterMesh.Job, entry: Dictionary) -> void:
 	var started := Time.get_ticks_usec()
 	var node: ChunkNode = chunk_nodes.get(chunk_pos)
-	if node != null:
+	if node != null and (not streaming_enabled or _resident.has(chunk_pos)):
 		node.water_instance.mesh = WaterMesh.mesh_from_geometry(job.geometry)
 	_water_applied_revision[chunk_pos] = int(entry["revision"])
 	if profiler.enabled:
@@ -1311,8 +1373,15 @@ func rebuild_all() -> void:
 	cancel_preparation()
 	cancel_runtime_rebuilds()
 	cancel_water_rebuilds()
+	_resident.clear()
+	_collision_held.clear()
 	for chunk_pos: Vector2i in chunks.keys():
 		_rebuild_chunk(chunk_pos, true)
+		var node: ChunkNode = chunk_nodes.get(chunk_pos)
+		if node != null:
+			node.visible = true
+		_resident[chunk_pos] = true
+		_collision_held[chunk_pos] = true
 
 # ---------------------------------------------------------------------------
 # Incremental preparation
@@ -1320,13 +1389,30 @@ func rebuild_all() -> void:
 
 ## Queues every chunk for a bounded, frame-by-frame geometry build. Deterministic
 ## generation is unchanged; only render/collision construction is spread out.
-func begin_preparation() -> bool:
+## Queues chunks for the bounded preparation pass. With streaming enabled the
+## default is a small region around the focus: the rest of the radius is built
+## afterwards by [method step_streaming], so a large island becomes playable
+## without waiting for every chunk.
+func begin_preparation(near_chunks := -1) -> bool:
 	cancel_preparation()
 	if chunks.is_empty():
 		return false
+	var radius := near_chunks
+	if radius < 0 and streaming_enabled:
+		radius = DrawDistance.INITIAL_CHUNKS
 	_prep_queue.clear()
-	for chunk_pos: Vector2i in chunks.keys():
-		_prep_queue.append(chunk_pos)
+	if radius >= 0:
+		var focus := _focus_chunk()
+		for offset_x in range(-radius, radius + 1):
+			for offset_z in range(-radius, radius + 1):
+				var pos := focus + Vector2i(offset_x, offset_z)
+				if chunks.has(pos):
+					_prep_queue.append(pos)
+		_prep_queue.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+			return _chunk_distance(a, focus) < _chunk_distance(b, focus))
+	else:
+		for chunk_pos: Vector2i in chunks.keys():
+			_prep_queue.append(chunk_pos)
 	_prep_total = _prep_queue.size()
 	_prep_index = 0
 	_prep_revision = geometry_revision
@@ -1350,6 +1436,11 @@ func step_preparation(budget_ms := 4.0) -> Dictionary:
 		_prep_index += 1
 		chunk_started = Time.get_ticks_usec()
 		_rebuild_chunk(chunk_pos, true)
+		var prepared_node: ChunkNode = chunk_nodes.get(chunk_pos)
+		if prepared_node != null:
+			prepared_node.visible = true
+		_resident[chunk_pos] = true
+		_collision_held[chunk_pos] = true
 		if profiler.enabled:
 			profiler.record("preparation", Time.get_ticks_usec() - chunk_started)
 		if Time.get_ticks_usec() - started >= budget_us:
@@ -1385,6 +1476,198 @@ func _preparation_state() -> Dictionary:
 		"total": _prep_total,
 		"progress": float(_prep_index) / float(_prep_total) if _prep_total > 0 else 1.0,
 	}
+
+# ---------------------------------------------------------------------------
+# Draw distance and chunk residency
+# ---------------------------------------------------------------------------
+
+## Turns chunk visibility management on for a gameplay session. Headless
+## callers and existing tests keep the previous behaviour (every chunk built)
+## unless they opt in, which keeps authoritative queries deterministic.
+func enable_streaming(enabled: bool) -> void:
+	if streaming_enabled == enabled:
+		return
+	streaming_enabled = enabled
+	_stream_queue.clear()
+	_stream_pending.clear()
+	_stream_origin = Vector3(INF, INF, INF)
+
+## Selects a draw-distance preset. This never regenerates terrain; it releases
+## or builds rendered geometry and updates the fog that conceals the boundary.
+func set_draw_distance(key: String) -> void:
+	draw_distance = DrawDistance.normalized_key(key)
+	_stream_origin = Vector3(INF, INF, INF)
+	apply_fog_range()
+
+func draw_distance_chunks() -> int:
+	return DrawDistance.chunks(draw_distance)
+
+## Applies the fog range belonging to the current draw distance to the scene
+## environment, the decorative ocean and every water surface.
+func apply_fog_range() -> void:
+	var start := DrawDistance.fog_start(draw_distance)
+	var end := DrawDistance.fog_end(draw_distance)
+	if _environment_node != null and _environment_node.environment != null:
+		var env := _environment_node.environment
+		env.fog_mode = Environment.FOG_MODE_DEPTH
+		env.fog_depth_begin = start
+		env.fog_depth_end = end
+		env.fog_depth_curve = 1.0
+	if _ocean_material != null:
+		_ocean_material.set_shader_parameter("fog_start", start)
+		_ocean_material.set_shader_parameter("fog_end", end)
+	for pos: Vector2i in chunk_nodes:
+		var node: ChunkNode = chunk_nodes[pos]
+		if node == null:
+			continue
+		var material := node.water_instance.material_override as ShaderMaterial
+		if material != null:
+			material.set_shader_parameter("fog_start", start)
+			material.set_shader_parameter("fog_end", end)
+
+## Sets the point the rendered region follows. Extra points only keep local
+## collision, so villagers outside the view can still walk and work.
+func set_stream_focus(origin: Vector3, extra: Array[Vector3] = []) -> void:
+	stream_focus = origin
+	stream_focus_points = extra
+
+func is_chunk_resident(chunk_pos: Vector2i) -> bool:
+	return _resident.has(chunk_pos)
+
+## Read-only counters for the developer console, the debug overlay and tests.
+func chunk_streaming_state() -> Dictionary:
+	return {
+		"streaming_enabled": streaming_enabled,
+		"draw_distance": draw_distance,
+		"draw_chunks": draw_distance_chunks(),
+		"draw_blocks": int(DrawDistance.blocks(draw_distance)),
+		"chunks_total": chunks.size(),
+		"chunks_resident": _resident.size(),
+		"chunks_collision": _collision_held.size(),
+		"stream_pending": _stream_queue.size(),
+		"stream_built": _stream_built,
+		"stream_released": _stream_released,
+		"stream_collision_built": _stream_collision_built,
+	}
+
+## Builds bounded work near the focus and releases geometry behind it. One
+## chunk is always allowed to finish, so a slow build can exceed the budget.
+## Returns the number of chunks built in this step.
+func step_streaming(budget_ms := 4.0) -> int:
+	if not streaming_enabled or chunks.is_empty() or _preparing:
+		return 0
+	var radius := draw_distance_chunks()
+	if is_inf(_stream_origin.x) or _stream_origin.distance_squared_to(stream_focus) >= 16.0:
+		_refresh_stream_region(radius)
+	var focus := _focus_chunk()
+	# The chunk the player stands in, and its neighbours, must exist before the
+	# next movement step or collision would arrive too late.
+	var guarantee := DrawDistance.GUARANTEE_CHUNKS
+	for offset_x in range(-guarantee, guarantee + 1):
+		for offset_z in range(-guarantee, guarantee + 1):
+			var pos := focus + Vector2i(offset_x, offset_z)
+			if chunks.has(pos) and not _resident.has(pos) and not _preparing:
+				_build_stream_chunk(pos)
+	for point: Vector3 in stream_focus_points:
+		_ensure_collision_ring(point, DrawDistance.GUARANTEE_CHUNKS)
+	var started := Time.get_ticks_usec()
+	var budget_us := maxi(0, int(maxf(0.0, budget_ms) * 1000.0))
+	var built := 0
+	while not _stream_queue.is_empty():
+		var pos: Vector2i = _stream_queue.pop_front()
+		_stream_pending.erase(pos)
+		if not chunks.has(pos) or _resident.has(pos):
+			continue
+		if _chunk_distance(pos, focus) > radius:
+			continue
+		_build_stream_chunk(pos)
+		built += 1
+		if Time.get_ticks_usec() - started >= budget_us:
+			break
+	return built
+
+## Recomputes the desired resident region, releases what is clearly outside it
+## and queues the rest nearest-first.
+func _refresh_stream_region(radius: int) -> void:
+	_stream_origin = stream_focus
+	var focus := _focus_chunk()
+	for pos: Vector2i in _resident.keys():
+		if _chunk_distance(pos, focus) > radius + DrawDistance.RELEASE_MARGIN_CHUNKS:
+			_release_chunk_visual(pos)
+	var collision_radius := radius + DrawDistance.COLLISION_MARGIN_CHUNKS + DrawDistance.RELEASE_MARGIN_CHUNKS
+	var local_radius := DrawDistance.GUARANTEE_CHUNKS + DrawDistance.RELEASE_MARGIN_CHUNKS
+	for pos: Vector2i in _collision_held.keys():
+		if _chunk_distance(pos, focus) > collision_radius and not _near_focus_point(pos, local_radius):
+			_release_chunk_collision(pos)
+	_stream_queue.clear()
+	_stream_pending.clear()
+	for offset_x in range(-radius, radius + 1):
+		for offset_z in range(-radius, radius + 1):
+			var pos := focus + Vector2i(offset_x, offset_z)
+			if not chunks.has(pos) or _resident.has(pos):
+				continue
+			_stream_queue.append(pos)
+			_stream_pending[pos] = true
+	_stream_queue.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return _chunk_distance(a, focus) < _chunk_distance(b, focus))
+
+func _build_stream_chunk(chunk_pos: Vector2i) -> void:
+	var node: ChunkNode = chunk_nodes.get(chunk_pos)
+	if node == null or not chunks.has(chunk_pos):
+		return
+	# Registered first so the rebuild is allowed to write surfaces.
+	_resident[chunk_pos] = true
+	_collision_held[chunk_pos] = true
+	_rebuild_chunk(chunk_pos, true, true)
+	node.visible = true
+	_stream_built += 1
+
+func _release_chunk_visual(chunk_pos: Vector2i) -> void:
+	var node: ChunkNode = chunk_nodes.get(chunk_pos)
+	if node != null:
+		node.clear_visual()
+	_resident.erase(chunk_pos)
+	_water_applied_revision.erase(chunk_pos)
+	_stream_released += 1
+
+func _release_chunk_collision(chunk_pos: Vector2i) -> void:
+	var node: ChunkNode = chunk_nodes.get(chunk_pos)
+	if node != null:
+		node.clear_collision()
+	_collision_held.erase(chunk_pos)
+
+## Collision-only build for a chunk that is not near the player. It keeps a
+## villager standing on ground that is currently outside the view.
+func _ensure_collision_ring(point: Vector3, radius: int) -> void:
+	var center := _chunk_of(point)
+	for offset_x in range(-radius, radius + 1):
+		for offset_z in range(-radius, radius + 1):
+			var pos := center + Vector2i(offset_x, offset_z)
+			if not chunks.has(pos) or _collision_held.has(pos) or _resident.has(pos):
+				continue
+			var node: ChunkNode = chunk_nodes.get(pos)
+			if node == null:
+				continue
+			var geometry := ChunkMesher.build_chunk_geometry(chunks, pos, false, _ao)
+			node.set_collision(geometry["faces"])
+			node.set_trees(Trees.build_chunk(chunks, pos), Trees.collision_faces(chunks, pos))
+			_collision_held[pos] = true
+			_stream_collision_built += 1
+
+func _focus_chunk() -> Vector2i:
+	return _chunk_of(stream_focus)
+
+func _chunk_of(point: Vector3) -> Vector2i:
+	return WorldConfig.world_to_chunk(Vector3i(floori(point.x), 0, floori(point.z)))
+
+func _chunk_distance(a: Vector2i, b: Vector2i) -> int:
+	return maxi(absi(a.x - b.x), absi(a.y - b.y))
+
+func _near_focus_point(chunk_pos: Vector2i, radius: int) -> bool:
+	for point: Vector3 in stream_focus_points:
+		if _chunk_distance(chunk_pos, _chunk_of(point)) <= radius:
+			return true
+	return false
 
 # ---------------------------------------------------------------------------
 # Voxel ray casting (used by building tools and available to future agents)
@@ -1753,8 +2036,8 @@ func _build_ocean_horizon() -> void:
 	_ocean_material.set_shader_parameter("wave_speed", GraphicsConfig.OCEAN_WAVE_SPEED)
 	_ocean_material.set_shader_parameter("world_min", Vector2.ZERO)
 	_ocean_material.set_shader_parameter("world_max", Vector2(width, depth))
-	_ocean_material.set_shader_parameter("fog_start", GraphicsConfig.FOG_START)
-	_ocean_material.set_shader_parameter("fog_end", GraphicsConfig.FOG_END)
+	_ocean_material.set_shader_parameter("fog_start", DrawDistance.fog_start(draw_distance))
+	_ocean_material.set_shader_parameter("fog_end", DrawDistance.fog_end(draw_distance))
 	_ocean_material.set_shader_parameter("animation", 1.0 if effect_preferences.get("water", true) else 0.0)
 	var sheet := MeshInstance3D.new()
 	sheet.mesh = mesh

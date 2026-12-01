@@ -65,21 +65,56 @@ func _init(p_chunk_pos: Vector2i = Vector2i.ZERO) -> void:
 ## Returns timing data so the world can report edit costs without extra clocks.
 func set_geometry(mesh: ArrayMesh, material: Material, faces := PackedVector3Array()) -> Dictionary:
 	var started := Time.get_ticks_usec()
-	mesh_instance.mesh = mesh
-	mesh_instance.material_override = material
+	set_visual(mesh, material)
 	var mesh_us := Time.get_ticks_usec() - started
 
 	started = Time.get_ticks_usec()
+	set_collision(faces, mesh)
+	var collision_us := Time.get_ticks_usec() - started
+	return {"mesh_us": mesh_us, "collision_us": collision_us}
+
+## Terrain surface only. Kept separate from collision so a chunk can be hidden
+## without changing what the player and villagers can stand on.
+func set_visual(mesh: ArrayMesh, material: Material) -> void:
+	mesh_instance.mesh = mesh
+	mesh_instance.material_override = material
+
+## Replaces only the terrain collision shape. Passing an empty face list falls
+## back to the mesh when one exists, otherwise the chunk becomes non-solid.
+func set_collision(faces := PackedVector3Array(), mesh: ArrayMesh = null) -> void:
 	if faces.size() >= 3:
 		var shape := ConcavePolygonShape3D.new()
 		shape.set_faces(faces)
 		collision_shape.shape = shape
-	elif mesh == null or mesh.get_surface_count() == 0:
-		collision_shape.shape = null
-	else:
+	elif mesh != null and mesh.get_surface_count() > 0:
 		collision_shape.shape = mesh.create_trimesh_shape()
-	var collision_us := Time.get_ticks_usec() - started
-	return {"mesh_us": mesh_us, "collision_us": collision_us}
+	else:
+		collision_shape.shape = null
+
+func has_visual() -> bool:
+	return mesh_instance.mesh != null
+
+func has_collision() -> bool:
+	return collision_shape.shape != null
+
+## Drops rendered surfaces while keeping the node and its collision available.
+## Used by the visibility manager for chunks outside the draw distance.
+func clear_visual() -> void:
+	water_instance.mesh = null
+	mesh_instance.mesh = null
+	for node: MultiMeshInstance3D in _vegetation_nodes.values():
+		node.multimesh = null
+		node.visible = false
+	for node: MultiMeshInstance3D in _tree_nodes.values():
+		node.multimesh = null
+		node.visible = false
+	visible = false
+
+## Drops terrain and tree collision as well. Only done beyond the collision
+## margin, never under the player or an active villager.
+func clear_collision() -> void:
+	collision_shape.shape = null
+	tree_collision.shape = null
 
 ## Replaces the chunk's decorative vegetation. [param multimeshes] maps block
 ## ids to MultiMesh instances; types that are absent are hidden.
@@ -131,16 +166,8 @@ func set_trees(multimeshes: Dictionary, faces: PackedVector3Array) -> void:
 		tree_collision.shape = null
 
 func clear_geometry() -> void:
-	water_instance.mesh = null
-	mesh_instance.mesh = null
-	collision_shape.shape = null
-	tree_collision.shape = null
-	for node: MultiMeshInstance3D in _vegetation_nodes.values():
-		node.multimesh = null
-		node.visible = false
-	for node: MultiMeshInstance3D in _tree_nodes.values():
-		node.multimesh = null
-		node.visible = false
+	clear_visual()
+	clear_collision()
 
 func set_farm_batches(batches: Dictionary) -> void:
 	for key: String in _farm_nodes.keys():

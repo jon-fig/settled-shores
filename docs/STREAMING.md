@@ -1,129 +1,136 @@
-# Chunk streaming readiness
+# Chunk residency and draw distance
 
-This is a design investigation from Milestone 4.3. Current worlds have finite, fully generated chunk grids; runtime chunk streaming and infinite terrain are unimplemented. See [architecture](ARCHITECTURE.md) for the current world model and [performance notes](PERFORMANCE.md) for measured generation costs.
+Since Round 6 the world separates **authoritative data** from **rendered
+geometry**. Every chunk of a finite island always exists as voxel bytes; only
+the chunks near the player carry a mesh, vegetation, water surface and
+collision. This is residency management, not data streaming: nothing is ever
+unloaded from `VoxelWorld.chunks`, so saves, navigation, harvesting and villager
+work see the complete world at all times.
 
-Streaming is **not implemented**. This note records which parts of the current
-architecture already separate world data from rendered chunks, which parts still
-assume one fully loaded finite world, and a conservative path to streaming
-without changing deterministic terrain or save compatibility.
+See [architecture](ARCHITECTURE.md) for the world model, the
+[development guide](DEVELOPMENT.md) for commands and the
+[performance notes](PERFORMANCE.md) for measurements.
 
-## 1. Already streaming-compatible
+## 1. Three layers
 
-- **Authoritative data is independent of rendering.** `VoxelWorld.chunks`
-  stores one `Chunk` (a 16 KiB `PackedByteArray`) per X/Z cell. Meshing,
-  collision, navigation, harvesting, spawning and diagnostics read that data,
-  not `ChunkNode` meshes.
-- **Meshing is a pure function.** `ChunkMesher.build_chunk_geometry()` consumes
-  a chunk dictionary and returns a mesh plus a triangle list. It never mutates
-  data and only samples one block outside each border.
-- **Rendering has a per-chunk lifecycle.** `ChunkNode` owns exactly one mesh
-  instance, one static body and one collision shape; vegetation is one
-  `MultiMesh` per plant type. Creating or freeing a chunk node does not touch
-  block data.
-- **Preparation is bounded and revision-guarded.** `begin_preparation()`,
-  `step_preparation(budget_ms)` and `cancel_preparation()` already spread
-  main-thread geometry commits over frames. A stale queue is rejected by
-  `geometry_revision` and by the owning world instance.
-- **Saves store edits, not the whole world.** Only chunks with `modified = true`
-  are serialized. Terrain is regenerated from seed + `generation_version`.
-  Pickups are stored as cell-coordinate rows, not scene nodes.
-- **NPC decisions use voxel data.** Navigation is a bounded grid A* over
-  `VoxelWorld`, with a per-query walkability cache; it has no navigation mesh,
-  renderer or chunk-node dependency.
-- **Generation is coordinate-hash based.** Trees, ponds, outcrops and plants use
-  deterministic position hashes rather than engine RNG state, so a chunk-sized
-  call can produce the same blocks as a whole-world call once the world origin
-  and spawn plateau are passed in rather than inferred from the current grid.
+| Layer | Contents | Lifetime |
+| --- | --- | --- |
+| Authoritative data | `VoxelWorld.chunks`, edits, water cells, beds, crops, placed resources | Whole session; written to the save |
+| Rendered world | `ChunkNode` terrain mesh, water mesh, vegetation and tree `MultiMesh` batches | Only within the draw distance |
+| Active simulation | Collision, player and villager physics, water propagation, navigation | Within the collision radius, independent of visibility |
 
-## 2. Systems that need changes
+A chunk outside the draw distance keeps answering `get_block()`, `is_walkable()`
+and `raycast_blocks()` correctly. It simply has no surfaces.
 
-| Assumption | Current code | Needed for streaming |
-|---|---|---|
-| Finite rectangular world | `VoxelWorld.is_inside()` uses `chunks_x/chunks_z`; `generate()` fills every chunk | Replace with a chunk provider and per-chunk loaded/bounds state; keep authored world limits if desired |
-| All chunks loaded | `chunks` and `chunk_nodes` are complete dictionaries; `rebuild_all()` | Load/unload sets with a requested radius and a cache of recently used data |
-| Whole-world generation | `WorldGenerator.generate(chunks, seed, chunks_x, chunks_z, version)` also derives the plateau centre from those dimensions | Split into a height/sample function of absolute `(x,z)` plus fixed world spawn/origin; then generate one chunk at a time |
-| Synchronous data generation | `VoxelWorld.generate()` runs all data work on the main thread | Worker-thread pure generation returning bytes; scene-tree mutation stays on the main thread |
-| One vertical stack | Chunks are 2D `Vector2i` with all 64 Y levels | Optional vertical sections if world height grows; navigation and saves must include a Y chunk coordinate |
-| Global resource searches | `ResourceSearch` starts locally but can walk any loaded cell; diagnostics scan the whole world | Bound searches to loaded regions and report "region not loaded" distinctly from "no resource" |
-| Fixed spawn/spring | `spring_cell()` and `establish_spring()` derive positions from `chunks_x/chunks_z` | Store an explicit world spawn/origin in save metadata and generation input |
-| Save of modified chunks | `to_save_data()` iterates every loaded chunk; unloaded edits would be lost | Persist edits before unload, or keep edited chunk bytes in a world-level store independent of rendering |
+## 2. Draw-distance presets
 
-## 3. Scheduling chunk generation
+`DrawDistance` owns the presets. Distances are chunk units because the renderer
+decides per chunk, and each preset also supplies the fog range that hides the
+outer edge.
 
-1. A deterministic, pure generator runs on a worker thread for one chunk and
-   returns a `PackedByteArray`. It receives seed, generation version, world
-   origin/spawn and absolute chunk coordinates. No scene, physics or
-   `VoxelWorld` mutation happens off-thread.
-2. The main thread installs the returned `Chunk` into `chunks` and queues its
-   mesh/collision build through the existing bounded preparation queue.
-3. Priority is by distance to the camera/player and view direction. Requests
-   that fall outside the desired radius are cancelled before generation.
-4. A per-chunk request generation counter (analogous to `geometry_revision`)
-   discards late results after unload, teleport or save load.
-5. Data generation and mesh preparation budgets stay separate so a frame can
-   spend a few milliseconds on geometry commits without waiting for a whole
-   world.
+| Key | Rendered radius | Blocks | Fog start → end |
+| --- | ---: | ---: | --- |
+| `low` | 3 chunks | 48 | 21.6 m → 45.6 m |
+| `medium` (default) | 6 chunks | 96 | 43.2 m → 91.2 m |
+| `high` | 9 chunks | 144 | 64.8 m → 136.8 m |
+| `very_high` | 12 chunks | 192 | 86.4 m → 182.4 m |
 
-Edits remain main-thread-only, preserve the same `set_blocks()` validation and
-apply to loaded authoritative data. They are never applied to a worker copy.
+The setting is a machine preference (`GameSettings.draw_distance`), not part of
+a save: changing it never regenerates terrain and never travels with a world.
+The pause menu exposes it as **Draw distance**, and the console accepts
+`draw_distance [key]`.
 
-## 4. Unloading chunks while preserving edits and pickups
+Fog is switched to Godot's depth mode and driven from the same preset, so the
+rendered region fades into haze instead of ending in clear air. Water surfaces
+and the decorative ocean sheet receive the same range through their
+`fog_start` / `fog_end` uniforms.
 
-- A modified chunk is encoded into its save row (or an in-memory edited-chunk
-  store) **before** its `Chunk` is dropped. Unmodified chunks can be discarded
-  and regenerated from seed + version.
-- Ground pickups already live in `VoxelWorld.drops`, keyed by world cell. Their
-  save rows are independent of chunk nodes. Unloading should hide/remove the
-  visual node but keep the pickup record; loading a chunk restores visible
-  pickups whose cells fall inside it.
-- `placed_resources` is a world-level coordinate map and should follow the same
-  rule as pickups: persist with the save, not with chunk lifetime.
-- Save loading must apply saved chunks before (or while) scheduling generation
-  of the rest, so edits and drops are never temporarily overwritten by base
-  terrain.
+## 3. Chunk lifecycle
 
-## 5. NPC behaviour near unloaded regions
+| State | Meaning |
+| --- | --- |
+| Data available | A `Chunk` exists in `chunks`; always true for a generated world |
+| Queued | Position is in the nearest-first stream queue |
+| Resident | A `ChunkNode` has terrain mesh, vegetation and water surface |
+| Collision held | The chunk has a terrain and tree collision shape |
+| Released | Surfaces dropped; data and (for a margin) collision retained |
 
-- Treat an unloaded cell as **unknown/blocked**, never as air. `is_walkable()`
-  should return false and navigation should report a distinct "region not
-  loaded" reason.
-- Keep a small loaded bubble around every active NPC. When a destination enters
-  an unloaded region, the villager pauses, finishes its current unit of work,
-  and retries after the region loads, or reports `BLOCKED`.
-- Existing path invalidation on `block_changed` stays unchanged. Unload/load is
-  an additional invalidation source, not a replacement for edit invalidation.
-- Resource searches must not infer that a resource is absent because its chunk
-  is not loaded; they should return "unknown" and retry later.
-- Gameplay bounds (1,500 A* nodes, 900 target-search cells, four-directional
-  movement, one-block step-ups, bounded drops) remain in force.
+`VoxelWorld.step_streaming(budget_ms)` runs once per physics frame while a
+session is playing:
 
-## 6. Collision synchronized with visible terrain
+1. Recompute the region when the focus moved at least 4 blocks, or when the
+   preset changed. This releases visuals beyond `radius + 1` chunks and
+   collision beyond `radius + 3`, queues missing chunks nearest-first, and
+   clears duplicates.
+2. Build the chunk the player occupies and its immediate neighbours
+   synchronously (`GUARANTEE_CHUNKS = 1`), so normal movement never steps into
+   an unbuilt chunk.
+3. Build queued chunks until the per-frame budget is spent. One chunk always
+   completes, so a single build can exceed the nominal budget.
 
-- Mesh and `ConcavePolygonShape3D` are committed together in one main-thread
-  step (`ChunkNode.set_geometry()`), so a visible chunk always has matching
-  collision and an unloaded chunk has neither.
-- Load order: data first, then mesh + collision, then vegetation. Unload order:
-  remove collision and mesh together, then release data if it is unmodified.
-- Edits call `finish_preparation()` before mutating if a queue is active, which
-  preserves the current guarantee that a raycast never hits stale collision.
-- Near-player chunks are prepared first; a distant chunk must never be visible
-  without collision or collide without being visible.
+The queue is bounded by the region size, never grows without a matching release,
+and a chunk is only enqueued once because the queue and a pending set share the
+same source.
 
-## 7. Preserving generation-version compatibility
+`begin_preparation(near_chunks)` prepares only the initial 5×5 region around
+spawn for a streaming session (`INITIAL_CHUNKS = 2`). The loading overlay
+therefore measures a real, bounded amount of work; the rest of the radius fills
+in while the player looks around.
 
-- Keep `generation_version` in save metadata exactly as today. Every generated
-  chunk uses that version's algorithm, including unloaded chunks regenerated
-  later.
-- Treat any terrain-output change as a new generator version. Never edit an
-  existing version's algorithm in place.
-- Saved edited chunks overlay the versioned base terrain after generation; the
-  same rule applies when an unloaded chunk is reloaded.
-- Keep the SHA-256 fixtures in `tests/test_milestone43.gd` for representative
-  seeds/presets and extend them for any deliberate version change.
-- Streaming must not change save format version; it changes when and where
-  chunks are generated, not what a chunk contains.
+## 4. Collision is not visibility
 
-## Non-goals for this milestone
+Collision is deliberately retained past the visual radius:
 
-No infinite world, no world-size expansion, no vertical chunk streaming, no
-threaded voxel writes and no changes to the face-culled meshing strategy.
+- A chunk keeps its collision for `COLLISION_MARGIN_CHUNKS + RELEASE_MARGIN_CHUNKS`
+  (three) chunks beyond the draw distance.
+- The player's own chunk and its neighbours are rebuilt synchronously each step.
+- Villagers contribute extra focus points. `set_stream_focus(origin, extra)`
+  keeps a one-chunk collision ring around each of them, so a villager working
+  beyond the player's view still stands on solid ground. It builds collision
+  only; those chunks are not rendered.
+
+The player can never fall through a chunk whose mesh has not been built,
+because a chunk inside the visual radius always has collision and the guarantee
+ring is built before movement is processed.
+
+## 5. Edits, water and vegetation
+
+- **Edits** apply to voxel data first. A visible chunk rebuilds immediately (or
+  through the existing bounded queues); a hidden chunk records the change and
+  builds from current bytes when it is revealed. Hidden chunks never carry a
+  stale mesh, because they carry no mesh at all.
+- **Water** keeps its authoritative simulation and its worker-built meshes.
+  A finished water job is discarded for application when its chunk is no longer
+  resident; the revision bookkeeping stays correct, so the surface is rebuilt
+  when the chunk returns. Propagation itself is unaffected by visibility.
+- **Vegetation and trees** are rebuilt with the chunk. Harvested trees stay
+  harvested because the tree marker lives in voxel data, not in the
+  `MultiMesh`.
+- **AO preference changes** only refresh chunks that currently have a mesh.
+
+## 6. Saves and generation versions
+
+Residency changes when geometry is built, never what a chunk contains. The save
+format and `generation_version` handling are unchanged: unmodified chunks are
+still regenerated from seed + version + settings, and modified chunks are still
+stored as bytes. A save made at any draw distance loads at any other.
+
+World-size presets changed in Round 6 (Small 64², Medium 128², Large 256², Huge
+512²). Saves record their own `chunks_x` / `chunks_z`, so a world created before
+the change keeps its original dimensions and reports `custom` through
+`WorldConfig.preset_key_for()`.
+
+## 7. Diagnostics
+
+- `chunks` — total, rendered and collision chunk counts plus the draw distance.
+- `draw_distance [key]` — show or change the distance.
+- Debug overlay — rendered/total chunks and draw distance in metres.
+- `VoxelWorld.chunk_streaming_state()` — the same counters for tests and tools.
+
+## 8. Not implemented
+
+- Data unloading or generation on demand; authoritative data stays fully
+  resident, which is what keeps navigation, harvesting and saves simple.
+- Vertical chunk sections; the world remains one 64-block column.
+- Off-thread terrain meshing; only water geometry has a worker path.
+- Distance- or angle-based visual levels of detail inside the radius.

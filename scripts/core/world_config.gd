@@ -15,15 +15,21 @@ const DEFAULT_CHUNKS_X := 4
 const DEFAULT_CHUNKS_Z := 4
 
 ## World-size presets for newly created worlds (chunks per horizontal axis).
-## The vertical size stays a single 64-block column.
+## The vertical size stays a single 64-block column. The grid describes the
+## playable island rectangle only; the decorative ocean is not counted.
+##
+## Generation is deterministic from seed + settings + grid, so changing a preset
+## never alters an existing world: the save records its own dimensions, and
+## [method preset_key_for] reports "custom" for grids that match no preset.
+## Huge is experimental: its data generation is quadratic in area.
 const WORLD_PRESETS := {
-	"small": {"label": "Small — 4x4 chunks (64x64 blocks)", "chunks_x": 4, "chunks_z": 4},
-	"medium": {"label": "Medium — 6x6 chunks (96x96 blocks)", "chunks_x": 6, "chunks_z": 6},
-	"large": {"label": "Large — 8x8 chunks (128x128 blocks)", "chunks_x": 8, "chunks_z": 8},
-	"xlarge": {"label": "Extra Large (experimental) — 12x12 chunks (192x192 blocks)", "chunks_x": 12, "chunks_z": 12},
+	"small": {"label": "Small — 64x64 blocks", "chunks_x": 4, "chunks_z": 4},
+	"medium": {"label": "Medium — 128x128 blocks", "chunks_x": 8, "chunks_z": 8},
+	"large": {"label": "Large — 256x256 blocks", "chunks_x": 16, "chunks_z": 16},
+	"huge": {"label": "Huge (experimental) — 512x512 blocks", "chunks_x": 32, "chunks_z": 32},
 }
-const PRESET_ORDER := ["small", "medium", "large", "xlarge"]
-const DEFAULT_PRESET := "small"
+const PRESET_ORDER := ["small", "medium", "large", "huge"]
+const DEFAULT_PRESET := "medium"
 
 ## Sparse vegetation densities, as a chance per grass column.
 const TREE_CHANCE := 0.012

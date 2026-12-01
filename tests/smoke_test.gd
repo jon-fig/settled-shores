@@ -33,10 +33,11 @@ func _ready() -> void:
 	tf.check(main.world != null, "game session created")
 	tf.check(main.player != null, "player spawned")
 	if main.world != null and main.player != null:
+		var default_dims := WorldConfig.preset_chunks(WorldConfig.DEFAULT_PRESET)
 		tf.equal(
 			main.world.chunks.size(),
-			WorldConfig.DEFAULT_CHUNKS_X * WorldConfig.DEFAULT_CHUNKS_Z,
-			"default world size is 4x4 chunks"
+			default_dims.x * default_dims.y,
+			"default world size is 8x8 chunks"
 		)
 		tf.check(
 			main.player.global_position.is_equal_approx(main.world.spawn_position),
@@ -45,7 +46,7 @@ func _ready() -> void:
 		tf.check(main.hud.visible, "HUD visible while playing")
 		tf.check(not main.menu.visible, "menu hidden while playing")
 		tf.check(main.menu._size_option.item_count == WorldConfig.PRESET_ORDER.size(), "menu offers every world size")
-		tf.check(main.menu._selected_preset() == WorldConfig.DEFAULT_PRESET, "menu defaults to the small preset")
+		tf.check(main.menu._selected_preset() == WorldConfig.DEFAULT_PRESET, "menu defaults to the default preset")
 		tf.check(main.player.viewmodel != null, "first-person viewmodel is created")
 
 	await preload("res://tests/hud_smoke.gd").new().run(tf, main)
@@ -165,8 +166,12 @@ func _console_checks(tf: TestFramework, main) -> void:
 	tf.check(console.execute("vsync on").begins_with("VSync"), "vsync on is accepted")
 	tf.check(main.settings.vsync_enabled, "vsync on persists in machine settings")
 
-	tf.check(console.execute("chunks").contains("4x4"), "chunks reports world dimensions")
-	tf.check(console.execute("chunks").contains("16"), "chunks reports the loaded chunk count")
+	tf.check(console.execute("chunks").contains("8x8"), "chunks reports world dimensions")
+	tf.check(console.execute("chunks").contains("64"), "chunks reports the loaded chunk count")
+	tf.check(console.execute("draw_distance").contains("Draw distance"), "draw_distance reports the current setting")
+	tf.check(console.execute("draw_distance low").begins_with("Draw distance set to low"), "draw_distance accepts a preset")
+	tf.check(console.execute("draw_distance nope").begins_with("Error"), "draw_distance rejects unknown presets")
+	console.execute("draw_distance medium")
 	tf.check(console.execute("seed").contains("1234"), "seed reports the world seed")
 	tf.check(console.execute("edit_stats").contains("Average"), "edit_stats reports edit timings")
 	tf.check(console.execute("viewmodel off").begins_with("Viewmodel off"), "viewmodel off is accepted")

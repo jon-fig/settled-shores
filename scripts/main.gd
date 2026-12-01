@@ -243,6 +243,10 @@ func _create_session() -> bool:
 	world.defer_runtime_rebuilds = true
 	world.defer_water_rebuilds = true
 	world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
+	# Only chunks near the player keep rendered geometry and collision. Voxel
+	# data stays complete for navigation, harvesting, saves and villagers.
+	world.enable_streaming(true)
+	world.set_draw_distance(settings.draw_distance)
 
 	player = PLAYER_SCENE.instantiate()
 	add_child(player)
@@ -290,6 +294,7 @@ func _populate_new_world_data(
 	world.generate(seed_value, dims.x, dims.y, false)
 	world.establish_spring()
 	player.apply_saved_transform(world.spawn_position, [0.0, 0.0])
+	world.set_stream_focus(player.global_position)
 
 ## Steps the world's bounded preparation queue once per frame.
 func _prepare_render(title: String) -> void:
@@ -299,7 +304,9 @@ func _prepare_render(title: String) -> void:
 	ChunkMesher.warm_up()
 	Vegetation.warm_up()
 	if not world.is_preparing():
-		world.begin_preparation()
+		# A small region is enough to start playing; the rest of the draw
+		# distance streams in while the player looks around.
+		world.begin_preparation(DrawDistance.INITIAL_CHUNKS)
 	var state := world.get_preparation_progress()
 	hud.visible = true
 	hud.show_loading(title, "0 / %d chunks" % int(state["total"]))
@@ -520,6 +527,8 @@ func _change_pause_preference(key: String, value: Variant) -> void:
 		"shadows_enabled":
 			error = settings.set_shadows_enabled(bool(value))
 			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
+		"draw_distance":
+			error = apply_draw_distance(String(value))
 		"vsync":
 			error = settings.set_vsync(bool(value))
 			settings.apply_engine_preferences()
@@ -676,6 +685,10 @@ func _restore_actors(data: Dictionary) -> void:
 	if not resolved.ok:
 		resolved = PlayerSafety.find_safe_position(world, world.spawn_position, player.get_body_size())
 	player.apply_saved_transform(resolved.get("position", world.spawn_position), entry.get("look", [0.0, 0.0]))
+	# The loading pass prepared the region around spawn. A save restored far
+	# from spawn needs its own collision before the player gains control.
+	world.set_stream_focus(player.global_position)
+	world.step_streaming(8.0)
 	# A save made while rowing restores the boat first and re-seats the player.
 	# If the boat is missing or occupied, the normal safe position above stands.
 	var attachment := String(entry.get("aboard_boat", ""))
@@ -981,7 +994,28 @@ func _task_summary(result: Dictionary) -> String:
 		_:
 			return "the task"
 
+## Applies a draw-distance preference to the running world without regenerating
+## terrain, and remembers it for the next session.
+func apply_draw_distance(key: String) -> String:
+	var error := settings.set_draw_distance(key)
+	if error != "":
+		return error
+	if world != null and is_instance_valid(world):
+		world.set_draw_distance(settings.draw_distance)
+	return ""
+
+func _stream_extras() -> Array[Vector3]:
+	var points: Array[Vector3] = []
+	if npc_manager == null or not is_instance_valid(npc_manager):
+		return points
+	for npc: Villager in npc_manager.npcs:
+		if npc != null and is_instance_valid(npc):
+			points.append(npc.global_position)
+	return points
+
 func _process(delta: float) -> void:
+	if world != null and is_instance_valid(world) and player != null and is_instance_valid(player):
+		world.set_stream_focus(player.global_position, _stream_extras())
 	if not is_playing() or hud == null:
 		return
 	if world.is_preparing() or world.sim_speed > 1:
