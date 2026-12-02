@@ -183,3 +183,36 @@ windowed Compatibility benchmark results are recorded in `report.md`. Headless
 CPU timings are processing costs, not rendered frame intervals; the windowed run
 reports actual frame intervals but does not measure GPU upload or physics BVH
 execution directly.
+
+## Round 3 stabilization notes
+
+Round 3 made no architectural change. It validated the existing asynchronous
+architecture and added two small, measured fixes:
+
+- **Bucketed dispatch ordering.** `_ordered_by_priority` replaces the per-frame
+  `sort_custom` of the pending terrain queue with a single priority pass plus a
+  bucket walk. A draw-distance change can queue several hundred chunks; the old
+  comparator recomputed each priority on every comparison (up to ~96 ms on a
+  Huge world at Very High). Priorities are small integers, so the bucketed pass
+  produces the same order in linear time (worst observed ~1 ms).
+- **Stale visual-queue pruning.** Entries of `_stream_queue` that fall beyond the
+  draw radius during a sub-refresh focus move are dropped instead of being
+  rebuilt for a surface the draw distance no longer shows. Collision and safety
+  work are unaffected.
+
+Per-frame slow-frame attribution was added to `PerfProfiler`: `frame_spikes`
+(`FRAME_SPIKE_MS` / `MAX_FRAME_SPIKES`) keeps the sections, gauges and engine
+monitors of any frame over 20 ms, bounded to 24 entries. New sections
+`terrain_queue_wanted`, `terrain_queue_collect`, `terrain_queue_sort` and
+`water_sort` split the queue cost that the draw-distance spike exposed.
+
+Draw-distance transitions are handled by the existing region refresh: visual
+release beyond `radius + 1`, collision release beyond `radius + 3`, nearest-first
+queueing, and invalidation of in-flight results by residency ticket and chunk
+revision. `set_draw_distance` itself measures ~0.6–2 ms; `apply_fog_range` loops
+over all chunk nodes. An occasional spike during an explicit setting change is
+acceptable and is not traded against traversal smoothness.
+
+Collision safety, residency separation, worker lifecycle and save compatibility
+are unchanged from Round 2. The regression suite ends at 3159 checks, 0
+failures.

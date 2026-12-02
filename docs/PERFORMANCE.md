@@ -366,3 +366,70 @@ remain CPU measurements. Loading is excluded. The harness fixes the 60 fps cap
 after the main scene applies its saved settings and changes diagonal when
 natural terrain blocks a route, so the sampled window keeps moving. The measured
 results and limitations are recorded in `report.md`.
+
+## Round 3 final validation
+
+Round 3 changed almost no code. It validated the asynchronous streaming
+architecture on the target hardware (Intel i5-4590, GTX 750 Ti, ~12 GB RAM,
+Linux, Godot Compatibility renderer, 1280×720, VSync off, 60 fps cap) and
+documented the remaining limits. All numbers below are as reported by the
+Round 3 investigation; headless CPU timings are processing costs, windowed
+numbers are frame intervals.
+
+### Draw-distance transition spike
+
+Video analysis (MangoHud overlay, 1280×720 @ 30 fps capture) showed spike
+clusters at draw-distance changes (329–338 ms maximum frames, sustained ~10 fps
+during one expansion). Attribution isolated the cost to per-frame priority
+re-sort of the pending queue via `sort_custom`, recomputing priorities for every
+comparison (up to 96 ms/frame on Huge/Very High). Water sorting measured
+negligible and was left unchanged.
+
+After the bucket-sort fix (`_ordered_by_priority`), the Huge/Very High
+transition moved from p95 ~165 ms with 42 frames over 33 ms to p95 ~19–23 ms
+with 0–1 frames over 33 ms; `terrain_queue_sort` worst fell from ~95.7 ms to
+~0.96 ms. `set_draw_distance` itself measures ~0.6–2 ms.
+
+### Extended graphical benchmarks
+
+Windowed harness (`tests/bench_streaming_round3_frames.gd`) covered walk,
+sprint, fly, idle, villagers off-screen, teleport, transition and soak scenarios
+at 60–180 s on Medium/Medium, Large/Medium, Large/Very High, Huge/Medium and
+Huge/Very High. Headline: no uncontrolled memory or queue growth; pending
+queues drain to zero; static memory stabilizes at ~191–291 MiB by world size and
+VRAM at 35–97 MiB; revisits release and rebuild.
+
+### Remaining outliers
+
+Frames of 33–96 ms occur equally in the idle scenario with no streaming work,
+physics at or below ~10 ms and GDScript under 1 ms. These are attributed to
+environmental/engine activity, not streaming, and are documented as unresolved
+rather than explained.
+
+### Collision and lifecycle verification
+
+Continuous traversal, rapid movement, developer flight, teleportation, villagers
+outside the draw distance, terrain edits with pending jobs, water updates during
+load/release, harvesting with geometry pending, draw-distance changes with
+workers active, and save/load during streaming were exercised. No player or
+villager fell through missing collision; outdated worker results could not
+overwrite newer terrain state; released chunks were not resurrected; collision-only
+chunks allocated no visual resources; pending work drained on teardown; no
+deadlock or uncontrolled queue growth was observed.
+
+### Memory and resource lifecycle
+
+Sustained traversal and revisits stabilized; repeated world creation/teardown
+released resources. No leak was classified beyond normal caching and allocator
+behaviour and the intentionally resident authoritative voxel data.
+
+### Regression result
+
+Complete suite: 3159 checks, 0 failures. Focused Round 3 runner: 35 checks,
+0 failures. Import passes.
+
+### Recommendation
+
+No further parameter tuning is justified by the measurements. Keep the two-worker
+default and the existing budgets. The branch is considered merge-ready subject
+to the developer's final manual verification.

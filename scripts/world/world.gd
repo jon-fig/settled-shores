@@ -1293,9 +1293,12 @@ func step_water_rebuilds(budget_ms := 3.0) -> int:
 	# Nearest pending surfaces first. A focus jump can queue a whole region at
 	# once, and the player should not wait for the far edge of it.
 	if _water_queue.size() > 1:
+		var water_sort_started := Time.get_ticks_usec()
 		var priority_focus := _focus_chunk()
 		_water_queue.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
 			return _chunk_distance(a, priority_focus) < _chunk_distance(b, priority_focus))
+		if profiler.enabled:
+			profiler.record("water_sort", Time.get_ticks_usec() - water_sort_started)
 
 	var dispatched := 0
 	while not _water_queue.is_empty():
@@ -2242,6 +2245,7 @@ func _step_async_terrain(budget_ms: float) -> int:
 	if is_inf(_stream_origin.x) or _stream_origin.distance_squared_to(stream_focus) >= 16.0 or _has_distant_residents(radius):
 		_refresh_stream_region(radius)
 	var queue_started := Time.get_ticks_usec()
+	var wanted_started := queue_started
 	var wanted := {}
 	# Safety requests precede visual requests and are deduplicated per chunk.
 	var points: Array[Vector3] = [stream_focus]
@@ -2253,8 +2257,24 @@ func _step_async_terrain(budget_ms: float) -> int:
 				var pos := center + Vector2i(dx, dz)
 				if chunks.has(pos) and (not _collision_held.has(pos) or _collision_dirty.has(pos)):
 					wanted[pos] = true
+	# Entries can fall out of the radius by a single chunk when the focus moves
+	# less than the refresh distance. They are visual targets only, so drop them
+	# instead of rebuilding a surface the draw distance no longer shows.
+	var stale_queue := 0
+	var focus_chunk := _focus_chunk()
 	for pos: Vector2i in _stream_queue:
+		if _chunk_distance(pos, focus_chunk) > radius:
+			stale_queue += 1
+			continue
 		wanted[pos] = true
+	if stale_queue > 0:
+		var kept: Array[Vector2i] = []
+		for pos: Vector2i in _stream_queue:
+			if _chunk_distance(pos, focus_chunk) > radius:
+				_stream_pending.erase(pos)
+				continue
+			kept.append(pos)
+		_stream_queue = kept
 	for pos: Vector2i in terrain_jobs.pending.keys() + terrain_jobs.active.keys() + terrain_jobs.ready.keys():
 		if _resident.has(pos) or _collision_held.has(pos):
 			wanted[pos] = true
@@ -2269,21 +2289,22 @@ func _step_async_terrain(budget_ms: float) -> int:
 			_terrain_collision_cache.erase(pos)
 		if not terrain_jobs.active.has(pos) and not terrain_jobs.ready.has(pos):
 			terrain_jobs.request(pos)
+	if profiler.enabled:
+		profiler.record("terrain_queue_wanted", Time.get_ticks_usec() - wanted_started)
+	var collect_started := Time.get_ticks_usec()
 	terrain_jobs.collect(_chunk_revisions)
 	for pos: Vector2i in terrain_jobs.pending.keys():
 		if not wanted.has(pos):
 			terrain_jobs.pending.erase(pos)
-	var priorities := terrain_jobs.pending.keys()
-	priorities.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
-		return _terrain_priority(a) < _terrain_priority(b))
-	var ordered := {}
-	for pos: Vector2i in priorities:
-		ordered[pos] = true
-	terrain_jobs.pending = ordered
+	var sort_started := Time.get_ticks_usec()
+	if profiler.enabled:
+		profiler.record("terrain_queue_collect", sort_started - collect_started)
+	terrain_jobs.pending = _ordered_by_priority(terrain_jobs.pending)
 	var ready_coords := terrain_jobs.ready.keys()
 	ready_coords.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
 		return _terrain_priority(a) < _terrain_priority(b))
 	if profiler.enabled:
+		profiler.record("terrain_queue_sort", Time.get_ticks_usec() - sort_started)
 		profiler.record("terrain_queue", Time.get_ticks_usec() - queue_started)
 	var applied := 0
 	for pos: Vector2i in ready_coords:
@@ -2392,6 +2413,34 @@ func collision_ready_for_motion(origin: Vector3, motion: Vector3) -> bool:
 					profiler.add_count("collision_readiness_waits", 1)
 				return false
 	return true
+
+## Orders queued chunks for dispatch in priority order without a comparator
+## sort. A comparator recomputes the priority of both chunks for every
+## comparison; while a draw-distance change has several hundred chunks queued
+## that alone cost up to 96 ms of a frame. Priorities are small integers, so one
+## priority pass plus a bucket walk gives the same order in linear time.
+func _ordered_by_priority(entries: Dictionary) -> Dictionary:
+	if entries.size() <= 1:
+		return entries
+	var focus_chunks: Array[Vector2i] = [_focus_chunk()]
+	for point: Vector3 in stream_focus_points:
+		focus_chunks.append(_chunk_of(point))
+	var buckets: Array = []
+	for pos: Vector2i in entries:
+		var distance := _chunk_distance(pos, focus_chunks[0])
+		for other: Vector2i in focus_chunks:
+			distance = mini(distance, _chunk_distance(pos, other))
+		# Chunks that already hold collision go after the ones that still need
+		# it, exactly as `_terrain_priority` orders them.
+		var priority := distance if not _collision_held.has(pos) or _collision_dirty.has(pos) else distance + 100
+		while buckets.size() <= priority:
+			buckets.append([])
+		buckets[priority].append(pos)
+	var ordered := {}
+	for bucket: Array in buckets:
+		for pos: Vector2i in bucket:
+			ordered[pos] = true
+	return ordered
 
 func _terrain_priority(coord: Vector2i) -> int:
 	var distance := _chunk_distance(coord, _focus_chunk())
