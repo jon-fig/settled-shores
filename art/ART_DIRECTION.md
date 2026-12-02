@@ -90,8 +90,8 @@ stays procedural and pose-based; no rigged or retargeted clips are added.
 ## Environment
 
 Terrain stays voxel: grass, dirt, stone, cobble, sand, snow, logs and leaves with
-a tiered tile set — 64 px detailed materials on Medium and High, the original
-16 px sheet as the lightweight fallback on Low — and a broad variation set. The
+a tiered tile set — 16 px on Minimum, 64 px on Low and Medium, 128 px on High,
+and experimental 256 px on Ultra — and a broad variation set. The
 low-poly layer adds crops in visible growth stages, farm animals, tools,
 crafting stations, storage, furniture and small modular buildings. Buildings are
 modular shells assembled from the same blocks and props, not unique set pieces.

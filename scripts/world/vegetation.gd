@@ -77,7 +77,11 @@ static func build_chunk_vegetation(chunks: Dictionary, chunk_pos: Vector2i) -> D
 				if block_id in [Blocks.BUSH, Blocks.DECOR_SHRUB, Blocks.BERRY_BUSH]:
 					tint = Color(0.84 + hue * 0.18, 0.88 + shade * 0.20, 0.84 + hue * 0.16)
 				elif block_id == Blocks.SHORT_GRASS:
-					tint = Color(0.72 + hue * 0.12, 0.84 + shade * 0.14, 0.70 + hue * 0.10)
+					var macro := TerrainMacro.grass_tint(float(cell.x) + 0.5, float(cell.z) + 0.5)
+					tint = Color((0.72 + hue * 0.12) * macro.r, (0.84 + shade * 0.14) * macro.g, (0.70 + hue * 0.10) * macro.b)
+				elif block_id == Blocks.TALL_GRASS:
+					var macro := TerrainMacro.grass_tint(float(cell.x) + 0.5, float(cell.z) + 0.5)
+					tint = Color(tint.r * macro.r, tint.g * macro.g, tint.b * macro.b)
 				elif block_id == Blocks.WILD_CARROT:
 					tint = Color(0.72, 0.94 + shade * 0.08, 0.66)
 				elif block_id == Blocks.WILD_POTATO:

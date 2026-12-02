@@ -40,9 +40,10 @@ one texture per block. Resolution is a tier:
 
 | Tier | Tile | Padding | Atlas | Where it is used |
 | --- | ---: | ---: | ---: | --- |
-| Legacy | 16 px | 8 px | 128 × 128 | Low preset, minimum-performance fallback |
-| Detailed | 64 px | 32 px | 512 × 512 | Medium and High (Round 1 production target) |
-| Planned | 128 px / 256 px | half a tile | 4 × cell | Future Ultra tier, not exposed yet |
+| Legacy | 16 px | 8 px | 128 × 128 | Minimum preset |
+| Detailed | 64 px | 32 px | 512 × 512 | Low and Medium presets |
+| High | 128 px | 64 px | 1024 × 1024 | High preset |
+| Ultra | 256 px | 128 px | 2048 × 2048 | Experimental Ultra preset |
 
 Rules:
 

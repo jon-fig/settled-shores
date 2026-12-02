@@ -25,7 +25,7 @@ func _layout(tf: TestFramework) -> void:
 	tf.equal(TerrainAtlas.tile_px(TIER.LEGACY), 16, "the legacy tier keeps its 16 px tiles")
 	tf.equal(TerrainAtlas.atlas_px(TIER.LEGACY), 128, "the legacy tier keeps its 128 px sheet")
 	tf.check(TerrainAtlas.estimated_bytes(TIER.DETAILED) < 2 * 1024 * 1024, "the detailed sheet and its mips stay under 2 MiB")
-	tf.check(not TerrainAtlas.has_texture(3), "unknown tiers are rejected instead of guessed")
+	tf.check(not TerrainAtlas.has_texture(99), "unknown tiers are rejected instead of guessed")
 
 func _uv(tf: TestFramework) -> void:
 	tf.begin_suite("Atlas UV compatibility")
@@ -117,14 +117,16 @@ func _tier_switch(tf: TestFramework) -> void:
 
 func _presets(tf: TestFramework) -> void:
 	tf.begin_suite("Graphics preset texture foundation")
-	tf.equal(GraphicsConfig.texture_tier(GraphicsConfig.TEXTURE_QUALITY_AUTO, "low"), TIER.LEGACY, "Low keeps the lightweight 16 px atlas")
+	tf.equal(GraphicsConfig.texture_tier(GraphicsConfig.TEXTURE_QUALITY_AUTO, "minimum"), TIER.LEGACY, "Minimum keeps the lightweight 16 px atlas")
+	tf.equal(GraphicsConfig.texture_tier(GraphicsConfig.TEXTURE_QUALITY_AUTO, "low"), TIER.DETAILED, "Low renders the 64 px detailed atlas")
 	tf.equal(GraphicsConfig.texture_tier(GraphicsConfig.TEXTURE_QUALITY_AUTO, "medium"), TIER.DETAILED, "Medium renders the detailed atlas")
-	tf.equal(GraphicsConfig.texture_tier(GraphicsConfig.TEXTURE_QUALITY_AUTO, "high"), TIER.DETAILED, "High renders the detailed atlas")
+	tf.equal(GraphicsConfig.texture_tier(GraphicsConfig.TEXTURE_QUALITY_AUTO, "high"), TIER.HIGH, "High renders the 128 px high atlas")
+	tf.equal(GraphicsConfig.texture_tier(GraphicsConfig.TEXTURE_QUALITY_AUTO, "ultra"), TIER.ULTRA, "Ultra renders the 256 px ultra atlas")
 	tf.equal(GraphicsConfig.texture_tier(GraphicsConfig.TEXTURE_QUALITY_LEGACY, "high"), TIER.LEGACY, "an explicit legacy preference overrides High")
-	tf.equal(GraphicsConfig.texture_tier(GraphicsConfig.TEXTURE_QUALITY_STANDARD, "low"), TIER.DETAILED, "an explicit standard preference overrides Low")
+	tf.equal(GraphicsConfig.texture_tier(GraphicsConfig.TEXTURE_QUALITY_STANDARD, "minimum"), TIER.DETAILED, "an explicit standard preference overrides Minimum")
 	tf.equal(GraphicsConfig.texture_tier("bogus", "medium"), TIER.DETAILED, "an unknown quality falls back to the preset")
-	tf.equal(GameSettings.GRAPHICS_PRESETS, ["low", "medium", "high"], "no unfinished graphics preset is exposed")
-	tf.equal(GameSettings.TEXTURE_QUALITIES, ["auto", "legacy", "standard"], "texture-quality options stay bounded")
+	tf.equal(GameSettings.GRAPHICS_PRESETS, ["minimum", "low", "medium", "high", "ultra"], "the expanded graphics preset list is exposed")
+	tf.equal(GameSettings.TEXTURE_QUALITIES, ["auto", "legacy", "standard", "high", "ultra"], "texture-quality options cover all tiers")
 
 func _settings(tf: TestFramework) -> void:
 	tf.begin_suite("Texture quality persistence")

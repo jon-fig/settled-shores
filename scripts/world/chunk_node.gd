@@ -18,6 +18,9 @@ var tree_collision: CollisionShape3D
 var _farm_nodes := {}
 var _vegetation_nodes: Dictionary = {}
 var _tree_nodes: Dictionary = {}
+var grass_instance: MultiMeshInstance3D
+var _grass_core_count := 0
+var _grass_total_count := 0
 
 func _init(p_chunk_pos: Vector2i = Vector2i.ZERO) -> void:
 	chunk_pos = p_chunk_pos
@@ -112,6 +115,11 @@ func clear_visual() -> void:
 	for node: MultiMeshInstance3D in _tree_nodes.values():
 		node.multimesh = null
 		node.visible = false
+	if grass_instance != null:
+		grass_instance.multimesh = null
+		grass_instance.visible = false
+	_grass_core_count = 0
+	_grass_total_count = 0
 	visible = false
 
 ## Drops terrain and tree collision as well. Only done beyond the collision
@@ -146,6 +154,56 @@ func set_vegetation(multimeshes: Dictionary, plant_material: Material) -> void:
 
 func get_vegetation_node(block_id: int) -> MultiMeshInstance3D:
 	return _vegetation_nodes.get(block_id)
+
+func set_decorative_grass(data: Dictionary, material: Material) -> void:
+	var total := int(data.get("count", 0))
+	if total <= 0 or material == null:
+		if grass_instance != null:
+			grass_instance.multimesh = null
+			grass_instance.visible = false
+		_grass_core_count = 0
+		_grass_total_count = 0
+		return
+	var mm := data.get("multimesh") as MultiMesh
+	if mm == null:
+		mm = GrassCover.multimesh_from_data(data)
+	if mm == null:
+		if grass_instance != null:
+			grass_instance.multimesh = null
+			grass_instance.visible = false
+		_grass_core_count = 0
+		_grass_total_count = 0
+		return
+	if grass_instance == null:
+		grass_instance = MultiMeshInstance3D.new()
+		grass_instance.name = "DecorativeGrass"
+		grass_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(grass_instance)
+	grass_instance.material_override = material
+	grass_instance.multimesh = mm
+	grass_instance.visible = true
+	_grass_core_count = int(data.get("core_count", total))
+	_grass_total_count = total
+
+func get_decorative_grass_node() -> MultiMeshInstance3D:
+	return grass_instance
+
+func update_grass_lod(focus_xz: Vector2, max_distance: float) -> void:
+	if grass_instance == null or grass_instance.multimesh == null or _grass_total_count <= 0:
+		return
+	if max_distance <= 0.0:
+		grass_instance.visible = false
+		return
+	var center := Vector2(float(chunk_pos.x * WorldConfig.CHUNK_SIZE) + 8.0, float(chunk_pos.y * WorldConfig.CHUNK_SIZE) + 8.0)
+	var dist := center.distance_to(focus_xz) - 11.5
+	if dist > max_distance:
+		grass_instance.visible = false
+		return
+	grass_instance.visible = true
+	if dist > max_distance * 0.65 and _grass_core_count < _grass_total_count:
+		grass_instance.multimesh.visible_instance_count = _grass_core_count
+	else:
+		grass_instance.multimesh.visible_instance_count = -1
 
 ## Replaces only the trunk collision shape. Collision-only chunks use this so a
 ## chunk that is never rendered creates no tree MultiMeshes at all.

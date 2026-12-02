@@ -91,13 +91,22 @@ class Job extends RefCounted:
 	var chunks: Dictionary = {}
 	var coord: Vector2i
 	var ao := false
+	var grass_quality := GrassCover.QUALITY_OFF
+	var biome_env: Dictionary = {}
+	var excluded_cells: Dictionary = {}
+	var bed_revision := 0
 	var geometry: Dictionary = {}
+	var grass_data: Dictionary = {}
 	var elapsed_us := 0
 	var completed := false
 
 	func build() -> void:
 		var started := Time.get_ticks_usec()
 		geometry = ChunkMesher.build_chunk_geometry(chunks, coord, false, ao, false)
+		if grass_quality != GrassCover.QUALITY_OFF:
+			grass_data = GrassCover.build_chunk_data(chunks, coord, grass_quality, biome_env, excluded_cells)
+		else:
+			grass_data = {}
 		chunks.clear()
 		elapsed_us = Time.get_ticks_usec() - started
 		completed = true
@@ -227,8 +236,9 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 
 				var position := origin + Vector3(float(x), float(y), float(z))
 				var variation := _variation(position)
-				var tint := 0.96 + variation * 0.06
-				var uv_base := block_id * 12 + (6 if variation > 0.5 else 0)
+				var tint := 0.985 + variation * 0.03
+				var rot := (int(position.x) * 73856093 ^ int(position.z) * 19349663) & 3
+				var uv_base := (block_id * 8 + (4 if variation > 0.5 else 0) + rot) * 6
 
 				for face_index in range(6):
 					var neighbor_id: int
@@ -250,6 +260,13 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 					var value := brightness_table[face_index] * tint
 					var face_tint := tint_table[face_index]
 					var color := Color(value * face_tint.r, value * face_tint.g, value * face_tint.b)
+					var smooth_macro := face_index == 2 and block_id in [
+						Blocks.GRASS, Blocks.DIRT, Blocks.MUD, Blocks.SAND,
+						Blocks.STONE, Blocks.GRAVEL, Blocks.SNOW, Blocks.LEAVES,
+					]
+					if not smooth_macro and face_index != 2 and block_id in [Blocks.DIRT, Blocks.MUD, Blocks.SAND, Blocks.STONE, Blocks.GRAVEL, Blocks.SNOW, Blocks.LEAVES]:
+						var side_macro := TerrainMacro.surface_tint(block_id, position.x + 0.5, position.z + 0.5, false)
+						color = Color(color.r * side_macro.r, color.g * side_macro.g, color.b * side_macro.b)
 
 					var corners := corners_table[face_index]
 					var normal := normal_table[face_index]
@@ -268,7 +285,11 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 						for k: int in order:
 							vertices.append(position + corners[k])
 							normals.append(normal)
-							colors.append(color.darkened(AO_DARKEN[levels[k]]))
+							var vc := color.darkened(AO_DARKEN[levels[k]])
+							if smooth_macro:
+								var mt := TerrainMacro.surface_tint(block_id, position.x + corners[k].x, position.z + corners[k].z, true)
+								vc = Color(vc.r * mt.r, vc.g * mt.g, vc.b * mt.b)
+							colors.append(vc)
 							uvs.append(atlas_uv[CORNER_UV_INDEX[k]])
 						face_count += 1
 						continue
@@ -284,14 +305,17 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 						var west := opaque[data[above - 1] if x > 0 else _at(left, above + size - 1)]
 						var south := opaque[data[above + size] if z + 1 < size else _at(front, above + size - layer_stride)]
 						var north := opaque[data[above - size] if z > 0 else _at(back, above - size + layer_stride)]
-						var nw := color.darkened(CONTACT_DARKEN * (north + west))
-						var se := color.darkened(CONTACT_DARKEN * (south + east))
-						colors.append(nw)
-						colors.append(se)
-						colors.append(color.darkened(CONTACT_DARKEN * (south + west)))
-						colors.append(nw)
-						colors.append(color.darkened(CONTACT_DARKEN * (north + east)))
-						colors.append(se)
+						var corner_ao := [north + west, south + west, south + east, north + east]
+						for k: int in QUAD_ORDER:
+							var vc := color.darkened(CONTACT_DARKEN * corner_ao[k])
+							if smooth_macro:
+								var mt := TerrainMacro.surface_tint(block_id, position.x + corners[k].x, position.z + corners[k].z, true)
+								vc = Color(vc.r * mt.r, vc.g * mt.g, vc.b * mt.b)
+							colors.append(vc)
+					elif smooth_macro:
+						for k: int in QUAD_ORDER:
+							var mt := TerrainMacro.surface_tint(block_id, position.x + corners[k].x, position.z + corners[k].z, true)
+							colors.append(Color(color.r * mt.r, color.g * mt.g, color.b * mt.b))
 					else:
 						for _corner in range(6):
 							colors.append(color)
@@ -339,20 +363,23 @@ static func _ensure_tables() -> void:
 
 	_opaque_lookup.resize(256)
 	_decoration_lookup.resize(256)
-	_face_uvs.resize(256 * 12)
+	_face_uvs.resize(256 * 8 * 6)
 	for key: int in Blocks.DEFINITIONS.keys():
 		if bool(Blocks.DEFINITIONS[key]["opaque"]):
 			_opaque_lookup[key] = 1
 		if bool(Blocks.DEFINITIONS[key].get("decoration", false)):
 			_decoration_lookup[key] = 1
 		for variant in range(2):
-			for face_index in range(6):
-				var face: Dictionary = FACES[face_index]
-				var rect := Blocks.face_uv_rect(key, face.normal, variant == 1)
-				var uvs := PackedVector2Array()
-				for index: int in QUAD_ORDER:
-					uvs.append(rect.position + face_uv(face.corners[index], face.normal) * rect.size)
-				_face_uvs[key * 12 + variant * 6 + face_index] = uvs
+			for rot in range(4):
+				for face_index in range(6):
+					var face: Dictionary = FACES[face_index]
+					var rect := Blocks.face_uv_rect(key, face.normal, variant == 1)
+					var effective_rot := rot if _rotatable_face(key, face_index) else 0
+					var uvs := PackedVector2Array()
+					for index: int in QUAD_ORDER:
+						var local_uv := _rotate_uv(face_uv(face.corners[index], face.normal), effective_rot)
+						uvs.append(rect.position + local_uv * rect.size)
+					_face_uvs[(key * 8 + variant * 4 + rot) * 6 + face_index] = uvs
 
 	_corner_table.clear()
 	_normal_table.resize(FACES.size())
@@ -378,6 +405,25 @@ static func face_uv(corner: Vector3, normal: Vector3i) -> Vector2:
 	if normal.x != 0:
 		return Vector2(1.0 - corner.z if normal.x > 0 else corner.z, 1.0 - corner.y)
 	return Vector2(corner.x if normal.z > 0 else 1.0 - corner.x, 1.0 - corner.y)
+
+static func _rotatable_face(block_id: int, face_index: int) -> bool:
+	if block_id == Blocks.GRASS:
+		return face_index == 2
+	return block_id in [
+		Blocks.DIRT, Blocks.MUD, Blocks.STONE, Blocks.LEAVES,
+		Blocks.SNOW, Blocks.GRAVEL,
+	]
+
+static func _rotate_uv(uv: Vector2, rot: int) -> Vector2:
+	match rot & 3:
+		1:
+			return Vector2(1.0 - uv.y, uv.x)
+		2:
+			return Vector2(1.0 - uv.x, 1.0 - uv.y)
+		3:
+			return Vector2(uv.y, 1.0 - uv.x)
+		_:
+			return uv
 
 ## Visible faces of a structure template, used for the placement preview.
 static func build_structure_mesh(blocks: Array) -> ArrayMesh:

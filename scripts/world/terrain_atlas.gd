@@ -6,17 +6,18 @@ extends RefCounted
 ## with half a tile of padding on each edge, so bilinear taps and mip levels can
 ## never reach a neighbouring material. Resolution is a *tier*, not a constant:
 ## the original hand-painted 16 px atlas stays as the lightweight fallback and
-## the 64 px tier is painted here from the documented palette. A 128 px or
-## 256 px tier only needs an entry in TIER_PIXELS: UVs, padding, generation and
-## material assignment all read the effective tile size from this file.
+## higher tiers (64 px, 128 px, experimental 256 px) are painted from the
+## documented palette with resolution-appropriate material detail.
 ##
 ## The whole sheet is one texture shared by one material, so raising fidelity
-## adds no draw calls and no per-block material instances. Every chunk still
-## renders its terrain in a single surface. Padding also scales with the tile,
-## which keeps normalised UVs identical across tiers: switching quality rebinds
-## one texture and rebuilds no chunk mesh.
+## adds no draw calls and no per-block material instances. Padding scales with
+## the tile, keeping normalised UVs identical across tiers so switching quality
+## rebinds one texture and rebuilds no chunk mesh.
 
-enum Tier { LEGACY, DETAILED }
+enum Tier { LEGACY, DETAILED, HIGH, ULTRA }
+
+## Bump whenever painter output changes so disk-cached atlases invalidate cleanly.
+const PAINTER_VERSION := 2
 
 ## Tile order, which must match Blocks.Tile. Values are atlas indices, not
 ## block ids, so this file never depends on the block registry.
@@ -39,15 +40,18 @@ const SAND := 15
 const TILE_COUNT := 16
 const TILE_COLUMNS := 4
 
-## Half a tile of padding on every edge (8 px at 16 px, 32 px at 64 px). The
-## padding is edge-replicated, so the highest mip levels fade into themselves
-## instead of into the neighbouring material.
+## Half a tile of padding on every edge (8 px at 16 px, 32 px at 64 px, 64 px
+## at 128 px, 128 px at 256 px). The padding is edge-replicated, so the highest
+## mip levels fade into themselves instead of into the neighbouring material.
 const PADDING_RATIO := 0.5
 const LEGACY_PATH := "res://assets/blocks/terrain.png"
+const CACHE_DIR := "user://cache"
 
 const TIER_PIXELS := {
 	Tier.LEGACY: 16,
 	Tier.DETAILED: 64,
+	Tier.HIGH: 128,
+	Tier.ULTRA: 256,
 }
 
 # --- Palette -----------------------------------------------------------------
@@ -94,6 +98,7 @@ const WATER_LIGHT := Color("62bcd4")
 const TABLE_FRAME := Color("6e4a24")
 
 static var _field_cache := {}
+static var last_build_stats := {"tier": -1, "cache_hit": false, "build_ms": 0.0}
 
 # --- Layout ------------------------------------------------------------------
 
@@ -125,8 +130,7 @@ static func uv_rect(index: int, tier: int) -> Rect2:
 		Vector2.ONE * (float(tile_px(tier)) / atlas)
 	)
 
-## Rough VRAM cost of the sheet with its mip chain, used by benchmarks and the
-## graphics presets to document why the detailed tier stays affordable.
+## Rough VRAM cost of the sheet with its mip chain.
 static func estimated_bytes(tier: int) -> int:
 	var side := atlas_px(tier)
 	return side * side * 4 * 4 / 3
@@ -134,15 +138,59 @@ static func estimated_bytes(tier: int) -> int:
 static func has_texture(tier: int) -> bool:
 	return TIER_PIXELS.has(tier)
 
+static func cache_path(tier: int) -> String:
+	return "%s/terrain_atlas_v%d_t%d_%d.png" % [CACHE_DIR, PAINTER_VERSION, tier, tile_px(tier)]
+
 # --- Building ----------------------------------------------------------------
 
-static func build(tier: int) -> ImageTexture:
-	var image := _legacy_image() if tier == Tier.LEGACY else _detailed_image()
+static func build(tier: int, use_cache := true) -> ImageTexture:
+	var started := Time.get_ticks_usec()
+	if tier == Tier.LEGACY:
+		var legacy := _legacy_image()
+		last_build_stats = {
+			"tier": tier, "cache_hit": false,
+			"build_ms": float(Time.get_ticks_usec() - started) / 1000.0,
+		}
+		return ImageTexture.create_from_image(legacy)
+
+	var effective_tier := tier if has_texture(tier) else Tier.DETAILED
+	var path := cache_path(effective_tier)
+	var expected := atlas_px(effective_tier)
+	if use_cache and FileAccess.file_exists(path):
+		var cached := Image.load_from_file(path)
+		if cached != null and cached.get_width() == expected and cached.get_height() == expected:
+			if cached.get_format() != Image.FORMAT_RGBA8:
+				cached.convert(Image.FORMAT_RGBA8)
+			cached.generate_mipmaps()
+			last_build_stats = {
+				"tier": effective_tier, "cache_hit": true,
+				"build_ms": float(Time.get_ticks_usec() - started) / 1000.0,
+			}
+			return ImageTexture.create_from_image(cached)
+
+	var image := _build_tier_image(effective_tier)
+	if use_cache:
+		_save_cached(path, image)
+	image.generate_mipmaps()
+	_field_cache.clear()
+	last_build_stats = {
+		"tier": effective_tier, "cache_hit": false,
+		"build_ms": float(Time.get_ticks_usec() - started) / 1000.0,
+	}
 	return ImageTexture.create_from_image(image)
+
+static func _save_cached(path: String, image: Image) -> void:
+	if DirAccess.make_dir_recursive_absolute(CACHE_DIR) != OK:
+		return
+	var temp_path := path + ".tmp.png"
+	if image.save_png(temp_path) == OK:
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+		DirAccess.rename_absolute(temp_path, path)
 
 ## The original 16 px sheet, normalised once: the hand-painted grass tops get
 ## their yellow cast removed and the snow and sand cells get their stable grain.
-## This path is unchanged from the previous lightweight renderer, so Low still
+## This path is unchanged from the previous lightweight renderer, so Minimum still
 ## looks exactly as it did.
 static func _legacy_image() -> Image:
 	var atlas := preload("res://assets/blocks/terrain.png").get_image()
@@ -181,13 +229,11 @@ static func _legacy_image() -> Image:
 	atlas.generate_mipmaps()
 	return atlas
 
-## Paints every tile of the detailed tier, pads it and commits one sheet. The
-## padding is replicated before mipmaps are generated so no neighbouring
-## material can bleed into a tile at distance.
-static func _detailed_image() -> Image:
-	var size := tile_px(Tier.DETAILED)
-	var pad := padding_px(Tier.DETAILED)
-	var total := atlas_px(Tier.DETAILED)
+## Paints every tile of a procedural tier and pads it before mipmap generation.
+static func _build_tier_image(tier: int) -> Image:
+	var size := tile_px(tier)
+	var pad := padding_px(tier)
+	var total := atlas_px(tier)
 	var atlas := Image.create(total, total, false, Image.FORMAT_RGBA8)
 	for index in range(TILE_COUNT):
 		var tile := Image.create(size, size, false, Image.FORMAT_RGBA8)
@@ -196,9 +242,8 @@ static func _detailed_image() -> Image:
 		atlas.blit_rect(
 			padded,
 			Rect2i(0, 0, size + pad * 2, size + pad * 2),
-			cell_origin(index, Tier.DETAILED) - Vector2i(pad, pad)
+			cell_origin(index, tier) - Vector2i(pad, pad)
 		)
-	atlas.generate_mipmaps()
 	return atlas
 
 static func _padded(tile: Image, pad: int) -> Image:
@@ -219,9 +264,9 @@ static func _padded(tile: Image, pad: int) -> Image:
 	return padded
 
 # --- Tile painting -----------------------------------------------------------
-## Painters work in tile-local pixels at whatever size the tier uses. Structure
-## is deliberate: banded fields, then hand-placed tufts, pebbles, cracks, seams
-## and knots. Nothing here is an upscale of the original 16 px art.
+## Painters work in tile-local pixels at whatever size the tier uses (64, 128,
+## or 256 px). Higher tiers add genuine multi-scale detail: curved blade tufts,
+## overhanging grass fringes, layered rock fractures, bark grain, and wood bevels.
 
 ## Ordered 4x4 Bayer threshold. Banding a smooth field with it turns a gradient
 ## into crisp pixel clusters instead of a blurred ramp.
@@ -237,48 +282,52 @@ static func _paint(index: int, size: int, image: Image) -> void:
 	var fields := _fields(size)
 	var broad: PackedFloat32Array = fields[0]
 	var fine: PackedFloat32Array = fields[1]
+	var micro: PackedFloat32Array = fields[2]
 	match index:
 		GRASS_TOP:
-			_paint_grass(image, size, broad, fine, false)
+			_paint_grass(image, size, broad, fine, micro, false)
 		GRASS_TOP_ALT:
-			_paint_grass(image, size, broad, fine, true)
+			_paint_grass(image, size, broad, fine, micro, true)
 		GRASS_SIDE:
-			_paint_grass_side(image, size, broad, fine)
+			_paint_grass_side(image, size, broad, fine, micro)
 		DIRT:
-			_paint_dirt(image, size, broad, fine)
+			_paint_dirt(image, size, broad, fine, micro)
 		STONE:
-			_paint_stone(image, size, broad, fine)
+			_paint_stone(image, size, broad, fine, micro)
 		BARK:
-			_paint_bark(image, size, broad, fine)
+			_paint_bark(image, size, broad, fine, micro)
 		END_GRAIN:
-			_paint_end_grain(image, size, fine)
+			_paint_end_grain(image, size, fine, micro)
 		LEAVES:
-			_paint_leaves(image, size, broad, fine, false)
+			_paint_leaves(image, size, broad, fine, micro, false)
 		LEAVES_ALT:
-			_paint_leaves(image, size, broad, fine, true)
+			_paint_leaves(image, size, broad, fine, micro, true)
 		BOARDS:
-			_paint_boards(image, size, broad, fine)
+			_paint_boards(image, size, broad, fine, micro)
 		COBBLE:
-			_paint_cobble(image, size, broad, fine)
+			_paint_cobble(image, size, broad, fine, micro)
 		WATER:
 			_paint_water(image, size, broad, fine)
 		TABLE_TOP:
 			_paint_table_top(image, size, broad, fine)
 		TABLE_SIDE:
-			_paint_table_side(image, size, broad, fine)
+			_paint_table_side(image, size, broad, fine, micro)
 		SNOW:
-			_paint_snow(image, size, broad, fine)
+			_paint_snow(image, size, broad, fine, micro)
 		SAND:
-			_paint_sand(image, size, broad, fine)
+			_paint_sand(image, size, broad, fine, micro)
 
-## Two shared smooth fields give every material large-scale variation without
-## per-pixel noise. Bands, strokes and blocks are added on top.
+## Shared periodic fields give every material multi-scale variation without
+## per-pixel random noise. Higher resolutions add a finer micro-octave lattice.
 static func _fields(size: int) -> Array:
 	if _field_cache.has(size):
 		return _field_cache[size]
 	var broad := _make_field(size, 16, 3, 11)
 	var fine := _make_field(size, 32, 6, 37)
-	_field_cache[size] = [broad, fine]
+	var micro_res := mini(size, maxi(32, size / 2))
+	var micro_period := 12 if size >= 128 else 6
+	var micro := _make_field(size, micro_res, micro_period, 89)
+	_field_cache[size] = [broad, fine, micro]
 	return _field_cache[size]
 
 static func _make_field(size: int, resolution: int, period: int, salt: int) -> PackedFloat32Array:
@@ -350,8 +399,12 @@ static func _mix3(dark: Color, base: Color, light: Color, amount: float) -> Colo
 		return dark.lerp(base, t * 2.0)
 	return base.lerp(light, (t - 0.5) * 2.0)
 
-## Rectangular stroke, used for pebbles, leaf clusters, knots and nails. Voxel
-## art wants blocky marks, not round blobs.
+static func _blend_wrapped(image: Image, size: int, px: int, py: int, color: Color, strength: float) -> void:
+	var wx := posmod(px, size)
+	var wy := posmod(py, size)
+	image.set_pixel(wx, wy, image.get_pixel(wx, wy).lerp(color, strength))
+
+## Rectangular stroke, clamped inside tile bounds.
 static func _block(image: Image, size: int, cx: int, cy: int, width: int, height: int, color: Color, strength: float) -> void:
 	for dy in range(height):
 		for dx in range(width):
@@ -361,214 +414,274 @@ static func _block(image: Image, size: int, cx: int, cy: int, width: int, height
 				continue
 			image.set_pixel(px, py, image.get_pixel(px, py).lerp(color, strength))
 
-static func _paint_grass(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array, alternate: bool) -> void:
+## Wrapped rectangular stroke for seamless rotatable top faces.
+static func _block_wrapped(image: Image, size: int, cx: int, cy: int, width: int, height: int, color: Color, strength: float) -> void:
+	for dy in range(height):
+		for dx in range(width):
+			_blend_wrapped(image, size, cx + dx, cy + dy, color, strength)
+
+static func _paint_grass(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array, micro: PackedFloat32Array, alternate: bool) -> void:
 	var base := GRASS_ALT_BASE if alternate else GRASS_BASE
+	var bands := 6 if size >= 128 else 5
 	for y in range(size):
 		for x in range(size):
 			var index := y * size + x
-			var amount := _banded(broad[index] * 0.4 + fine[index] * 0.6, 5, x, y)
+			var blend := broad[index] * 0.34 + fine[index] * 0.44 + micro[index] * 0.22
+			var amount := _banded(blend, bands, x, y)
 			image.set_pixel(x, y, _mix3(GRASS_DARK, base, GRASS_LIGHT, amount))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 0xA11CF if alternate else 0xA11CE
-	# Tufts: two or three blades, wider at the base, light and dark green.
-	for _tuft in range(maxi(12, size / 2)):
+	var scale := maxi(1, size / 64)
+	# Multi-blade tufts: curved strokes at 128/256 px, compact tufts at 64 px.
+	var tuft_count := maxi(16, (size * 3) / 4)
+	for _tuft in range(tuft_count):
 		var tx := rng.randi_range(0, size - 1)
-		var ty := rng.randi_range(1, size - 4)
-		var height := rng.randi_range(2, 3)
-		var light := rng.randf() > 0.45
-		for dy in range(height):
-			for dx in range(1 if dy < height - 1 else 2):
-				var px := clampi(tx + dx, 0, size - 1)
-				var py := clampi(ty + dy, 0, size - 1)
-				var shade := GRASS_LIGHT if light else GRASS_DARK
-				image.set_pixel(px, py, image.get_pixel(px, py).lerp(shade, 0.5))
-		_block(image, size, tx, ty + height, 2, 1, GRASS_DARK, 0.35)
+		var ty := rng.randi_range(0, size - 1)
+		var blades := rng.randi_range(2, 3) if scale == 1 else rng.randi_range(3, 5)
+		for _b in range(blades):
+			var bx := tx + rng.randi_range(-scale, scale)
+			var by := ty + rng.randi_range(0, scale)
+			var h := rng.randi_range(2 * scale, 4 * scale + 1)
+			var lean := rng.randi_range(-1, 1)
+			var light := rng.randf() > 0.42
+			var shade := GRASS_LIGHT if light else GRASS_DARK
+			_blend_wrapped(image, size, bx, by + 1, GRASS_DARK, 0.42)
+			for dy in range(h):
+				var t := float(dy) / float(maxi(1, h - 1))
+				var sx := bx + roundi(float(lean) * t * float(scale))
+				var sy := by - dy
+				var w := 2 if (dy == 0 and scale > 1) else 1
+				for dx in range(w):
+					_blend_wrapped(image, size, sx + dx, sy, shade, 0.48 - t * 0.12)
+				if dy == h - 1 and light and rng.randf() > 0.68:
+					_blend_wrapped(image, size, sx, sy, GRASS_DRY, 0.50)
+	if scale >= 2:
+		# Subtle clover and tiny soil flecks at 128/256 px.
+		for _fleck in range(size / 2):
+			var fx := rng.randi_range(0, size - 1)
+			var fy := rng.randi_range(0, size - 1)
+			if rng.randf() > 0.30:
+				_block_wrapped(image, size, fx, fy, scale, scale, GRASS_LIGHT.lightened(0.08), 0.32)
+			else:
+				_block_wrapped(image, size, fx, fy, 1, 1, DIRT_DARK, 0.28)
 	# Dry tips catch the light without turning the field yellow.
-	for _tip in range(maxi(3, size / 10)):
+	for _tip in range(maxi(4, size / 8)):
 		var px := rng.randi_range(0, size - 1)
 		var py := rng.randi_range(0, size - 1)
-		image.set_pixel(px, py, image.get_pixel(px, py).lerp(GRASS_DRY, 0.45))
+		_blend_wrapped(image, size, px, py, GRASS_DRY, 0.45)
 
-static func _paint_grass_side(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array) -> void:
+static func _paint_grass_side(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array, micro: PackedFloat32Array) -> void:
+	var scale := maxi(1, size / 64)
 	var fringes := PackedFloat32Array()
 	fringes.resize(size)
 	for x in range(size):
-		# Snap the fringe to whole pixels so the edge steps instead of sloping.
-		fringes[x] = (floorf((0.26 + _banded(fine[x], 4, x, 0) * 0.12) * float(size)) + 0.5) / float(size)
+		# Snap the fringe to whole pixels so the edge steps cleanly, with finer
+		# hanging blades at higher resolutions.
+		var wave := fine[x] * 0.65 + micro[x] * 0.35
+		fringes[x] = (floorf((0.24 + _banded(wave, 5 if scale > 1 else 4, x, 0) * 0.14) * float(size)) + 0.5) / float(size)
+	var overhang_px := 1.5 / float(size) * float(scale)
 	for y in range(size):
 		var v := (float(y) + 0.5) / float(size)
 		for x in range(size):
 			var index := y * size + x
 			var fringe := fringes[x]
-			# A few columns drip one or two pixels down the soil face.
 			if fine[index] > 0.62:
 				fringe += 0.04
+			if scale >= 2 and micro[x] > 0.72:
+				fringe += 0.03
 			var color: Color
 			if v < fringe:
 				color = _mix3(
 					GRASS_EDGE.darkened(0.16),
 					GRASS_EDGE,
 					GRASS_LIGHT,
-					_banded(fine[index] * 0.6 + broad[index] * 0.4, 4, x, y)
+					_banded(fine[index] * 0.5 + broad[index] * 0.3 + micro[index] * 0.2, 5 if scale > 1 else 4, x, y)
 				)
 				if v > fringe - 0.05:
-					color = color.darkened(0.12)
+					color = color.darkened(0.14)
 			else:
-				color = _dirt_pixel(broad[index], fine[index], x, y)
+				color = _dirt_pixel(broad[index], fine[index], micro[index], x, y, size)
+				# Contact shadow directly beneath the overhanging grass fringe.
+				if v < fringe + overhang_px:
+					color = color.lerp(DIRT_DARK, 0.48)
 			image.set_pixel(x, y, color)
 
-static func _dirt_pixel(broad: float, fine: float, x: int, y: int) -> Color:
-	var color := _mix3(DIRT_DARK, DIRT_BASE, DIRT_LIGHT, _banded(broad * 0.5 + fine * 0.5, 4, x, y))
-	# Broken horizontal strata instead of lines all the way across the face.
-	if (y % 8) == 0 and _hash01(x / 4, y, 13) > 0.35:
-		color = color.lerp(DIRT_DARK, 0.13)
+static func _dirt_pixel(broad: float, fine: float, micro: float, x: int, y: int, size: int) -> Color:
+	var strata_step := maxi(6, size / 8)
+	var color := _mix3(DIRT_DARK, DIRT_BASE, DIRT_LIGHT, _banded(broad * 0.42 + fine * 0.38 + micro * 0.20, 5 if size >= 128 else 4, x, y))
+	if (y % strata_step) == 0 and _hash01(x / maxi(2, size / 16), y, 13) > 0.32:
+		color = color.lerp(DIRT_DARK, 0.15)
 	var speck := _hash01(x, y, 71)
-	if speck > 0.972:
-		color = color.lerp(DIRT_PEBBLE, 0.5)
-	elif speck < 0.028:
+	if speck > 0.970:
+		color = color.lerp(DIRT_PEBBLE, 0.52)
+	elif speck < 0.030:
 		color = color.lerp(DIRT_DARK, 0.45)
 	return color
 
-static func _paint_dirt(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array) -> void:
+static func _paint_dirt(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array, micro: PackedFloat32Array) -> void:
 	for y in range(size):
 		for x in range(size):
 			var index := y * size + x
-			image.set_pixel(x, y, _dirt_pixel(broad[index], fine[index], x, y))
+			image.set_pixel(x, y, _dirt_pixel(broad[index], fine[index], micro[index], x, y, size))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 0xD12F
-	for _pebble in range(maxi(4, size / 6)):
-		var cx := rng.randi_range(0, size - 3)
-		var cy := rng.randi_range(0, size - 3)
-		var width := rng.randi_range(1, maxi(1, size / 32) + 2)
-		var height := rng.randi_range(1, 2)
-		_block(image, size, cx, cy, width, height, DIRT_PEBBLE, 0.55)
-		_block(image, size, cx, cy + height, width, 1, DIRT_DARK, 0.30)
+	var scale := maxi(1, size / 64)
+	for _pebble in range(maxi(6, size / 4)):
+		var cx := rng.randi_range(0, size - 1)
+		var cy := rng.randi_range(0, size - 1)
+		var width := rng.randi_range(1 * scale, 3 * scale + 1)
+		var height := rng.randi_range(1 * scale, 2 * scale)
+		_block_wrapped(image, size, cx, cy, width, height, DIRT_PEBBLE, 0.52)
+		if scale >= 2:
+			_block_wrapped(image, size, cx, cy, width, 1, DIRT_PEBBLE.lightened(0.14), 0.35)
+		_block_wrapped(image, size, cx, cy + height, width, maxi(1, scale), DIRT_DARK, 0.34)
 
-static func _paint_stone(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array) -> void:
+static func _paint_stone(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array, micro: PackedFloat32Array) -> void:
+	var scale := maxi(1, size / 64)
 	for y in range(size):
 		for x in range(size):
 			var index := y * size + x
-			var color := _mix3(STONE_DARK, STONE_BASE, STONE_LIGHT, _banded(broad[index] * 0.55 + fine[index] * 0.45, 4, x, y))
-			# A warm glow toward the upper left keeps the grey next to the warm
-			# palette instead of reading cold blue.
-			color = color.lightened((1.0 - (float(x) + float(y)) / float(size * 2)) * 0.06)
+			var tone := broad[index] * 0.46 + fine[index] * 0.34 + micro[index] * 0.20
+			var color := _mix3(STONE_DARK, STONE_BASE, STONE_LIGHT, _banded(tone, 5 if scale > 1 else 4, x, y))
+			# Subtle warm mineral variation keeps grey aligned with the warm palette.
+			color = color.lightened(broad[index] * 0.05)
 			var speck := _hash01(x, y, 131)
-			if speck > 0.985:
-				color = color.lerp(STONE_LIGHT, 0.40)
-			elif speck < 0.015:
-				color = color.lerp(STONE_CRACK, 0.40)
+			if speck > 0.984:
+				color = color.lerp(STONE_LIGHT, 0.42)
+			elif speck < 0.016:
+				color = color.lerp(STONE_CRACK, 0.42)
 			image.set_pixel(x, y, color)
-	# Hairline cracks: short jagged one-pixel steps, not one long diagonal.
+	# Layered rock fractures: crisp stepped hairline cracks with subtle light rim.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 0x5709
-	for _crack in range(maxi(2, size / 21)):
+	for _crack in range(maxi(2, size / 20)):
 		var px := rng.randi_range(0, size - 1)
 		var py := rng.randi_range(0, size - 1)
-		for _step in range(size / 4):
-			image.set_pixel(px, py, image.get_pixel(px, py).lerp(STONE_CRACK, 0.50))
+		var steps := size / 3
+		for _step in range(steps):
+			_blend_wrapped(image, size, px, py, STONE_CRACK, 0.56)
+			if scale >= 2:
+				_blend_wrapped(image, size, px, py - 1, STONE_LIGHT.lightened(0.08), 0.25)
 			py = posmod(py + 1, size)
-			px = posmod(px + (1 if rng.randf() > 0.55 else 0), size)
+			px = posmod(px + (1 if rng.randf() > 0.52 else 0), size)
 
-static func _paint_bark(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array) -> void:
+static func _paint_bark(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array, micro: PackedFloat32Array) -> void:
+	var scale := maxi(1, size / 64)
 	var break_rows := maxi(6, size / 4)
+	var ridge_freq := 6.0 if scale == 1 else 8.0
 	for x in range(size):
 		var u := (float(x) + 0.5) / float(size)
-		var ridge := sin(u * TAU * 6.0) * 0.5 + 0.5
-		var groove := fmod(u * 6.0, 1.0) < 0.14
+		var ridge := sin(u * TAU * ridge_freq) * 0.5 + 0.5
+		var groove := fmod(u * ridge_freq, 1.0) < 0.15
 		for y in range(size):
 			var index := y * size + x
-			var color := _mix3(
-				BARK_DARK,
-				BARK_BASE,
-				BARK_LIGHT,
-				_banded(ridge * 0.60 + fine[index] * 0.25 + broad[index] * 0.15, 4, x, y)
-			)
+			var val := ridge * 0.52 + fine[index] * 0.24 + broad[index] * 0.14 + micro[index] * 0.10
+			var color := _mix3(BARK_DARK, BARK_BASE, BARK_LIGHT, _banded(val, 5 if scale > 1 else 4, x, y))
 			if groove:
-				color = color.lerp(BARK_DARK, 0.40)
-			if (y % break_rows) == 0:
-				color = color.lerp(BARK_DARK, 0.18)
+				color = color.lerp(BARK_DARK, 0.42)
+			if (y % break_rows) == 0 and _hash01(x / maxi(2, size / 16), y, 53) > 0.28:
+				color = color.lerp(BARK_DARK, 0.24)
 			image.set_pixel(x, y, color)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 0xBA4C
 	for _knot in range(maxi(2, size / 21)):
-		var cx := rng.randi_range(1, size - 4)
-		var cy := rng.randi_range(1, size - 5)
-		_block(image, size, cx - 1, cy - 1, 4, 5, BARK_DARK, 0.35)
-		_block(image, size, cx, cy, 2, 3, BARK_LIGHT, 0.40)
+		var cx := rng.randi_range(2 * scale, size - 4 * scale)
+		var cy := rng.randi_range(2 * scale, size - 5 * scale)
+		_block(image, size, cx - scale, cy - scale, 4 * scale, 5 * scale, BARK_DARK, 0.40)
+		_block(image, size, cx, cy, 2 * scale, 3 * scale, BARK_LIGHT, 0.42)
+		if scale >= 2:
+			_block(image, size, cx + 1, cy + 1, scale, scale + 1, BARK_DARK, 0.55)
 
-static func _paint_end_grain(image: Image, size: int, fine: PackedFloat32Array) -> void:
+static func _paint_end_grain(image: Image, size: int, fine: PackedFloat32Array, micro: PackedFloat32Array) -> void:
 	var center := float(size) * 0.5
+	var ring_freq := 3.5 if size >= 128 else 2.5
+	var bands := 6 if size >= 128 else 5
 	for y in range(size):
 		for x in range(size):
 			var index := y * size + x
 			var dx := (float(x) + 0.5 - center) / center
 			var dy := (float(y) + 0.5 - center) / center
 			var radius := sqrt(dx * dx + dy * dy)
-			var rings := sin((radius + fine[index] * 0.12) * TAU * 2.5) * 0.5 + 0.5
+			var rings := sin((radius + fine[index] * 0.10 + micro[index] * 0.04) * TAU * ring_freq) * 0.5 + 0.5
+			var heart := (1.0 - radius) * 0.24
 			image.set_pixel(x, y, _mix3(
 				GRAIN_DARK,
 				GRAIN_BASE,
 				GRAIN_LIGHT,
-				_banded(rings * 0.75 + (1.0 - radius) * 0.2, 5, x, y)
+				_banded(rings * 0.76 + heart, bands, x, y)
 			))
 	# Radial checks from the heart outward.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 0xE4D6
-	for _check in range(3):
+	var checks := 4 if size >= 128 else 3
+	for _check in range(checks):
 		var angle := rng.randf() * TAU
 		for step in range(size / 2):
 			var dist := float(step) / float(size / 2)
 			var px := clampi(int(center + cos(angle) * dist * center), 0, size - 1)
 			var py := clampi(int(center + sin(angle) * dist * center), 0, size - 1)
-			image.set_pixel(px, py, image.get_pixel(px, py).lerp(GRAIN_DARK, 0.40))
+			image.set_pixel(px, py, image.get_pixel(px, py).lerp(GRAIN_DARK, 0.45))
 
-static func _paint_leaves(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array, alternate: bool) -> void:
+static func _paint_leaves(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array, micro: PackedFloat32Array, alternate: bool) -> void:
 	var base := LEAF_ALT_BASE if alternate else LEAF_BASE
+	var scale := maxi(1, size / 64)
 	for y in range(size):
 		for x in range(size):
 			var index := y * size + x
-			image.set_pixel(x, y, _mix3(LEAF_DARK, base, LEAF_LIGHT, _banded(broad[index] * 0.5 + fine[index] * 0.5, 4, x, y)))
+			var blend := broad[index] * 0.42 + fine[index] * 0.38 + micro[index] * 0.20
+			image.set_pixel(x, y, _mix3(LEAF_DARK, base, LEAF_LIGHT, _banded(blend, 5 if scale > 1 else 4, x, y)))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 0x1EAF if not alternate else 0x1EA0
-	# Clumps of leaves with darker gaps between them.
-	for _cluster in range(maxi(6, size / 4)):
-		var cx := rng.randi_range(0, size - 2)
-		var cy := rng.randi_range(0, size - 2)
-		var light := rng.randf() > 0.40
-		_block(image, size, cx, cy, 2, 2, LEAF_LIGHT if light else LEAF_DARK, 0.40)
-	for _gap in range(maxi(4, size / 8)):
+	# Stylized overlapping leaf clusters with sunlit edge and shaded gaps.
+	for _cluster in range(maxi(8, size / 3)):
 		var cx := rng.randi_range(0, size - 1)
-		var cy := rng.randi_range(0, size - 3)
-		_block(image, size, cx, cy, 1, 2, LEAF_DARK, 0.45)
+		var cy := rng.randi_range(0, size - 1)
+		var light := rng.randf() > 0.38
+		var w := 2 * scale
+		_block_wrapped(image, size, cx, cy, w, w, LEAF_LIGHT if light else LEAF_DARK, 0.44)
+		if scale >= 2 and light:
+			_block_wrapped(image, size, cx, cy, w, 1, LEAF_LIGHT.lightened(0.10), 0.35)
+	for _gap in range(maxi(6, size / 6)):
+		var cx := rng.randi_range(0, size - 1)
+		var cy := rng.randi_range(0, size - 1)
+		_block_wrapped(image, size, cx, cy, scale, 2 * scale, LEAF_DARK, 0.48)
 
-static func _paint_boards(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array) -> void:
-	var planks := maxi(4, size / 16)
+static func _paint_boards(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array, micro: PackedFloat32Array) -> void:
+	var scale := maxi(1, size / 64)
+	var planks := 4
 	var rows := maxi(1, size / planks)
 	var seam_rows := maxi(1, size / 64)
 	for y in range(size):
 		var row := y / rows
-		var shift := _hash01(row, 3, 17) * 0.25
-		var seam := (y % rows) < seam_rows
+		var local_y := y % rows
+		var shift := _hash01(row, 3, 17) * 0.30
+		var seam := local_y < seam_rows
+		var bevel_top := local_y == seam_rows
+		var bevel_bot := local_y == rows - 1
+		var split_x := int(_hash01(row, 11, 41) * float(size))
 		for x in range(size):
 			var index := y * size + x
-			if seam:
+			if seam or (scale >= 2 and absi(x - split_x) < seam_rows):
 				image.set_pixel(x, y, BOARD_SEAM)
 				continue
-			var grain := sin((float(x) / float(size) + shift) * TAU * 3.0 + fine[index] * 1.5) * 0.5 + 0.5
-			var color := _mix3(BOARD_DARK, BOARD_BASE, BOARD_LIGHT, _banded(grain * 0.55 + broad[index] * 0.30 + fine[index] * 0.15, 4, x, y))
+			var grain := sin((float(x) / float(size) + shift) * TAU * 3.0 + fine[index] * 1.4 + micro[index] * 0.5) * 0.5 + 0.5
+			var color := _mix3(BOARD_DARK, BOARD_BASE, BOARD_LIGHT, _banded(grain * 0.52 + broad[index] * 0.28 + micro[index] * 0.20, 5 if scale > 1 else 4, x, y))
+			if bevel_top:
+				color = color.lightened(0.08)
+			elif bevel_bot:
+				color = color.darkened(0.08)
 			if (x % maxi(8, size / 4)) == 0 and _hash01(x / maxi(1, size / 16), row, 29) > 0.60:
 				color = color.lerp(BOARD_SEAM, 0.35)
 			image.set_pixel(x, y, color)
 	# Nails at the plank ends.
 	for row in range(planks):
 		var py := row * rows + rows / 2
-		for px: int in [2, size - 3]:
-			_block(image, size, px, py, 1, 1, BOARD_SEAM, 0.70)
+		for px: int in [2 * scale, size - 3 * scale]:
+			_block(image, size, px, py, scale, scale, BOARD_SEAM, 0.72)
 
-static func _paint_cobble(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array) -> void:
-	# Jittered cells: the distance to the nearest and second-nearest centre
-	# gives rounded stones and the mortar line between them.
-	var cells := maxi(3, size / 16)
+static func _paint_cobble(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array, micro: PackedFloat32Array) -> void:
+	var scale := maxi(1, size / 64)
+	var cells := 4
 	var points := PackedVector2Array()
 	var shades := PackedFloat32Array()
 	var rng := RandomNumberGenerator.new()
@@ -599,16 +712,16 @@ static func _paint_cobble(image: Image, size: int, broad: PackedFloat32Array, fi
 						second = distance
 			var index := y * size + x
 			var color: Color
-			if second - best < 0.05:
+			if second - best < 0.055:
 				color = COBBLE_MORTAR
 			else:
 				color = _mix3(
 					STONE_DARK,
 					STONE_BASE,
 					STONE_LIGHT,
-					_banded(0.35 + shade * 0.40 + broad[index] * 0.15 + fine[index] * 0.10, 4, x, y)
+					_banded(0.32 + shade * 0.38 + broad[index] * 0.14 + fine[index] * 0.10 + micro[index] * 0.06, 5 if scale > 1 else 4, x, y)
 				)
-				if second - best < 0.10:
+				if second - best < 0.105:
 					color = color.lightened(0.08)
 			image.set_pixel(x, y, color)
 
@@ -626,16 +739,18 @@ static func _paint_water(image: Image, size: int, broad: PackedFloat32Array, fin
 			if (y % crest_rows) == 0:
 				color = color.lerp(WATER_LIGHT, 0.12)
 			image.set_pixel(x, y, color)
-	# Sparse foam glints, never a dense sparkle field.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 0x0CEA
+	var scale := maxi(1, size / 64)
 	for _glint in range(maxi(2, size / 6)):
-		var px := rng.randi_range(0, size - 2)
+		var px := rng.randi_range(0, size - 2 * scale)
 		var py := rng.randi_range(0, size - 1)
-		_block(image, size, px, py, 2, 1, WATER_LIGHT.lightened(0.25), 0.35)
+		_block(image, size, px, py, 2 * scale, scale, WATER_LIGHT.lightened(0.25), 0.35)
 
 static func _paint_table_top(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array) -> void:
 	var frame := maxi(2, size / 16)
+	var half := size / 2
+	var scale := maxi(1, size / 64)
 	for y in range(size):
 		for x in range(size):
 			var index := y * size + x
@@ -653,19 +768,23 @@ static func _paint_table_top(image: Image, size: int, broad: PackedFloat32Array,
 				color = color.darkened(0.18)
 			elif border < frame * 3:
 				color = color.lightened(0.06)
+			elif scale >= 2 and (absi(x - half) < scale or absi(y - half) < scale):
+				color = color.lerp(BOARD_SEAM, 0.28)
 			image.set_pixel(x, y, color)
 
-static func _paint_table_side(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array) -> void:
-	_paint_boards(image, size, broad, fine)
+static func _paint_table_side(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array, micro: PackedFloat32Array) -> void:
+	_paint_boards(image, size, broad, fine, micro)
 	for y in range(maxi(1, size / 6)):
 		for x in range(size):
 			image.set_pixel(x, y, image.get_pixel(x, y).lerp(TABLE_FRAME, 0.55))
 
-static func _paint_snow(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array) -> void:
+static func _paint_snow(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array, micro: PackedFloat32Array) -> void:
+	var bands := 5 if size >= 128 else 4
 	for y in range(size):
 		for x in range(size):
 			var index := y * size + x
-			var color := SNOW_SHADE.lerp(SNOW_BASE, 0.55 + _banded(broad[index] * 0.5 + fine[index] * 0.5, 4, x, y) * 0.45)
+			var drift := broad[index] * 0.45 + fine[index] * 0.35 + micro[index] * 0.20
+			var color := SNOW_SHADE.lerp(SNOW_BASE, 0.55 + _banded(drift, bands, x, y) * 0.45)
 			var speck := _hash01(x, y, 211)
 			if speck > 0.985:
 				color = SNOW_SPARK
@@ -673,17 +792,18 @@ static func _paint_snow(image: Image, size: int, broad: PackedFloat32Array, fine
 				color = color.lerp(SNOW_SHADE, 0.5)
 			image.set_pixel(x, y, color)
 
-static func _paint_sand(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array) -> void:
+static func _paint_sand(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array, micro: PackedFloat32Array) -> void:
 	var ripple_rows := maxi(4, size / 8)
+	var bands := 5 if size >= 128 else 4
 	for y in range(size):
 		for x in range(size):
 			var index := y * size + x
 			var u := (float(x) + 0.5) / float(size)
 			var v := (float(y) + 0.5) / float(size)
 			var ripple := sin(v * TAU * 4.0 + broad[index] * 5.0 + u * 1.5) * 0.5 + 0.5
-			var color := _mix3(SAND_DARK, SAND_BASE, SAND_LIGHT, _banded(ripple * 0.6 + fine[index] * 0.4, 4, x, y))
-			if (y % ripple_rows) == 0 and _hash01(x / 4, y, 43) > 0.25:
-				color = color.lerp(SAND_LIGHT, 0.22)
+			var color := _mix3(SAND_DARK, SAND_BASE, SAND_LIGHT, _banded(ripple * 0.54 + fine[index] * 0.32 + micro[index] * 0.14, bands, x, y))
+			if (y % ripple_rows) == 0 and _hash01(x / maxi(2, size / 16), y, 43) > 0.25:
+				color = color.lerp(SAND_LIGHT, 0.24)
 			var speck := _hash01(x, y, 313)
 			if speck > 0.976:
 				color = color.lerp(SAND_LIGHT.lightened(0.10), 0.5)

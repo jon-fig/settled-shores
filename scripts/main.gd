@@ -243,7 +243,7 @@ func _create_session() -> bool:
 	world.async_terrain = true
 	world.defer_runtime_rebuilds = true
 	world.defer_water_rebuilds = true
-	world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects, settings.texture_quality)
+	world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects, settings.texture_quality, settings.vegetation_quality)
 	# Only chunks near the player keep rendered geometry and collision. Voxel
 	# data stays complete for navigation, harvesting, saves and villagers.
 	world.enable_streaming(true)
@@ -520,14 +520,20 @@ func _change_pause_preference(key: String, value: Variant) -> void:
 					status = "Internal resolution set to %s." % DisplaySettings.internal_resolution_label(resolution_key)
 		"graphics_preset":
 			error = settings.set_graphics_preset(String(value))
-			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects, settings.texture_quality)
+			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects, settings.texture_quality, settings.vegetation_quality)
+		"texture_quality":
+			error = settings.set_texture_quality(String(value))
+			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects, settings.texture_quality, settings.vegetation_quality)
+		"vegetation_quality":
+			error = settings.set_vegetation_quality(String(value))
+			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects, settings.texture_quality, settings.vegetation_quality)
 		"ao", "fog", "clouds", "wind", "water":
 			settings.effects[key] = bool(value)
 			error = settings.save_settings()
-			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects, settings.texture_quality)
+			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects, settings.texture_quality, settings.vegetation_quality)
 		"shadows_enabled":
 			error = settings.set_shadows_enabled(bool(value))
-			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects, settings.texture_quality)
+			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects, settings.texture_quality, settings.vegetation_quality)
 		"draw_distance":
 			error = apply_draw_distance(String(value))
 		"vsync":
