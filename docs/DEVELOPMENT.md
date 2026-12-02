@@ -58,6 +58,7 @@ The `fly [on|off]` developer command enables collision-preserving free flight. W
 | `godot --headless --path . --script res://tests/bench_worlds.gd` | World generation and preparation phases |
 | `godot --headless --path . --script res://tests/bench_natural_world.gd` | Version 9 data generation and initial mesh/collision cost |
 | `godot --headless --path . --script res://tests/bench_mesh.gd` | Visible-face mesh and collision cost |
+| `godot --headless --path . --script res://tests/bench_graphics_round1.gd` | Terrain atlas build and mesh cost |
 | `godot --headless --path . --script res://tests/bench_edits.gd` | Interior and border edit costs |
 | `godot --headless --path . --script res://tests/bench_npcs.gd` | NPC workload |
 | `godot --headless --path . --script res://tests/world_diagnostics.gd` | Read-only terrain and reachability JSON |
@@ -152,6 +153,19 @@ Round 7 world-scale, preparation and traversal numbers:
 `godot --headless --path . --script res://tests/bench_round7_worlds.gd`.
 Preset balance and resource reachability:
 `godot --headless --path . --script res://tests/bench_world_balance.gd`.
+
+## Terrain textures and graphics presets
+
+Terrain materials come from one tiered atlas (`scripts/world/terrain_atlas.gd`).
+Medium and High render the 64 px tier; Low keeps the original 16 px sheet as the
+lightweight fallback. `user://settings.cfg` stores `texture_quality` (`auto`,
+`legacy`, `standard`); `auto` follows the graphics preset. Either way it is one
+texture, one material and one surface per chunk, and normalised UVs are
+identical at every tier, so a quality change rebinds one texture and rebuilds no
+chunk mesh. Material rules and tiers are in [art direction](ART_DIRECTION.md);
+costs are in [performance notes](PERFORMANCE.md#round-1-graphical-foundation-measured).
+Measure with `godot --headless --path . --script
+res://tests/bench_graphics_round1.gd`.
 
 ## World scale and draw distance
 

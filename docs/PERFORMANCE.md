@@ -433,3 +433,37 @@ Complete suite: 3159 checks, 0 failures. Focused Round 3 runner: 35 checks,
 No further parameter tuning is justified by the measurements. Keep the two-worker
 default and the existing budgets. The branch is considered merge-ready subject
 to the developer's final manual verification.
+
+## Round 1 graphical foundation (measured)
+
+Reference host: Intel i5-4590, GTX 750 Ti 2 GB, 12 GB RAM, Linux, Godot 4.7.2
+Compatibility renderer. CPU-side costs were measured headlessly, so they are
+processing costs rather than frame intervals:
+
+```text
+godot --headless --path . --script res://tests/bench_graphics_round1.gd
+```
+
+Conditions: seed 2026, 4 x 4 chunks (Medium world), Medium graphics preset,
+three runs each.
+
+| Measurement | Before (16 px atlas) | After (64 px atlas) |
+| --- | ---: | ---: |
+| Terrain mesh build, 16 chunks | 202.5 / 201.1 / 211.5 ms | 201.1 / 207.6 / 213.2 ms |
+| Per-chunk mesh build | 12.57 - 13.22 ms | 12.57 - 13.33 ms |
+| Visible faces | 18 638 | 18 638 |
+| Collision vertices | 111 828 | 111 828 |
+| Atlas build, one time per process | 1.2 ms | 76.9 / 79.4 / 82.2 ms |
+| Atlas memory before mipmaps | 64 KiB | 1024 KiB |
+| Atlas memory with mip chain | 85 KiB | 1365 KiB |
+
+The mesher cost and geometry volume are unchanged: the same faces, vertices and
+collision triangles are produced, and the extra work is confined to the one-time
+atlas paint and the larger texture. Terrain draw calls, materials, chunk meshes,
+collision shapes and vegetation batching are untouched, so steady-state
+rendering should be limited to the texture sampling cost of a 64 px tile set.
+The Low preset builds the legacy atlas in 1.2 ms and rebinds it.
+
+Not measured: FPS, frametime percentiles, frames over 33.3 ms, GPU VRAM and draw
+call counts. Those need a windowed run on the reference hardware, which this
+headless environment cannot provide; see the Round 1 report limitations.

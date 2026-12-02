@@ -12,6 +12,11 @@ const LEGACY_DISPLAY_PATH := "user://display.cfg"
 const SECTION := "settings"
 const GRAPHICS_PRESETS := ["low", "medium", "high"]
 const DEFAULT_GRAPHICS := "medium"
+## Terrain texture resolution. `auto` follows the graphics preset, `legacy`
+## keeps the 16 px atlas and `standard` always uses the 64 px materials.
+## Ultra and higher-resolution tiers are planned, not exposed yet.
+const TEXTURE_QUALITIES := GraphicsConfig.TEXTURE_QUALITIES
+const DEFAULT_TEXTURE_QUALITY := GraphicsConfig.TEXTURE_QUALITY_AUTO
 ## Rendering distance is a machine preference: it never enters a save and never
 ## changes generated terrain. See [DrawDistance] for the presets.
 const DEFAULT_DRAW_DISTANCE := DrawDistance.DEFAULT_KEY
@@ -25,6 +30,7 @@ var fps_limit := 0
 var hud_visible := true
 var debug_overlay_visible := false
 var graphics_preset := DEFAULT_GRAPHICS
+var texture_quality := DEFAULT_TEXTURE_QUALITY
 var draw_distance := DEFAULT_DRAW_DISTANCE
 const EFFECTS := {"ao": "Voxel AO (rebuilds terrain)", "fog": "Distance fog", "clouds": "Moving clouds", "wind": "Vegetation sway", "water": "Water animation"}
 var effects := EFFECTS.duplicate()
@@ -55,6 +61,7 @@ func load_settings() -> String:
 	hud_visible = true
 	debug_overlay_visible = false
 	graphics_preset = DEFAULT_GRAPHICS
+	texture_quality = DEFAULT_TEXTURE_QUALITY
 	draw_distance = DEFAULT_DRAW_DISTANCE
 	shadows_enabled = true
 	for key: String in EFFECTS:
@@ -102,6 +109,9 @@ func load_settings() -> String:
 		var distance: Variant = config.get_value(SECTION, "draw_distance", draw_distance)
 		if distance is String and DrawDistance.is_key(String(distance)):
 			draw_distance = String(distance)
+		var quality: Variant = config.get_value(SECTION, "texture_quality", texture_quality)
+		if quality is String and TEXTURE_QUALITIES.has(quality):
+			texture_quality = String(quality)
 		var ai_provider_value: Variant = config.get_value(SECTION, "ai_provider", ai_provider)
 		if ai_provider_value is String and LlmConfig.is_provider(ai_provider_value):
 			ai_provider = String(ai_provider_value)
@@ -144,6 +154,7 @@ func save_settings() -> String:
 	config.set_value(SECTION, "hud_visible", hud_visible)
 	config.set_value(SECTION, "debug_overlay_visible", debug_overlay_visible)
 	config.set_value(SECTION, "graphics_preset", graphics_preset)
+	config.set_value(SECTION, "texture_quality", texture_quality)
 	config.set_value(SECTION, "draw_distance", draw_distance)
 	config.set_value(SECTION, "shadows_enabled", shadows_enabled)
 	config.set_value(SECTION, "ai_provider", ai_provider)
@@ -206,6 +217,14 @@ func set_shadows_enabled(enabled: bool) -> String:
 	shadows_enabled = enabled
 	return save_settings()
 
+## Terrain atlas resolution preference. `auto` follows the graphics preset, so
+## Low keeps the 16 px fallback without the player choosing it explicitly.
+func set_texture_quality(value: String) -> String:
+	if not TEXTURE_QUALITIES.has(value):
+		return "Unknown texture quality."
+	texture_quality = value
+	return save_settings()
+
 func set_draw_distance(key: String) -> String:
 	if not DrawDistance.is_key(key):
 		return "Unknown draw distance."
@@ -264,6 +283,7 @@ func as_dictionary() -> Dictionary:
 		"fps_limit": fps_limit,
 		"hud_visible": hud_visible,
 		"graphics_preset": graphics_preset,
+		"texture_quality": texture_quality,
 		"draw_distance": draw_distance,
 		"shadows_enabled": shadows_enabled,
 		"effects": effects.duplicate(),

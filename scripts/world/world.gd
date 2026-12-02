@@ -57,6 +57,8 @@ var last_sim_steps := 1
 ## Player-built harvestable cells. True means placed for free in creative.
 var placed_resources: Dictionary = {}
 var _sky_minute := -1
+## Terrain atlas tier preference, applied by `_apply_texture_tier()`.
+var _texture_quality := GraphicsConfig.TEXTURE_QUALITY_AUTO
 
 ## Incremental render preparation. Geometry data is built on the main thread in
 ## bounded slices; no scene-tree or physics work leaves the main thread.
@@ -374,7 +376,7 @@ func _ensure_environment() -> void:
 		_sky_disk.sky_mode = DirectionalLight3D.SKY_MODE_SKY_ONLY
 		_sky_disk.light_energy = 1.25
 		add_child(_sky_disk)
-		apply_graphics(_graphics_preset, _shadows_enabled, effect_preferences)
+		apply_graphics(_graphics_preset, _shadows_enabled, effect_preferences, _texture_quality)
 		apply_fog_range()
 
 	_apply_visuals()
@@ -384,12 +386,13 @@ var _ao := true
 var _ao_revision := 0
 var effect_preferences := {}
 
-func apply_graphics(preset: String, shadows: bool, effects := {}) -> void:
+func apply_graphics(preset: String, shadows: bool, effects := {}, texture_quality := "auto") -> void:
 	var previous_ao := _ao
 	_ao = preset != "low" and effects.get("ao", true)
 	_graphics_preset = preset
 	effect_preferences = effects.duplicate()
 	_shadows_enabled = shadows
+	_apply_texture_tier(texture_quality)
 	if _sun == null:
 		return
 	if previous_ao != _ao:
@@ -404,6 +407,22 @@ func apply_graphics(preset: String, shadows: bool, effects := {}) -> void:
 	villager_material.shading_mode = shading
 	_sky_minute = -1
 	update_daylight()
+
+## Terrain texture resolution follows the stored preference, or the preset when
+## the preference is auto. A tier change rebuilds one shared atlas and refreshes
+## visible UVs; voxel data, collision and decorations are untouched.
+func _apply_texture_tier(texture_quality: String) -> void:
+	_texture_quality = texture_quality
+	var tier := GraphicsConfig.texture_tier(texture_quality, _graphics_preset)
+	if _material != null and Blocks.TEXTURE_TIER == tier:
+		return
+	if not Blocks.set_texture_tier(tier):
+		return
+	# Padding scales with the tile, so a tile covers the same fraction of the
+	# atlas at every tier and normalised UVs are tier-invariant. Only the one
+	# shared texture binding changes: no chunk mesh is rebuilt on a preset swap.
+	if _material != null:
+		_material.albedo_texture = Blocks.TERRAIN_ATLAS
 
 ## Refresh visible surfaces one chunk per frame. Physics shapes and decorations
 ## stay valid because changing AO only changes coplanar triangles and colors.
@@ -470,15 +489,21 @@ func update_daylight() -> void:
 	if lit:
 		# Cool fill in shade, warm at twilight, and much weaker than the sun at
 		# midday so voxel faces keep their own light/dark structure.
-		env.ambient_light_color = Color("#7f8fae").lerp(Color("#d5dde5"), light).lerp(Color("#e0a884"), twilight * 0.55)
+		env.ambient_light_color = GraphicsConfig.AMBIENT_SHADE_COLOR.lerp(
+			GraphicsConfig.AMBIENT_DAY_COLOR, light
+		).lerp(GraphicsConfig.AMBIENT_TWILIGHT_COLOR, twilight * 0.55)
 		env.ambient_light_energy = lerpf(
 			GraphicsConfig.AMBIENT_NIGHT_ENERGY,
 			GraphicsConfig.AMBIENT_MIDDAY_ENERGY,
 			light
 		)
 	else:
-		env.ambient_light_color = Color(0.22, 0.26, 0.40).lerp(Color(0.55, 0.64, 0.76), light)
-		env.ambient_light_energy = lerpf(0.42, 0.72, light)
+		# Low keeps the flat single-pass look but still gets a moonlit floor,
+		# so night terrain silhouettes stay readable.
+		env.ambient_light_color = GraphicsConfig.AMBIENT_NIGHT_COLOR.lerp(
+			GraphicsConfig.AMBIENT_DAY_COLOR.darkened(0.10), light
+		)
+		env.ambient_light_energy = lerpf(0.46, 0.72, light)
 	if env.sky != null:
 		if lit:
 			var atmosphere := env.sky.sky_material as ShaderMaterial
@@ -523,7 +548,7 @@ func update_daylight() -> void:
 	env.fog_depth_begin = DrawDistance.fog_start(draw_distance)
 	env.fog_depth_end = DrawDistance.fog_end(draw_distance)
 	env.fog_depth_curve = 1.0
-	env.fog_light_color = horizon.lerp(Color("#9bb9c6"), light * 0.35)
+	env.fog_light_color = horizon.lerp(GraphicsConfig.FOG_DAY_COLOR, light * 0.35)
 	env.fog_sky_affect = 0.0
 	_sky_disk.rotation = Vector3(-angle, deg_to_rad(38.0), 0.0)
 	_sky_disk.visible = _enhanced_visuals and elevation > -0.04

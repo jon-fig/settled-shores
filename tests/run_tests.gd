@@ -37,6 +37,7 @@ const SUITES := [
 	preload("res://tests/test_agriculture.gd"),
 	preload("res://tests/test_villager_farming.gd"),
 	preload("res://tests/test_farm_regressions.gd"),
+	preload("res://tests/test_graphics_round1.gd"),
 ]
 const SMOKE_TEST := preload("res://tests/smoke_test.gd")
 

@@ -8,15 +8,23 @@ extends RefCounted
 ## through world edits and per-prop shaders.
 
 # --- Lighting ---------------------------------------------------------------
-const SUN_MIDDAY_ENERGY := 0.68
-const SUN_SUNSET_ENERGY := 0.30
-const SUN_SHADOW_OPACITY := 0.84
+const SUN_MIDDAY_ENERGY := 0.70
+const SUN_SUNSET_ENERGY := 0.32
+const SUN_SHADOW_OPACITY := 0.82
 const AMBIENT_MIDDAY_ENERGY := 0.34
 const AMBIENT_TWILIGHT_ENERGY := 0.35
-const AMBIENT_NIGHT_ENERGY := 0.30
+const AMBIENT_NIGHT_ENERGY := 0.32
 const SHADOW_DISTANCE_MEDIUM := 34.0
 const SHADOW_DISTANCE_HIGH := 52.0
-const TONEMAP_EXPOSURE := 0.84
+const TONEMAP_EXPOSURE := 0.86
+
+## Ambient fill for the three lighting moods. Shade stays cool so sunlit faces
+## keep their warmth, twilight shifts amber for sunset and night keeps a cool
+## moonlit fill above the old floor so silhouettes stay readable.
+const AMBIENT_SHADE_COLOR := Color("7f8fae")
+const AMBIENT_DAY_COLOR := Color("d5dde5")
+const AMBIENT_TWILIGHT_COLOR := Color("e0a884")
+const AMBIENT_NIGHT_COLOR := Color("5f6f92")
 
 # --- Atmospheric fog --------------------------------------------------------
 ## Godot's Compatibility fog is exponential; these two distances drive the
@@ -26,7 +34,30 @@ const FOG_START := 36.0
 const FOG_END := 520.0
 const FOG_DENSITY_MEDIUM := 0.0022
 const FOG_DENSITY_HIGH := 0.0030
-const FOG_DENSITY_NIGHT := 0.0040
+const FOG_DENSITY_NIGHT := 0.0036
+const FOG_DAY_COLOR := Color("9bb9c6")
+
+# --- Terrain textures -------------------------------------------------------
+## Terrain atlas resolution is a tier, not a constant (see TerrainAtlas). The
+## stored preference chooses a tier explicitly; `auto` follows the graphics
+## preset so Low keeps the lightweight 16 px sheet. Ultra and higher-resolution
+## tiers are planned for a later round and are deliberately not exposed yet.
+const TEXTURE_QUALITY_AUTO := "auto"
+const TEXTURE_QUALITY_LEGACY := "legacy"
+const TEXTURE_QUALITY_STANDARD := "standard"
+const TEXTURE_QUALITIES := [TEXTURE_QUALITY_AUTO, TEXTURE_QUALITY_LEGACY, TEXTURE_QUALITY_STANDARD]
+
+## Resolves the stored texture-quality preference and the active graphics preset
+## into the terrain atlas tier the world should render with.
+static func texture_tier(quality: String, preset: String) -> int:
+	match quality:
+		TEXTURE_QUALITY_LEGACY:
+			return TerrainAtlas.Tier.LEGACY
+		TEXTURE_QUALITY_STANDARD:
+			return TerrainAtlas.Tier.DETAILED
+	if preset == "low":
+		return TerrainAtlas.Tier.LEGACY
+	return TerrainAtlas.Tier.DETAILED
 
 # --- Ocean ------------------------------------------------------------------
 const OCEAN_REACH := 1200.0

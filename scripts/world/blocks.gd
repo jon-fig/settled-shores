@@ -59,8 +59,11 @@ const TABLE_TOP_COLOR := Color(0.83, 0.57, 0.30)
 const GRASS_TOP_COLOR := Color(0.25, 0.55, 0.29)
 const GRASS_SIDE_COLOR := Color(0.31, 0.46, 0.25)
 
-## Each 16-pixel tile has eight pixels of padding on every edge for mipmapping.
-static var TERRAIN_ATLAS: Texture2D = _terrain_atlas()
+## Terrain textures live in a tiered atlas (see TerrainAtlas). Medium and High
+## render the 64 px materials; Low keeps the original 16 px sheet as the
+## lightweight fallback, and a face never samples a neighbour's padding.
+static var TEXTURE_TIER := TerrainAtlas.Tier.DETAILED
+static var TERRAIN_ATLAS: Texture2D = TerrainAtlas.build(TEXTURE_TIER)
 enum Tile {
 	GRASS_TOP, GRASS_SIDE, DIRT, STONE, BARK, END_GRAIN, LEAVES, LEAVES_ALT,
 	BOARDS, COBBLE, WATER, TABLE_TOP, TABLE_SIDE, GRASS_TOP_ALT, SNOW, SAND,
@@ -87,8 +90,19 @@ static func face_uv_rect(id: int, normal: Vector3i, alternate := false) -> Rect2
 		SNOW: tile = Tile.SNOW
 		SAND: tile = Tile.SAND
 		GRAVEL: tile = Tile.STONE
-	var origin := Vector2(tile % 4, floori(tile / 4.0)) * 32.0 + Vector2(8, 8)
-	return Rect2(origin / 128.0, Vector2.ONE * (16.0 / 128.0))
+	return TerrainAtlas.uv_rect(tile, TEXTURE_TIER)
+
+## Switches the terrain atlas resolution and returns true when the sheet was
+## rebuilt. Block ids keep their meaning; callers only have to invalidate the
+## cached face UVs and re-mesh visible chunks.
+static func set_texture_tier(tier: int) -> bool:
+	if not TerrainAtlas.has_texture(tier):
+		return false
+	if tier == TEXTURE_TIER and TERRAIN_ATLAS != null:
+		return false
+	TEXTURE_TIER = tier
+	TERRAIN_ATLAS = TerrainAtlas.build(tier)
+	return true
 
 static var DEFINITIONS := _definitions()
 
@@ -340,39 +354,3 @@ static func water_level(id: int) -> int:
 
 static func flowing_water_id(level: int) -> int:
 	return FLOW_FIRST + clampi(level, 1, 8) - 1 if level > 0 else AIR
-
-## Original procedural snow and sand tiles, including clamped mip padding.
-static func _terrain_atlas() -> Texture2D:
-	var atlas := preload("res://assets/blocks/terrain.png").get_image()
-	if atlas.is_compressed():
-		atlas.decompress()
-	# Repaint the two grass-top cells from their original luminance so the
-	# handmade pixel pattern survives, while removing the strong yellow cast.
-	for tile_origin: Vector2i in [Vector2i(0, 0), Vector2i(32, 96)]:
-		for y in range(32):
-			for x in range(32):
-				var source := atlas.get_pixel(tile_origin.x + x, tile_origin.y + y)
-				var shade := clampf(source.get_luminance(), 0.25, 0.85)
-				atlas.set_pixel(tile_origin.x + x, tile_origin.y + y, Color(0.20 + shade * 0.18, 0.37 + shade * 0.27, 0.20 + shade * 0.13, source.a))
-	# On grass sides only green pixels shift; the warm soil pixels stay intact.
-	for y in range(32):
-		for x in range(32):
-			var source := atlas.get_pixel(32 + x, y)
-			if source.g > source.r * 1.04:
-				var shade := clampf(source.get_luminance(), 0.25, 0.85)
-				atlas.set_pixel(32 + x, y, Color(0.20 + shade * 0.17, 0.34 + shade * 0.25, 0.18 + shade * 0.13, source.a))
-	for y in range(32):
-		for x in range(32):
-			var px := clampi(x - 8, 0, 15)
-			var py := clampi(y - 8, 0, 15)
-			var grain := (px * 37 + py * 71 + px * py * 13) % 23
-			var shade := float(grain) / 23.0
-			atlas.set_pixel(64 + x, 96 + y, Color(0.88 + shade * 0.09, 0.94 + shade * 0.05, 0.99))
-	for y in range(32):
-		for x in range(32):
-			var px := clampi(x - 8, 0, 15)
-			var py := clampi(y - 8, 0, 15)
-			var grain := float((px * 19 + py * 31 + px * py * 7) % 17) / 17.0
-			atlas.set_pixel(96 + x, 96 + y, Color(0.73 + grain * 0.05, 0.65 + grain * 0.05, 0.47 + grain * 0.05))
-	atlas.generate_mipmaps()
-	return ImageTexture.create_from_image(atlas)

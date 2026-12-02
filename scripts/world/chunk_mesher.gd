@@ -22,12 +22,12 @@ const FACES := [
 	{
 		"normal": Vector3i(1, 0, 0),
 		"corners": [Vector3(1, 0, 0), Vector3(1, 1, 0), Vector3(1, 1, 1), Vector3(1, 0, 1)],
-		"brightness": 0.80,
+		"brightness": 0.84,
 	},
 	{
 		"normal": Vector3i(-1, 0, 0),
 		"corners": [Vector3(0, 0, 0), Vector3(0, 0, 1), Vector3(0, 1, 1), Vector3(0, 1, 0)],
-		"brightness": 0.80,
+		"brightness": 0.78,
 	},
 	{
 		"normal": Vector3i(0, 1, 0),
@@ -37,7 +37,7 @@ const FACES := [
 	{
 		"normal": Vector3i(0, -1, 0),
 		"corners": [Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(1, 0, 1), Vector3(0, 0, 1)],
-		"brightness": 0.58,
+		"brightness": 0.66,
 	},
 	{
 		"normal": Vector3i(0, 0, 1),
@@ -47,9 +47,28 @@ const FACES := [
 	{
 		"normal": Vector3i(0, 0, -1),
 		"corners": [Vector3(0, 0, 0), Vector3(0, 1, 0), Vector3(1, 1, 0), Vector3(1, 0, 0)],
-		"brightness": 0.70,
+		"brightness": 0.72,
 	},
 ]
+
+## A gentle warm/cool bias per face. The sun sits to the upper right of the
+## world, so the sunward faces warm up by a hair and the shaded faces drift
+## cool. This is a tint on top of face brightness, not a second light.
+const FACE_TINTS := [
+	Color(1.03, 1.00, 0.96),
+	Color(0.96, 0.99, 1.04),
+	Color(1.00, 1.00, 1.00),
+	Color(0.98, 0.99, 1.02),
+	Color(1.02, 1.00, 0.98),
+	Color(0.97, 0.99, 1.03),
+]
+
+## Baked AO levels. Shallow contact stays light and only enclosed corners
+## fall into a deeper shade, so grass tops and dirt edges never turn into black
+## pits. CONTACT_DARKEN shades the two top corners an adjoining higher block
+## touches.
+const AO_DARKEN := [0.0, 0.045, 0.095, 0.155]
+const CONTACT_DARKEN := 0.10
 
 ## Godot uses clockwise front faces for both drawing and one-sided collision.
 const QUAD_ORDER := [0, 2, 1, 0, 3, 2]
@@ -65,6 +84,7 @@ static var _face_uvs: Array[PackedVector2Array] = []
 static var _corner_table: Array[PackedVector3Array] = []
 static var _normal_table := PackedVector3Array()
 static var _brightness_table := PackedFloat32Array()
+static var _face_tint_table := PackedColorArray()
 
 ## A worker owns these private byte copies. Never pass live Chunk objects to it.
 class Job extends RefCounted:
@@ -142,6 +162,7 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 	var corners_table := _corner_table
 	var normal_table := _normal_table
 	var brightness_table := _brightness_table
+	var tint_table := _face_tint_table
 
 	var padded := size + 2
 	var stride := padded * padded
@@ -227,7 +248,8 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 					if opaque[neighbor_id] == 1:
 						continue
 					var value := brightness_table[face_index] * tint
-					var color := Color(value, value, value)
+					var face_tint := tint_table[face_index]
+					var color := Color(value * face_tint.r, value * face_tint.g, value * face_tint.b)
 
 					var corners := corners_table[face_index]
 					var normal := normal_table[face_index]
@@ -246,7 +268,7 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 						for k: int in order:
 							vertices.append(position + corners[k])
 							normals.append(normal)
-							colors.append(color.darkened(0.055 * levels[k]))
+							colors.append(color.darkened(AO_DARKEN[levels[k]]))
 							uvs.append(atlas_uv[CORNER_UV_INDEX[k]])
 						face_count += 1
 						continue
@@ -262,13 +284,13 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 						var west := opaque[data[above - 1] if x > 0 else _at(left, above + size - 1)]
 						var south := opaque[data[above + size] if z + 1 < size else _at(front, above + size - layer_stride)]
 						var north := opaque[data[above - size] if z > 0 else _at(back, above - size + layer_stride)]
-						var nw := color.darkened(0.085 * (north + west))
-						var se := color.darkened(0.085 * (south + east))
+						var nw := color.darkened(CONTACT_DARKEN * (north + west))
+						var se := color.darkened(CONTACT_DARKEN * (south + east))
 						colors.append(nw)
 						colors.append(se)
-						colors.append(color.darkened(0.085 * (south + west)))
+						colors.append(color.darkened(CONTACT_DARKEN * (south + west)))
 						colors.append(nw)
-						colors.append(color.darkened(0.085 * (north + east)))
+						colors.append(color.darkened(CONTACT_DARKEN * (north + east)))
 						colors.append(se)
 					else:
 						for _corner in range(6):
@@ -335,6 +357,7 @@ static func _ensure_tables() -> void:
 	_corner_table.clear()
 	_normal_table.resize(FACES.size())
 	_brightness_table.resize(FACES.size())
+	_face_tint_table.resize(FACES.size())
 	for face_index in range(FACES.size()):
 		var corners := PackedVector3Array()
 		for corner: Vector3 in FACES[face_index]["corners"]:
@@ -342,6 +365,7 @@ static func _ensure_tables() -> void:
 		_corner_table.append(corners)
 		_normal_table[face_index] = Vector3(FACES[face_index]["normal"])
 		_brightness_table[face_index] = float(FACES[face_index]["brightness"])
+		_face_tint_table[face_index] = FACE_TINTS[face_index]
 
 static func _is_opaque(block_id: int) -> bool:
 	_ensure_tables()
