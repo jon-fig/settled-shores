@@ -48,6 +48,9 @@ static func build_payload(
 
 ## Returns "" on success or a human readable error message.
 static func write_payload(payload: Dictionary, path: String = WorldConfig.SAVE_PATH) -> String:
+	var validation_error := validate_payload(payload)
+	if validation_error != "":
+		return "current world cannot be saved: %s" % validation_error
 	var directory := path.get_base_dir()
 	if directory != "" and not DirAccess.dir_exists_absolute(directory):
 		var dir_error := DirAccess.make_dir_recursive_absolute(directory)
@@ -59,7 +62,12 @@ static func write_payload(payload: Dictionary, path: String = WorldConfig.SAVE_P
 	if file == null:
 		return "could not open temporary save (%s)" % error_string(FileAccess.get_open_error())
 	file.store_string(JSON.stringify(payload, "\t", true, true))
+	file.flush()
+	var write_error := file.get_error()
 	file.close()
+	if write_error != OK:
+		DirAccess.remove_absolute(temp_path)
+		return "could not finish writing temporary save (%s)" % error_string(write_error)
 
 	var backup_path := path + ".bak"
 	if FileAccess.file_exists(path):
@@ -76,8 +84,26 @@ static func write_payload(payload: Dictionary, path: String = WorldConfig.SAVE_P
 		return "could not finalize the save file (%s)" % error_string(finalize_error)
 	return ""
 
-## Reads and validates a save file. Returns {ok, error, data}.
+## Reads and validates a save file. A valid backup is used if the primary is
+## missing or damaged; neither file is changed during recovery.
 static func load_file(path: String = WorldConfig.SAVE_PATH) -> Dictionary:
+	var primary := _load_single_file(path)
+	if primary.ok:
+		return primary
+	var backup_path := path + ".bak"
+	if FileAccess.file_exists(backup_path):
+		var backup := _load_single_file(backup_path)
+		if backup.ok:
+			backup["recovered"] = true
+			backup["warning"] = "primary save could not load (%s); recovered previous save from backup" % primary.error
+			return backup
+		return {"ok": false, "error": "%s; backup also failed (%s)" % [primary.error, backup.error], "data": {}}
+	return primary
+
+static func has_save_file(path: String = WorldConfig.SAVE_PATH) -> bool:
+	return FileAccess.file_exists(path) or FileAccess.file_exists(path + ".bak")
+
+static func _load_single_file(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		return {"ok": false, "error": "no save file found", "data": {}}
 
@@ -134,9 +160,10 @@ static func validate_payload(payload: Dictionary) -> String:
 			return "save file is missing '%s'" % key
 	if typeof(payload["chunks"]) != TYPE_DICTIONARY:
 		return "save chunk data is malformed"
-	# 12×12 chunks (192×192 blocks) is the experimental extra-large preset.
-	if not Items.whole(payload.chunks_x, 1, 12) or not Items.whole(payload.chunks_z, 1, 12):
-		return "save file has invalid world dimensions"
+	if not Items.whole(payload.chunks_x, 1, WorldConfig.MAX_SAVED_CHUNKS_PER_AXIS) or not Items.whole(payload.chunks_z, 1, WorldConfig.MAX_SAVED_CHUNKS_PER_AXIS):
+		return "save file has invalid world dimensions (expected 1–%d chunks per axis; got %s × %s)" % [
+			WorldConfig.MAX_SAVED_CHUNKS_PER_AXIS, str(payload.chunks_x), str(payload.chunks_z),
+		]
 	if not Items.whole(payload.seed, -9007199254740991, 9007199254740991):
 		return "invalid world seed"
 	if payload.has("spawn") and not _valid_vector(payload.spawn, 3):

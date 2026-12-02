@@ -5,6 +5,7 @@ const WORLD_SCENE := preload("res://scenes/world.tscn")
 const PLAYER_SCENE := preload("res://scenes/player.tscn")
 ## Save location; tests point this at a temporary file.
 var save_path: String = WorldConfig.SAVE_PATH
+var last_save_warning := ""
 ## --island-prototype is accepted as a no-op alias: version 9 islands are now the
 ## ordinary new-world generator, so there is no separate prototype session.
 
@@ -99,7 +100,7 @@ func _ready() -> void:
 		var error := change_display(mode)
 		if error != "":
 			menu.show_status(error))
-	menu.set_continue_available(FileAccess.file_exists(save_path))
+	menu.set_continue_available(SaveManager.has_save_file(save_path))
 
 	# Player-only developer tool. It is never exposed through the world API.
 	dev_console = DevConsole.new()
@@ -188,9 +189,9 @@ func start_new_game(
 			_fail_start(apply_error)
 			return
 		_restore_actors(data)
-		_finish_start("Loaded saved world (seed %d, %d × %d chunks)." % [
+		_finish_start(String(loaded.get("warning", "Loaded saved world (seed %d, %d × %d chunks)." % [
 			world.world_seed, world.chunks_x, world.chunks_z,
-		], "success")
+		])), "info" if loaded.get("recovered", false) else "success")
 	else:
 		world.generation_version = WorldGenerator.NATURAL_VERSION
 		_populate_new_world(seed_value, preset_key, generation_settings)
@@ -220,9 +221,9 @@ func start_new_game_prepared(
 		if world == null or not is_instance_valid(world):
 			return
 		_restore_actors(data)
-		_finish_start("Loaded saved world (seed %d, %d × %d chunks)." % [
+		_finish_start(String(loaded.get("warning", "Loaded saved world (seed %d, %d × %d chunks)." % [
 			world.world_seed, world.chunks_x, world.chunks_z,
-		], "success")
+		])), "info" if loaded.get("recovered", false) else "success")
 	else:
 		_populate_new_world_data(seed_value, preset_key, generation_settings)
 		var dims := world.get_world_state()
@@ -434,7 +435,7 @@ func _leave_game(quit_game: bool) -> void:
 	if quit_game:
 		get_tree().quit()
 	else:
-		menu.set_continue_available(FileAccess.file_exists(save_path))
+		menu.set_continue_available(SaveManager.has_save_file(save_path))
 		menu.show()
 
 func _ai_snapshot() -> Dictionary:
@@ -627,7 +628,7 @@ func _reload_saved_game() -> void:
 	if error != "":
 		hud.show_notification("Load failed: %s" % error, 5.0, "error")
 		return
-	hud.show_notification("World reloaded from save.", 2.5, "success")
+	hud.show_notification(last_save_warning if last_save_warning != "" else "World reloaded from save.", 5.0 if last_save_warning != "" else 2.5, "info" if last_save_warning != "" else "success")
 
 ## Saves the active session. Returns "" on success or an error message.
 ## Shared by the F5 hotkey and the developer console.
@@ -650,6 +651,7 @@ func save_world() -> String:
 
 ## Reloads the saved world without restarting the session.
 func reload_world() -> String:
+	last_save_warning = ""
 	if world == null or player == null:
 		return "no world is loaded"
 	if world.is_preparing():
@@ -662,6 +664,7 @@ func reload_world() -> String:
 	if apply_error != "":
 		return apply_error
 	_restore_actors(data)
+	last_save_warning = String(loaded.get("warning", ""))
 	return ""
 
 func _restore_actors(data: Dictionary) -> void:

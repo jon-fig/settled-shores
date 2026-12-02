@@ -64,6 +64,7 @@ func _ready() -> void:
 	await preload("res://tests/water_phase3_smoke.gd").new().run(tf, main)
 	await preload("res://tests/farm_smoke.gd").new().run(tf, main)
 	await preload("res://tests/developer_tools_smoke.gd").new().run(tf, main)
+	await _menu_continue_round_trip(tf, main, save_path)
 	main.dev_console.close()
 	get_tree().root.remove_child(main)
 	main.free()
@@ -76,6 +77,31 @@ func _ready() -> void:
 		"user://test_console_blocked.json.tmp",
 	])
 	_finish(tf)
+
+func _menu_continue_round_trip(tf: TestFramework, main, path: String) -> void:
+	tf.begin_suite("Main menu Continue save round trip")
+	main.save_path = path
+	var expected_seed: int = main.world.world_seed
+	var expected_position: Vector3 = main.player.global_position
+	var expected_inventory: Dictionary = main.player.survival.inventory.save_data()
+	tf.equal(main.save_world(), "", "gameplay save completes before leaving the world")
+	var disk := SaveManager.load_file(path)
+	tf.check(disk.ok and not disk.get("recovered", false), "the new primary save validates without backup recovery")
+	if disk.ok:
+		tf.equal(String(disk.data.player.survival.inventory.slots[2].item), "boat", "the new save contains the carried boat")
+		tf.check(Vector3(disk.data.player.position[0], disk.data.player.position[1], disk.data.player.position[2]).distance_to(expected_position) < 0.001, "the new save contains the current position")
+	main._leave_game(false)
+	tf.check(main.menu.visible and not main.menu._continue_button.disabled, "main menu offers Continue for the saved world")
+	main.menu._continue_button.pressed.emit()
+	var frames := 0
+	while (main.world == null or main.world.is_preparing() or main.menu.visible or main.player == null or not main.player.controls_active) and frames < 240:
+		await get_tree().process_frame
+		frames += 1
+	tf.check(main.world != null and not main.menu.visible, "Continue loads through the menu signal")
+	if main.world != null and main.player != null:
+		tf.equal(main.world.world_seed, expected_seed, "Continue restores the seed")
+		tf.check(main.player.global_position.distance_to(expected_position) < 0.25, "Continue restores player position")
+		tf.equal(main.player.survival.inventory.save_data(), expected_inventory, "Continue restores inventory")
 
 func _console_checks(tf: TestFramework, main) -> void:
 	tf.begin_suite("Developer console")

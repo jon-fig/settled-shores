@@ -47,6 +47,22 @@ func run(tf: TestFramework) -> void:
 
 	var loaded := SaveManager.load_file(path)
 	tf.check(loaded["ok"], "save file loads (error: %s)" % String(loaded["error"]))
+	# These are chunk counts, not block counts. A menu-created Large or Huge
+	# world used to write correctly and then fail this validation on Continue.
+	for preset: String in WorldConfig.PRESET_ORDER:
+		var dimensions := WorldConfig.preset_chunks(preset)
+		var sized := payload.duplicate(true)
+		sized.chunks_x = dimensions.x
+		sized.chunks_z = dimensions.y
+		tf.equal(SaveManager.validate_payload(sized), "", "%s save dimensions are accepted" % preset)
+		tf.equal(SaveManager.write_payload(sized, path), "", "%s metadata writes" % preset)
+		tf.check(SaveManager.load_file(path).ok, "%s metadata loads from disk" % preset)
+	var too_large := payload.duplicate(true)
+	too_large.chunks_x = WorldConfig.MAX_SAVED_CHUNKS_PER_AXIS + 1
+	tf.check(SaveManager.validate_payload(too_large).contains("invalid world dimensions"), "oversized world dimensions are rejected")
+	tf.check(SaveManager.write_payload(too_large, path).contains("cannot be saved"), "an invalid current world cannot replace a valid save")
+	tf.check(SaveManager.load_file(path).ok, "rejecting an invalid write preserves the previous save")
+	tf.equal(SaveManager.write_payload(payload, path), "", "original size restored after dimension checks")
 	if loaded["ok"]:
 		var world_loaded := VoxelWorld.new()
 		var apply_error: String = world_loaded.apply_save_data(loaded["data"])
@@ -111,6 +127,15 @@ func run(tf: TestFramework) -> void:
 	tf.equal(SaveManager.write_payload(second_payload, path), "", "second save written")
 	tf.check(FileAccess.file_exists(path + ".bak"), "previous save kept as .bak")
 	tf.check(SaveManager.load_file(path)["ok"], "save still readable after overwrite")
+	var damaged := FileAccess.open(path, FileAccess.WRITE)
+	damaged.store_string("{ incomplete primary")
+	damaged.close()
+	var recovered := SaveManager.load_file(path)
+	tf.check(recovered.ok and recovered.get("recovered", false), "damaged primary loads the valid backup")
+	tf.check(String(recovered.get("warning", "")).contains("backup"), "backup recovery is reported")
+	tf.check(SaveManager.has_save_file(path), "menu can offer Continue when a backup exists")
+	DirAccess.remove_absolute(path)
+	tf.check(SaveManager.load_file(path).get("recovered", false), "missing primary also loads the valid backup")
 
 	world.free()
 	world_b.free()
