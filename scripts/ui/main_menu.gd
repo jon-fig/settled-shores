@@ -2,7 +2,7 @@ class_name MainMenu
 extends Control
 ## Simple startup screen. The game world is created only after "Play".
 ##
-## New worlds can be created at three sizes. Because the game has a single save
+## New worlds can be created at four sizes. Because the game has a single save
 ## slot, creating a new world while a save exists asks for confirmation before
 ## it replaces that save.
 ##

@@ -12,11 +12,20 @@ const Humanoid := preload("res://scripts/npc/humanoid_geometry.gd")
 const ToolModel := preload("res://scripts/player/tool_model.gd")
 const BASE_POSITION := Vector3(0.58, -0.435, -0.91)
 ## Grip point of a drawn tool: low and to the right, with the head up-left.
-const TOOL_POSITION := Vector3(0.72, -0.50, -0.86)
+const TOOL_POSITION := Vector3(0.83, -0.62, -0.91)
 ## Turn the held item toward the camera at the right-hand grip. Shared with
 ## ToolModel so the first-person hoe blade is authored against this same basis.
 const TOOL_ROTATION := ToolModel.FIRST_PERSON_ROTATION
-const TOOL_SCALE := Vector3.ONE
+const TOOL_SCALE := Vector3(1.20, 1.20, 1.20)
+## Camera-space presentation only. Meshes also serve world attachments, so
+## apparent size and grip are tuned here without changing gameplay or pickups.
+const ITEM_PRESENTATION := {
+	"stone_pickaxe": {"position": Vector3(0.83, -0.62, -0.91), "scale": 1.20, "rotation": Vector3(-0.06, -0.68, 0.04)},
+	"stone_axe": {"position": Vector3(0.84, -0.62, -0.91), "scale": 1.20, "rotation": Vector3(-0.06, -0.68, 0.04)},
+	"stone_hoe": {"position": Vector3(0.88, -0.64, -0.91), "scale": 1.25, "rotation": Vector3(-0.06, -0.44, 0.04)},
+	"bucket_empty": {"position": Vector3(0.78, -0.54, -0.91), "scale": 1.28, "rotation": Vector3(-0.06, -0.68, 0.04)},
+	"bucket_water": {"position": Vector3(0.78, -0.54, -0.91), "scale": 1.28, "rotation": Vector3(-0.06, -0.68, 0.04)},
+}
 const HARVEST_PERIOD := 0.26
 const IMPACT_TIME := HARVEST_PERIOD * 0.5
 const WINDUP_TIME := HARVEST_PERIOD * 0.28
@@ -119,14 +128,20 @@ func _show_tool(id: String) -> void:
 		_held.first_person = true
 		_held.material_override = _overlay_material()
 		_held.position = Vector3.ZERO
-		_held.rotation = TOOL_ROTATION
-		_held.scale = TOOL_SCALE
 		add_child(_held)
 	if _held != null:
+		var presentation: Dictionary = ITEM_PRESENTATION.get(id, {})
+		var resting: Vector3 = presentation.get("rotation", TOOL_ROTATION)
+		_tool_rest_basis = Basis.from_euler(resting)
+		_held.basis = _tool_rest_basis
+		var apparent: float = float(presentation.get("scale", TOOL_SCALE.x))
+		_held.scale = Vector3.ONE * apparent
 		_held.equip(id)
 
 func _rest_position() -> Vector3:
-	return TOOL_POSITION if _equipped != "" else BASE_POSITION
+	if _equipped == "":
+		return BASE_POSITION
+	return ITEM_PRESENTATION.get(_equipped, {}).get("position", TOOL_POSITION)
 
 func _aim_sleeve() -> void:
 	# The forearm reaches back to the same offscreen shoulder throughout the

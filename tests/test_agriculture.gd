@@ -68,10 +68,10 @@ func _hoe_model_and_icon(tf: TestFramework) -> void:
 	viewed.first_person = true
 	viewed.equip("stone_hoe")
 	var fp_mesh: ArrayMesh = viewed.mesh
-	tf.check(fp_mesh != null and fp_mesh != hoe_mesh, "the viewmodel hoe has a dedicated mesh")
-	if fp_mesh != null and axe_mesh != null:
-		tf.check(fp_mesh.get_aabb().size.z > axe_mesh.get_aabb().size.z,
-			"the first-person blade reaches toward the crosshair instead of lying broadside")
+	tf.check(fp_mesh != null and fp_mesh == hoe_mesh, "the viewmodel and world hoe use the same transverse mesh")
+	if fp_mesh != null:
+		tf.check(fp_mesh.get_aabb().size.x > fp_mesh.get_aabb().size.z,
+			"the hoe blade extends sideways across the handle rather than toward the camera")
 
 func _sim_speed_reset(tf: TestFramework) -> void:
 	tf.begin_suite("Agriculture: observation speed is session-only")

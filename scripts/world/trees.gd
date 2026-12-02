@@ -72,8 +72,12 @@ static func scan(chunks: Dictionary, chunk_pos: Vector2i) -> Markers:
 				var key := "%d:%d:%d" % [id, variant, shape]
 				var list: Array = markers.groups.get(key, [])
 				var angle := Vegetation._hash01(cell.x, cell.z, 401) * TAU
-				var scale := 0.90 + Vegetation._hash01(cell.x, cell.z, 409) * 0.20
-				var basis := (Basis(Vector3.UP, angle) * Basis.IDENTITY).scaled(Vector3(scale, scale, scale))
+				# Separate crown width, depth and height make neighboring cached
+				# silhouettes less alike without new meshes or MultiMesh groups.
+				var width := 0.88 + Vegetation._hash01(cell.x, cell.z, 409) * 0.24
+				var depth := 0.88 + Vegetation._hash01(cell.x, cell.z, 419) * 0.24
+				var height_scale := 0.93 + Vegetation._hash01(cell.x, cell.z, 421) * 0.14
+				var basis := Basis(Vector3.UP, angle).scaled(Vector3(width, height_scale, depth))
 				list.append(Transform3D(basis, Vector3(cell) + Vector3(0.5, 0.0, 0.5)))
 				markers.groups[key] = list
 	return markers
