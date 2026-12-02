@@ -27,6 +27,8 @@ const BODY_SAFETY_MARGIN := 0.05
 var world: VoxelWorld = null
 var hud: Hud = null
 var controls_active := false
+## Destination preparation holds movement until its collision is installed.
+var collision_preparing := false
 var viewmodel: Viewmodel = null
 var viewmodel_enabled := true
 var _session_active := false
@@ -167,6 +169,7 @@ func teleport_to(position_value: Vector3) -> void:
 	wake()
 	resting_on_ground = false
 	global_position = position_value
+	collision_preparing = world != null and not world.collision_ready_for_motion(position_value, Vector3.ZERO)
 	velocity = Vector3.ZERO
 
 func get_look_angles() -> Vector2:
@@ -176,6 +179,7 @@ func apply_saved_transform(position_value: Vector3, look_values: Array) -> void:
 	wake()
 	resting_on_ground = false
 	global_position = position_value
+	collision_preparing = world != null and not world.collision_ready_for_motion(position_value, Vector3.ZERO)
 	velocity = Vector3.ZERO
 	var yaw := 0.0
 	var pitch := 0.0
@@ -215,6 +219,11 @@ func _look(relative: Vector2) -> void:
 	camera.rotation.x = _pitch
 
 func _physics_process(delta: float) -> void:
+	if world != null:
+		collision_preparing = not world.collision_ready_for_motion(global_position, Vector3.ZERO)
+		if collision_preparing:
+			velocity = Vector3.ZERO
+			return
 	if world != null and world.sim_speed > 1:
 		velocity = Vector3.ZERO
 		return
@@ -238,7 +247,8 @@ func _physics_process(delta: float) -> void:
 			wake()
 		else:
 			velocity = Vector3.DOWN
-			move_and_slide()
+			if world == null or world.collision_ready_for_motion(global_position, velocity * delta):
+				move_and_slide()
 			return
 
 	if flying:
@@ -271,7 +281,10 @@ func _physics_process(delta: float) -> void:
 		speed = swim_speed
 	velocity.x = direction.x * speed
 	velocity.z = direction.z * speed
-	move_and_slide()
+	if world == null or world.collision_ready_for_motion(global_position, velocity * delta):
+		move_and_slide()
+	else:
+		velocity = Vector3.ZERO
 	if world != null and not world.inside_offshore_limit(global_position):
 		global_position.x = clampf(global_position.x, 2.0, world.chunks_x * WorldConfig.CHUNK_SIZE - 2.0)
 		global_position.z = clampf(global_position.z, 2.0, world.chunks_z * WorldConfig.CHUNK_SIZE - 2.0)

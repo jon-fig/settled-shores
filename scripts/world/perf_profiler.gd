@@ -11,6 +11,10 @@ extends RefCounted
 const SPIKE_MS := 8.0
 const MAX_SPIKES := 32
 const SECTIONS := [
+	"terrain_queue", "terrain_shape_construct", "terrain_shape_attach",
+	"terrain_mesh_construct", "terrain_mesh_attach",
+	"terrain_snapshot", "terrain_worker", "terrain_apply", "terrain_apply_step",
+	"terrain_collision_apply", "terrain_mesh_construct_assign",
 	"water_tick", "water_mesh", "water_mesh_build", "water_worker_prepare",
 	"water_result_apply", "terrain_mesh", "terrain_mesh_assign", "collision",
 	"farm_growth", "farm_visuals", "simulation", "chunk_rebuild", "edit", "pathfinding",
@@ -23,6 +27,7 @@ const SECTIONS := [
 ## Counters recorded with [method add_count]: how many operations happened, not
 ## how long they took. Reported separately so a count never pollutes a timing.
 const COUNTERS := [
+	"collision_readiness_waits",
 	"visual_chunk_builds", "collision_chunk_builds", "synchronous_water_builds",
 	"stream_water_requests", "async_water_requests", "water_duplicate_requests",
 	"water_stale_results", "water_results_discarded", "water_chunks_built",

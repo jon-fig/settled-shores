@@ -322,3 +322,47 @@ The same measurement with the earlier synthetic one-block-per-frame walk (about
 never drained, confirming that the streamer is not designed for teleport-speed
 traversal. Teleporting the focus across the island cost 268 ms once, because the
 entire new region is queued and one chunk is built immediately.
+
+## Round 2 terrain worker instrumentation
+
+Gameplay terrain geometry now uses immutable nine-chunk snapshots with a shared
+terrain/water concurrency limit of two. The stream step applies at most two
+results and stops after its time slice; expensive indivisible engine calls may
+still exceed that slice. Collision readiness gates actor and boat movement.
+
+Profiler sections distinguish `terrain_snapshot`, `terrain_worker`,
+`terrain_apply`, `terrain_collision_apply`, `terrain_mesh_construct_assign`, and
+`terrain_apply_step`. Additional sections separate `terrain_queue`,
+`terrain_shape_construct`, `terrain_shape_attach`, `terrain_mesh_construct`, and
+`terrain_mesh_attach`. The complete step section includes region bookkeeping, collection,
+application and dispatch, so it is the complete main-thread terrain step rather
+than a pure application timer. Collision construction and mesh assignment are
+CPU proxies; neither measures deferred physics BVH work or GPU execution.
+
+Gauges expose terrain pending, active and ready counts, stale results, failures,
+resident chunks and cumulative snapshot microseconds. `collision_readiness_waits`
+counts denied movement checks. The implementation uses readiness gating and has
+no emergency synchronous streaming build path; initial preparation and explicit
+large-budget test/tool drains remain separate from ordinary traversal.
+
+Reproduce the paced CPU comparison with
+`godot --headless --path . --script res://tests/bench_streaming_round2.gd`
+and repeat with `-- --sync` for the synchronous terrain control. Seeds, world
+sizes, draw distance and movement speed match Round 1. Both modes are paced at
+60 steps per second and report queue drain latency, pending work, simulated time
+and wall time. `-- --jobs=1` and `-- --jobs=3` select worker alternatives;
+`-- --quick` is a short harness smoke check, not a traversal comparison.
+The stress phase adds simultaneous NPC focus crossings, repeated in-flight
+edits, rapid focus changes and world replacement.
+
+For rendered frame intervals run
+`godot --path . --rendering-method gl_compatibility --resolution 1280x720 --script res://tests/bench_streaming_frames.gd`
+and repeat with `-- --sync`. The runner fixes Medium graphics and draw distance,
+disables VSync, caps pacing at 60 fps, keeps three live villagers, and records
+20 seconds of diagonal player movement after initial preparation. It reports
+median, p95, p99, maximum, threshold counts, queue peak and static memory.
+These intervals include rendering and scheduling overhead; the section timers
+remain CPU measurements. Loading is excluded. The harness fixes the 60 fps cap
+after the main scene applies its saved settings and changes diagonal when
+natural terrain blocks a route, so the sampled window keeps moving. The measured
+results and limitations are recorded in `report.md`.

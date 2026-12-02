@@ -371,7 +371,10 @@ func simulate_step(delta: float) -> void:
 		velocity.x = move_toward(velocity.x, 0.0, SPEED * 10.0 * delta)
 		velocity.z = move_toward(velocity.z, 0.0, SPEED * 10.0 * delta)
 
-	move_and_slide()
+	if world == null or world.collision_ready_for_motion(global_position, velocity * delta):
+		move_and_slide()
+	else:
+		velocity = Vector3.ZERO
 	_update_sleep_pose(delta)
 
 	if state == STATE_WANDERING:

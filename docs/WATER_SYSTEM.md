@@ -421,3 +421,14 @@ the image, confirming visible animation. Orbit, lake-shore and overlap frames
 were inspected: the restored blending shows layered sheets and submerged
 terrain, with no repeated near-face cut-off. Flow direction in motion and the
 owner's gameplay sessions still need a human review.
+
+## Round 2 shared worker capacity
+
+Terrain and water now share `VoxelWorld.terrain_jobs.limit`, defaulting to two
+CPU jobs total. This supersedes the earlier water-only three-job dispatch cap.
+Completed terrain results still count against capacity until applied. Pending
+terrain reserves a slot in water dispatch, and pending water reserves a slot in
+terrain dispatch; single-worker mode alternates progress. Water queue revisions,
+residency rejection and eventual resident-surface rebuilding remain unchanged.
+See [streaming](STREAMING.md) and [performance](PERFORMANCE.md) for lifecycle,
+profiling and benchmark commands.
