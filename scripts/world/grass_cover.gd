@@ -23,8 +23,8 @@ const QUALITY_CONFIG := {
 	QUALITY_OFF: {"density": 0.0, "distance": 0.0},
 	QUALITY_LOW: {"density": 0.30, "distance": 28.0},
 	QUALITY_MEDIUM: {"density": 0.56, "distance": 44.0},
-	QUALITY_HIGH: {"density": 0.80, "distance": 62.0},
-	QUALITY_ULTRA: {"density": 1.00, "distance": 82.0},
+	QUALITY_HIGH: {"density": 0.88, "distance": 62.0},
+	QUALITY_ULTRA: {"density": 1.10, "distance": 82.0},
 }
 
 const BIOME_PROFILES := {
@@ -52,10 +52,10 @@ const BIOME_PROFILES := {
 
 ## Base grass blade albedo matched to TerrainAtlas.GRASS_BASE so roots blend
 ## naturally with the terrain surface underneath.
-const BLADE_BASE := Color(0.32, 0.56, 0.25)
-const BLADE_FRESH := Color(0.39, 0.63, 0.29)
-const BLADE_DEEP := Color(0.24, 0.45, 0.20)
-const BLADE_DRY := Color(0.50, 0.58, 0.28)
+const BLADE_BASE := Color(0.39, 0.61, 0.30)
+const BLADE_FRESH := Color(0.43, 0.65, 0.33)
+const BLADE_DEEP := Color(0.32, 0.53, 0.27)
+const BLADE_DRY := Color(0.53, 0.62, 0.34)
 
 const SLOT_THRESHOLDS := [0.10, 0.25, 0.42, 0.58, 0.74, 0.90]
 const SMALL_PLANTS := [
@@ -93,7 +93,7 @@ static func create_material() -> ShaderMaterial:
 	material.set_shader_parameter("wind_strength", GraphicsConfig.WIND_GRASS)
 	return material
 
-## Shared opaque 5-blade tuft mesh (15 triangles, zero alpha-scissor overdraw).
+## Shared opaque tuft mesh (24 triangles, zero alpha-scissor overdraw).
 ## Each blade tapers across two vertical segments with varied height, width,
 ## lean and curve. UV.y stores normalized blade height [0..1].
 static func tuft_mesh() -> ArrayMesh:
@@ -107,6 +107,10 @@ static func tuft_mesh() -> ArrayMesh:
 		{"root": Vector3(0.03, 0.0, -0.04), "tip": Vector3(0.09, 0.31, -0.11), "mid": Vector3(0.03, 0.17, -0.04), "w": 0.054, "yaw": 2.65},
 		{"root": Vector3(-0.02, 0.0, -0.03), "tip": Vector3(-0.08, 0.22, -0.08), "mid": Vector3(-0.03, 0.12, -0.03), "w": 0.050, "yaw": 3.90},
 		{"root": Vector3(0.04, 0.0, 0.03), "tip": Vector3(0.13, 0.49, 0.10), "mid": Vector3(0.04, 0.26, 0.03), "w": 0.046, "yaw": 5.10},
+		# Short, broad blades fill the ground between the readable taller stems.
+		{"root": Vector3(-0.12, 0.0, -0.08), "tip": Vector3(-0.24, 0.15, -0.10), "mid": Vector3(-0.17, 0.09, -0.08), "w": 0.085, "yaw": 0.85},
+		{"root": Vector3(0.13, 0.0, -0.05), "tip": Vector3(0.23, 0.19, -0.12), "mid": Vector3(0.18, 0.11, -0.07), "w": 0.073, "yaw": 2.20},
+		{"root": Vector3(-0.06, 0.0, 0.12), "tip": Vector3(-0.10, 0.13, 0.24), "mid": Vector3(-0.07, 0.08, 0.18), "w": 0.079, "yaw": 4.25},
 	]
 	for blade: Dictionary in blades:
 		_add_blade(surface, blade["root"], blade["mid"], blade["tip"], float(blade["w"]), float(blade["yaw"]))

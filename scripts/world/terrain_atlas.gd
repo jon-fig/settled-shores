@@ -17,7 +17,7 @@ extends RefCounted
 enum Tier { LEGACY, DETAILED, HIGH, ULTRA }
 
 ## Bump whenever painter output changes so disk-cached atlases invalidate cleanly.
-const PAINTER_VERSION := 2
+const PAINTER_VERSION := 3
 
 ## Tile order, which must match Blocks.Tile. Values are atlas indices, not
 ## block ids, so this file never depends on the block registry.
@@ -74,8 +74,8 @@ const STONE_CRACK := Color("4b4c52")
 const SAND_DARK := Color("a89463")
 const SAND_BASE := Color("c9b47a")
 const SAND_LIGHT := Color("ded0a0")
-const SNOW_SHADE := Color("d8e4f2")
-const SNOW_BASE := Color("f2f7fc")
+const SNOW_SHADE := Color("b9c9db")
+const SNOW_BASE := Color("e9f0f7")
 const SNOW_SPARK := Color("ffffff")
 const BARK_DARK := Color("4a341d")
 const BARK_BASE := Color("6b4c2b")
@@ -779,17 +779,23 @@ static func _paint_table_side(image: Image, size: int, broad: PackedFloat32Array
 			image.set_pixel(x, y, image.get_pixel(x, y).lerp(TABLE_FRAME, 0.55))
 
 static func _paint_snow(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array, micro: PackedFloat32Array) -> void:
-	var bands := 5 if size >= 128 else 4
+	var bands := 6 if size >= 128 else 5
 	for y in range(size):
 		for x in range(size):
 			var index := y * size + x
-			var drift := broad[index] * 0.45 + fine[index] * 0.35 + micro[index] * 0.20
-			var color := SNOW_SHADE.lerp(SNOW_BASE, 0.55 + _banded(drift, bands, x, y) * 0.45)
+			var u := (float(x) + 0.5) / float(size)
+			var v := (float(y) + 0.5) / float(size)
+			var drift := broad[index] * 0.48 + fine[index] * 0.37 + micro[index] * 0.15
+			# Wind-combed, shallow ridges bend with the broad drift field. They are
+			# quieter than sand ripples and avoid a regular checkerboard at a distance.
+			var ridge := sin((v * 3.0 + u * 0.65 + broad[index] * 0.45) * TAU)
+			var tone := clampf(0.25 + _banded(drift, bands, x, y) * 0.62 + ridge * 0.075, 0.0, 1.0)
+			var color := SNOW_SHADE.lerp(SNOW_BASE, tone)
 			var speck := _hash01(x, y, 211)
-			if speck > 0.985:
-				color = SNOW_SPARK
+			if speck > 0.992:
+				color = color.lerp(SNOW_SPARK, 0.35)
 			elif speck < 0.02:
-				color = color.lerp(SNOW_SHADE, 0.5)
+				color = color.lerp(SNOW_SHADE, 0.25)
 			image.set_pixel(x, y, color)
 
 static func _paint_sand(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array, micro: PackedFloat32Array) -> void:

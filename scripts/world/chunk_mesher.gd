@@ -258,6 +258,10 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 					if opaque[neighbor_id] == 1:
 						continue
 					var value := brightness_table[face_index] * tint
+					# Snow's pale atlas colours were pushed into white by direct light,
+					# erasing the drift detail. Keep this material's response local.
+					if block_id == Blocks.SNOW:
+						value *= 0.83
 					var face_tint := tint_table[face_index]
 					var color := Color(value * face_tint.r, value * face_tint.g, value * face_tint.b)
 					var smooth_macro := face_index == 2 and block_id in [

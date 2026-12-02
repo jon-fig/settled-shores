@@ -10,6 +10,7 @@ const TIER := TerrainAtlas.Tier
 
 func run(tf: TestFramework) -> void:
 	_atlas_tiers(tf)
+	_snow_detail(tf)
 	_presets_and_migration(tf)
 	_grass_determinism_and_nesting(tf)
 	_grass_biomes(tf)
@@ -39,6 +40,7 @@ func _atlas_tiers(tf: TestFramework) -> void:
 	var cache_file := TerrainAtlas.cache_path(TIER.HIGH)
 	if FileAccess.file_exists(cache_file):
 		DirAccess.remove_absolute(cache_file)
+
 	var cold_tex := TerrainAtlas.build(TIER.HIGH, true)
 	var cold_img := cold_tex.get_image()
 	tf.equal(cold_img.get_width(), 1024, "High atlas image has 1024 px width")
@@ -62,6 +64,21 @@ func _atlas_tiers(tf: TestFramework) -> void:
 	tf.check(ultra_img.has_mipmaps(), "Ultra tier generates mipmaps")
 	if FileAccess.file_exists(cache_file):
 		DirAccess.remove_absolute(cache_file)
+
+func _snow_detail(tf: TestFramework) -> void:
+	tf.begin_suite("Snow atlas detail")
+	var image := TerrainAtlas.build(TIER.DETAILED, false).get_image()
+	var origin := TerrainAtlas.cell_origin(TerrainAtlas.SNOW, TIER.DETAILED)
+	var min_luma := 1.0
+	var max_luma := 0.0
+	for y in range(64):
+		for x in range(64):
+			var color := image.get_pixel(origin.x + x, origin.y + y)
+			var luma := color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722
+			min_luma = minf(min_luma, luma)
+			max_luma = maxf(max_luma, luma)
+	tf.check(max_luma - min_luma > 0.08, "detailed snow retains visible cool drift contrast")
+	tf.equal(Blocks.face_uv_rect(Blocks.SNOW, Vector3i.UP), TerrainAtlas.uv_rect(TerrainAtlas.SNOW, Blocks.TEXTURE_TIER), "snow top uses the snow atlas cell")
 
 func _presets_and_migration(tf: TestFramework) -> void:
 	tf.begin_suite("Round 2 graphics presets and migration")

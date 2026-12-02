@@ -35,6 +35,6 @@ void vertex() {
 
 void fragment() {
 	// Root-to-tip gradient grounds the base in terrain shade and lets tips catch light.
-	float shade = mix(0.68, 1.12, v_height);
+	float shade = mix(0.85, 1.08, v_height);
 	ALBEDO = COLOR.rgb * shade * light_tint + sun_tint * (v_height * 0.26);
 }

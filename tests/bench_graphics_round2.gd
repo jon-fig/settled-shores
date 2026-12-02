@@ -68,6 +68,6 @@ func _run() -> void:
 		var g_ms := float(Time.get_ticks_usec() - g_started) / 1000.0
 		print("[grass] quality=%s dist=%.0fm instances=%d (core=%d) tris=%d build=%.2f ms (%.3f ms/chunk)" % [
 			quality, GrassCover.visibility_distance(quality), instances, core,
-			instances * 15, g_ms, g_ms / float(world.chunks.size()),
+			instances * 24, g_ms, g_ms / float(world.chunks.size()),
 		])
 	world.free()
