@@ -135,6 +135,41 @@ A windowed Compatibility / OpenGL 3.3 run on the same host (GTX 750 Ti) of the
 waterfall/pool capture scene measured 16.7 ms/frame over 120 frames on a wide
 water view, with no noticeable change from the transparency-mode switch.
 
+## Round 1 streaming: async water, shared tree scan, collision-only chunks
+
+Headless CPU measurement of one gameplay physics frame per step
+(`tests/bench_streaming_round1.gd`), 4.3 m/s walking at the medium draw
+distance, seed `4242 + chunks * 17`, version 11. Each step is
+`step_streaming(4.0)` followed by `step_water_rebuilds(3.0)`, matching
+`main.gd`'s order with `defer_runtime_rebuilds` and `defer_water_rebuilds` on.
+Profiling was enabled for both runs. These are main-thread processing costs, not
+rendered frame intervals.
+
+| Scenario | Metric | Before | After |
+| --- | --- | ---: | ---: |
+| Medium (128²) walk, 1,786 steps | mean / p99 / peak | 0.74 / 35.09 / 38.27 ms | 0.30 / 13.10 / 15.15 ms |
+| Large (256²) walk, 3,572 steps | mean / p99 / peak | 1.33 / 33.72 / 39.05 ms | 0.61 / 13.51 / 15.32 ms |
+| Huge (512²) walk, 7,144 steps | mean / p99 / peak | 1.37 / 32.91 / 38.21 ms | 0.66 / 13.11 / 15.18 ms |
+| Large teleport | p99 / peak | 39.18 / 172.28 ms | 15.14 / 56.17 ms |
+| Large villager walk | p99 / peak | 31.07 / 91.19 ms | 13.46 / 55.16 ms |
+| Large stationary control | p99 / peak | 35.27 / 37.05 ms | 15.10 / 15.11 ms |
+
+Per-chunk attribution changed as follows on the Medium walk:
+
+| Stage | Before | After |
+| --- | ---: | ---: |
+| Synchronous water on the main thread | 13.73 ms avg, 19.48 ms worst | 0 ms (worker build 14.99 ms avg off-thread) |
+| Water result application | counted in the above | 0.08 ms avg, 0.11 ms worst |
+| Tree markers, visuals and collision | part of the rebuild | 0.33 / 0.01 / 0.02 ms avg |
+| Whole chunk rebuild | 32.97 ms avg, 37.51 ms worst | 12.02 ms avg, 14.23 ms worst |
+
+Remaining costs are unchanged and are not claimed solved: terrain meshing is
+still synchronous (about 10 ms per chunk), a focus jump's guarantee ring builds
+up to nine chunks in one step (32–45 ms), and villager collision rings are
+unbudgeted (33–61 ms worst in the villager scenarios). Collision-only chunks now
+skip tree MultiMeshes, vegetation and water, and measure 10–11 ms each, almost
+all of it the synchronous terrain mesher.
+
 ## NPC water movement and frame spikes
 
 A one-block-deep crossing with one villager produced 65 `STEP_JUMP_VELOCITY`
@@ -287,3 +322,114 @@ The same measurement with the earlier synthetic one-block-per-frame walk (about
 never drained, confirming that the streamer is not designed for teleport-speed
 traversal. Teleporting the focus across the island cost 268 ms once, because the
 entire new region is queued and one chunk is built immediately.
+
+## Round 2 terrain worker instrumentation
+
+Gameplay terrain geometry now uses immutable nine-chunk snapshots with a shared
+terrain/water concurrency limit of two. The stream step applies at most two
+results and stops after its time slice; expensive indivisible engine calls may
+still exceed that slice. Collision readiness gates actor and boat movement.
+
+Profiler sections distinguish `terrain_snapshot`, `terrain_worker`,
+`terrain_apply`, `terrain_collision_apply`, `terrain_mesh_construct_assign`, and
+`terrain_apply_step`. Additional sections separate `terrain_queue`,
+`terrain_shape_construct`, `terrain_shape_attach`, `terrain_mesh_construct`, and
+`terrain_mesh_attach`. The complete step section includes region bookkeeping, collection,
+application and dispatch, so it is the complete main-thread terrain step rather
+than a pure application timer. Collision construction and mesh assignment are
+CPU proxies; neither measures deferred physics BVH work or GPU execution.
+
+Gauges expose terrain pending, active and ready counts, stale results, failures,
+resident chunks and cumulative snapshot microseconds. `collision_readiness_waits`
+counts denied movement checks. The implementation uses readiness gating and has
+no emergency synchronous streaming build path; initial preparation and explicit
+large-budget test/tool drains remain separate from ordinary traversal.
+
+Reproduce the paced CPU comparison with
+`godot --headless --path . --script res://tests/bench_streaming_round2.gd`
+and repeat with `-- --sync` for the synchronous terrain control. Seeds, world
+sizes, draw distance and movement speed match Round 1. Both modes are paced at
+60 steps per second and report queue drain latency, pending work, simulated time
+and wall time. `-- --jobs=1` and `-- --jobs=3` select worker alternatives;
+`-- --quick` is a short harness smoke check, not a traversal comparison.
+The stress phase adds simultaneous NPC focus crossings, repeated in-flight
+edits, rapid focus changes and world replacement.
+
+For rendered frame intervals run
+`godot --path . --rendering-method gl_compatibility --resolution 1280x720 --script res://tests/bench_streaming_frames.gd`
+and repeat with `-- --sync`. The runner fixes Medium graphics and draw distance,
+disables VSync, caps pacing at 60 fps, keeps three live villagers, and records
+20 seconds of diagonal player movement after initial preparation. It reports
+median, p95, p99, maximum, threshold counts, queue peak and static memory.
+These intervals include rendering and scheduling overhead; the section timers
+remain CPU measurements. Loading is excluded. The harness fixes the 60 fps cap
+after the main scene applies its saved settings and changes diagonal when
+natural terrain blocks a route, so the sampled window keeps moving. The measured
+results and limitations are recorded in `report.md`.
+
+## Round 3 final validation
+
+Round 3 changed almost no code. It validated the asynchronous streaming
+architecture on the target hardware (Intel i5-4590, GTX 750 Ti, ~12 GB RAM,
+Linux, Godot Compatibility renderer, 1280×720, VSync off, 60 fps cap) and
+documented the remaining limits. All numbers below are as reported by the
+Round 3 investigation; headless CPU timings are processing costs, windowed
+numbers are frame intervals.
+
+### Draw-distance transition spike
+
+Video analysis (MangoHud overlay, 1280×720 @ 30 fps capture) showed spike
+clusters at draw-distance changes (329–338 ms maximum frames, sustained ~10 fps
+during one expansion). Attribution isolated the cost to per-frame priority
+re-sort of the pending queue via `sort_custom`, recomputing priorities for every
+comparison (up to 96 ms/frame on Huge/Very High). Water sorting measured
+negligible and was left unchanged.
+
+After the bucket-sort fix (`_ordered_by_priority`), the Huge/Very High
+transition moved from p95 ~165 ms with 42 frames over 33 ms to p95 ~19–23 ms
+with 0–1 frames over 33 ms; `terrain_queue_sort` worst fell from ~95.7 ms to
+~0.96 ms. `set_draw_distance` itself measures ~0.6–2 ms.
+
+### Extended graphical benchmarks
+
+Windowed harness (`tests/bench_streaming_round3_frames.gd`) covered walk,
+sprint, fly, idle, villagers off-screen, teleport, transition and soak scenarios
+at 60–180 s on Medium/Medium, Large/Medium, Large/Very High, Huge/Medium and
+Huge/Very High. Headline: no uncontrolled memory or queue growth; pending
+queues drain to zero; static memory stabilizes at ~191–291 MiB by world size and
+VRAM at 35–97 MiB; revisits release and rebuild.
+
+### Remaining outliers
+
+Frames of 33–96 ms occur equally in the idle scenario with no streaming work,
+physics at or below ~10 ms and GDScript under 1 ms. These are attributed to
+environmental/engine activity, not streaming, and are documented as unresolved
+rather than explained.
+
+### Collision and lifecycle verification
+
+Continuous traversal, rapid movement, developer flight, teleportation, villagers
+outside the draw distance, terrain edits with pending jobs, water updates during
+load/release, harvesting with geometry pending, draw-distance changes with
+workers active, and save/load during streaming were exercised. No player or
+villager fell through missing collision; outdated worker results could not
+overwrite newer terrain state; released chunks were not resurrected; collision-only
+chunks allocated no visual resources; pending work drained on teardown; no
+deadlock or uncontrolled queue growth was observed.
+
+### Memory and resource lifecycle
+
+Sustained traversal and revisits stabilized; repeated world creation/teardown
+released resources. No leak was classified beyond normal caching and allocator
+behaviour and the intentionally resident authoritative voxel data.
+
+### Regression result
+
+Complete suite: 3159 checks, 0 failures. Focused Round 3 runner: 35 checks,
+0 failures. Import passes.
+
+### Recommendation
+
+No further parameter tuning is justified by the measurements. Keep the two-worker
+default and the existing budgets. The branch is considered merge-ready subject
+to the developer's final manual verification.

@@ -350,6 +350,10 @@ func _drive(delta: float, p_throttle: float, p_steer: float) -> void:
 		track_surface(delta)
 		return
 	var step := forward() * speed * delta
+	if not world.collision_ready_for_motion(position, step):
+		speed = 0.0
+		track_surface(delta)
+		return
 	var candidate := position + step
 	# Check the bow as well as the centre so the long hull cannot clip a bank.
 	var bow := candidate + forward() * (LENGTH * 0.42)

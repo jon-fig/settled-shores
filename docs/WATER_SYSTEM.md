@@ -157,6 +157,14 @@ rebuilt for it. During gameplay `main.gd` enables `defer_water_rebuilds` next to
 steps the queue with a 3 ms default budget, applying at least one finished
 surface per step.
 
+Streamed chunk activation uses this same queue: a chunk that becomes resident
+with water asks for a worker rebuild instead of building the surface inline.
+Requests are dispatched nearest the player, at most three jobs are in flight at
+once, and a chunk with no water cells clears its surface without a snapshot.
+Releasing a chunk removes queued work; an in-flight result for a released chunk
+is discarded and does not mark the revision as applied, so the surface is
+rebuilt when the chunk is revealed again.
+
 Construction runs on `WorkerThreadPool` from a snapshot containing the chunk and
 all eight neighbours used for shared corners, plus their revisions and the world
 generation. Only `ArrayMesh` creation and scene assignment happen on the main
@@ -413,3 +421,14 @@ the image, confirming visible animation. Orbit, lake-shore and overlap frames
 were inspected: the restored blending shows layered sheets and submerged
 terrain, with no repeated near-face cut-off. Flow direction in motion and the
 owner's gameplay sessions still need a human review.
+
+## Round 2 shared worker capacity
+
+Terrain and water now share `VoxelWorld.terrain_jobs.limit`, defaulting to two
+CPU jobs total. This supersedes the earlier water-only three-job dispatch cap.
+Completed terrain results still count against capacity until applied. Pending
+terrain reserves a slot in water dispatch, and pending water reserves a slot in
+terrain dispatch; single-worker mode alternates progress. Water queue revisions,
+residency rejection and eventual resident-surface rebuilding remain unchanged.
+See [streaming](STREAMING.md) and [performance](PERFORMANCE.md) for lifecycle,
+profiling and benchmark commands.

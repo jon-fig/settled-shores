@@ -105,6 +105,12 @@ func _canopy() -> void:
 	world.set_blocks(edits)
 	player.apply_saved_transform(Vector3(14.5,40.02,10.5), [0.0,0.0])
 	await _frames(5)
+	# Async preparation must finish before probing one-sided physics surfaces.
+	# Keep every historical face assertion, with a bounded readiness deadline.
+	for _attempt in range(120):
+		if world.collision_ready_for_motion(Vector3(isolated), Vector3.ZERO) and world.collision_ready_for_motion(Vector3(20, 40, 10), Vector3.ZERO):
+			break
+		await tree.physics_frame
 	var center := Vector3(isolated) + Vector3.ONE * 0.5
 	for dir: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.UP, Vector3.DOWN, Vector3.FORWARD, Vector3.BACK]:
 		var query := PhysicsRayQueryParameters3D.create(center + dir * 2.5, center, 1)
@@ -205,6 +211,11 @@ func _generated_canopy() -> void:
 	var start := VoxelNavigation.center_of(ledge)
 	player.apply_saved_transform(start + Vector3.UP * 0.02, [0.0,0.0])
 	await _frames(6)
+	for _attempt in range(120):
+		if world.collision_ready_for_motion(Vector3(28, 31, 29), Vector3.ZERO) and world.collision_ready_for_motion(Vector3(32, 32, 29), Vector3.ZERO):
+			break
+		await tree.physics_frame
+	await _frames(2)
 	var direction := "move_right" if step == 1 else "move_left"
 	Input.action_press(direction)
 	Input.action_press("jump")

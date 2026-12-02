@@ -240,6 +240,7 @@ func _create_session() -> bool:
 	add_child(world)
 	# Runtime edits coalesce affected chunks and apply at most a bounded slice
 	# per physics frame. Initial generation/load still uses its preparation queue.
+	world.async_terrain = true
 	world.defer_runtime_rebuilds = true
 	world.defer_water_rebuilds = true
 	world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
@@ -1017,6 +1018,9 @@ func _process(delta: float) -> void:
 	if world != null and is_instance_valid(world) and player != null and is_instance_valid(player):
 		world.set_stream_focus(player.global_position, _stream_extras())
 	if not is_playing() or hud == null:
+		return
+	if player.collision_preparing:
+		hud.set_interaction_prompt("Preparing destination…")
 		return
 	if world.is_preparing() or world.sim_speed > 1:
 		hud.set_interaction_prompt("Observing — speed %dx" % int(world.sim_speed) if world.sim_speed > 1 else "")

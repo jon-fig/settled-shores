@@ -81,15 +81,19 @@ func set_visual(mesh: ArrayMesh, material: Material) -> void:
 
 ## Replaces only the terrain collision shape. Passing an empty face list falls
 ## back to the mesh when one exists, otherwise the chunk becomes non-solid.
-func set_collision(faces := PackedVector3Array(), mesh: ArrayMesh = null) -> void:
+func set_collision(faces := PackedVector3Array(), mesh: ArrayMesh = null, profile := false) -> Dictionary:
+	var started := Time.get_ticks_usec() if profile else 0
+	var replacement: Shape3D = null
 	if faces.size() >= 3:
 		var shape := ConcavePolygonShape3D.new()
 		shape.set_faces(faces)
-		collision_shape.shape = shape
+		replacement = shape
 	elif mesh != null and mesh.get_surface_count() > 0:
-		collision_shape.shape = mesh.create_trimesh_shape()
-	else:
-		collision_shape.shape = null
+		replacement = mesh.create_trimesh_shape()
+	var build_us := Time.get_ticks_usec() - started if profile else 0
+	started = Time.get_ticks_usec() if profile else 0
+	collision_shape.shape = replacement
+	return {"build_us": build_us, "attach_us": Time.get_ticks_usec() - started if profile else 0}
 
 func has_visual() -> bool:
 	return mesh_instance.mesh != null
@@ -143,7 +147,17 @@ func set_vegetation(multimeshes: Dictionary, plant_material: Material) -> void:
 func get_vegetation_node(block_id: int) -> MultiMeshInstance3D:
 	return _vegetation_nodes.get(block_id)
 
-func set_trees(multimeshes: Dictionary, faces: PackedVector3Array) -> void:
+## Replaces only the trunk collision shape. Collision-only chunks use this so a
+## chunk that is never rendered creates no tree MultiMeshes at all.
+func set_tree_collision(faces: PackedVector3Array) -> void:
+	if faces.size() >= 3:
+		var shape := ConcavePolygonShape3D.new()
+		shape.set_faces(faces)
+		tree_collision.shape = shape
+	else:
+		tree_collision.shape = null
+
+func set_trees(multimeshes: Dictionary, faces: PackedVector3Array, update_collision := true) -> void:
 	for key: String in _tree_nodes.keys():
 		if multimeshes.has(key):
 			continue
@@ -158,12 +172,8 @@ func set_trees(multimeshes: Dictionary, faces: PackedVector3Array) -> void:
 			_tree_nodes[key] = node
 		node.multimesh = multimeshes[key]
 		node.visible = true
-	if faces.size() >= 3:
-		var shape := ConcavePolygonShape3D.new()
-		shape.set_faces(faces)
-		tree_collision.shape = shape
-	else:
-		tree_collision.shape = null
+	if update_collision:
+		set_tree_collision(faces)
 
 func clear_geometry() -> void:
 	clear_visual()

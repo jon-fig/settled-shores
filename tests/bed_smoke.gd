@@ -72,6 +72,11 @@ func _player_bed() -> void:
 	var feet := Vector3(8.5, FLOOR_Y + 1, 9.5)
 	player.apply_saved_transform(feet, [0.0, -0.60])
 	await _frames(6)
+	for _attempt in range(120):
+		if _world.collision_ready_for_motion(feet, Vector3.ZERO):
+			break
+		await _tree.physics_frame
+	await _frames(2)
 	var origin := player.camera.global_position
 	var ray := -player.camera.global_basis.z
 	var hit := _world.raycast_blocks(origin, ray, BuildingTool.REACH)
@@ -88,6 +93,11 @@ func _player_bed() -> void:
 	_tf.equal(_world.beds.entries[bed].facing, 2, "placement uses the player's cardinal heading")
 	_tf.check(not _world.place_bed(bed, 1) and not _world.set_block(bed, Blocks.STONE) and not _world.remove_block(bed + Vector3i.DOWN), "bed footprint rejects overlap, terrain edits and support removal")
 	_tf.check(not _world.is_walkable(bed) and PlayerSafety.is_body_blocked(_world, VoxelNavigation.center_of(bed)), "bed participates in navigation and safe positioning")
+	for _attempt in range(120):
+		if _world.collision_ready_for_motion(player.global_position, Vector3.ZERO):
+			break
+		await _tree.physics_frame
+	await _frames(2)
 	player.survival.needs.energy = 10.0
 	_press("interact")
 	_tf.check(player.is_sleeping() and _world.beds.owner(bed) == player and _main.hud._sleep_overlay.visible, "E claims the aimed bed and displays the sleep overlay")

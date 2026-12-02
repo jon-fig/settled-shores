@@ -66,13 +66,50 @@ static var _corner_table: Array[PackedVector3Array] = []
 static var _normal_table := PackedVector3Array()
 static var _brightness_table := PackedFloat32Array()
 
+## A worker owns these private byte copies. Never pass live Chunk objects to it.
+class Job extends RefCounted:
+	var chunks: Dictionary = {}
+	var coord: Vector2i
+	var ao := false
+	var geometry: Dictionary = {}
+	var elapsed_us := 0
+	var completed := false
+
+	func build() -> void:
+		var started := Time.get_ticks_usec()
+		geometry = ChunkMesher.build_chunk_geometry(chunks, coord, false, ao, false)
+		chunks.clear()
+		elapsed_us = Time.get_ticks_usec() - started
+		completed = true
+
+static func snapshot(chunks: Dictionary, coord: Vector2i) -> Dictionary:
+	var copies := {}
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var pos := coord + Vector2i(dx, dz)
+			var source: Chunk = chunks.get(pos)
+			if source == null:
+				continue
+			var copy := Chunk.new(pos)
+			copy.blocks = source.blocks.duplicate()
+			copy._max_non_air_y = source.get_max_non_air_y()
+			copies[pos] = copy
+	return copies
+
+static func mesh_from_geometry(geometry: Dictionary) -> ArrayMesh:
+	if int(geometry.get("face_count", 0)) == 0:
+		return null
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, geometry["arrays"])
+	return mesh
+
 ## Returns the chunk mesh, or null when the chunk is empty (all air).
 static func build_chunk_mesh(chunks: Dictionary, chunk_pos: Vector2i, solid_only := false) -> ArrayMesh:
 	return build_chunk_geometry(chunks, chunk_pos, solid_only)["mesh"]
 
 ## Builds the render mesh plus the triangle list used for collision.
 ## Returns {mesh: ArrayMesh|null, faces: PackedVector3Array, face_count: int}.
-static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_only := false, ao := false) -> Dictionary:
+static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_only := false, ao := false, create_mesh := true) -> Dictionary:
 	var chunk: Chunk = chunks.get(chunk_pos)
 	if chunk == null:
 		return _empty_geometry()
@@ -247,9 +284,10 @@ static func build_chunk_geometry(chunks: Dictionary, chunk_pos: Vector2i, solid_
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_COLOR] = colors
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return {"mesh": mesh, "faces": vertices, "face_count": face_count}
+	var geometry := {"mesh": null, "arrays": arrays, "faces": vertices, "face_count": face_count}
+	if create_mesh:
+		geometry["mesh"] = mesh_from_geometry(geometry)
+	return geometry
 
 static func _empty_geometry() -> Dictionary:
 	return {"mesh": null, "faces": PackedVector3Array(), "face_count": 0}
