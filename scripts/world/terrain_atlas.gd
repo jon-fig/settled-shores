@@ -17,7 +17,7 @@ extends RefCounted
 enum Tier { LEGACY, DETAILED, HIGH, ULTRA }
 
 ## Bump whenever painter output changes so disk-cached atlases invalidate cleanly.
-const PAINTER_VERSION := 6
+const PAINTER_VERSION := 7
 
 ## Tile order, which must match Blocks.Tile. Values are atlas indices, not
 ## block ids, so this file never depends on the block registry.
@@ -96,9 +96,9 @@ const BOARD_DARK := Color("8a6538")
 const BOARD_BASE := Color("b78b52")
 const BOARD_LIGHT := Color("c99d61")
 const COBBLE_MORTAR := Color("34323a")
-const WATER_DARK := Color("15597f")
-const WATER_BASE := Color("1f7fae")
-const WATER_LIGHT := Color("62bcd4")
+const WATER_DARK := Color("244f5c")
+const WATER_BASE := Color("397d80")
+const WATER_LIGHT := Color("83b7ad")
 const TABLE_FRAME := Color("6e4a24")
 
 static var _field_cache := {}
@@ -237,6 +237,14 @@ static func _legacy_image() -> Image:
 			var grain := (px * 37 + py * 71 + px * py * 13) % 23
 			var shade := float(grain) / 23.0
 			atlas.set_pixel(64 + x, 96 + y, Color(0.88 + shade * 0.09, 0.94 + shade * 0.05, 0.99))
+	# Keep the legacy water cell in the same blue-green family as the higher
+	# quality atlases; preserve its original hand-painted light/dark pattern.
+	for y in range(32):
+		for x in range(32):
+			var source := atlas.get_pixel(64 + x, 64 + y)
+			var shade := clampf(source.get_luminance(), 0.20, 0.85)
+			atlas.set_pixel(64 + x, 64 + y,
+				Color(0.10 + shade * 0.23, 0.20 + shade * 0.39, 0.22 + shade * 0.36, source.a))
 	for y in range(32):
 		for x in range(32):
 			var px := clampi(x - 8, 0, 15)

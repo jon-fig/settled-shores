@@ -56,8 +56,8 @@ void fragment() {
     // Muted blue/turquoise palette. Low corners read as shallow water and are
     // a little lighter, so tapered tongues and shores stay legible.
     float shallow = (1.0 - smoothstep(0.05, 0.8, surface_uv.y)) * (1.0 - vertical);
-    vec3 deep = mix(vec3(0.06, 0.30, 0.42), vec3(0.10, 0.42, 0.50), shallow * 0.4);
-    vec3 bright = vec3(0.16, 0.56, 0.64);
+    vec3 deep = mix(vec3(0.10, 0.27, 0.31), vec3(0.18, 0.38, 0.39), shallow * 0.4);
+    vec3 bright = vec3(0.29, 0.48, 0.46);
     ALBEDO = mix(deep, bright, clamp(0.5 + ripple * 0.16, 0.0, 1.0));
     ROUGHNESS = 0.28;
 
@@ -66,15 +66,15 @@ void fragment() {
     vec3 to_eye = normalize(CAMERA_POSITION_WORLD - world_position);
     float grazing = pow(1.0 - clamp(abs(dot(to_eye, world_normal)), 0.0, 1.0), 2.0);
     float glint = smoothstep(0.62, 0.88, crossing * 0.35 + top_ripple * 0.35 + 0.5);
-    ALBEDO = mix(ALBEDO, vec3(0.30, 0.62, 0.67), grazing * 0.12 * (1.0 - vertical));
-    ALBEDO += vec3(0.025, 0.045, 0.045) * glint * (1.0 - vertical);
+    ALBEDO = mix(ALBEDO, vec3(0.43, 0.60, 0.57), grazing * 0.12 * (1.0 - vertical));
+    ALBEDO += vec3(0.020, 0.032, 0.028) * glint * (1.0 - vertical);
 
     // Restrained foam only at the foot of a real falling curtain (UV.x), never
     // across a still pool or a dry tapered tongue.
     float impact = (1.0 - smoothstep(0.02, 0.22, surface_uv.y))
                  * surface_uv.x * vertical;
     float foam = impact * (0.7 + 0.3 * sin(world_position.x * 7.0 + world_position.z * 6.0 + water_time * 5.0));
-    ALBEDO = mix(ALBEDO, vec3(0.42, 0.66, 0.70), foam * 0.22);
+    ALBEDO = mix(ALBEDO, vec3(0.62, 0.73, 0.68), foam * 0.22);
 
     // Shallow tongues stay readable over sand; deeper sheets lose a little
     // transparency so rivers and coastal water do not read as one flat plane.

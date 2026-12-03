@@ -4,10 +4,10 @@ shader_type spatial;
 // sheet beneath the voxel surface avoids coplanar overlap at the map border.
 render_mode unshaded, cull_back;
 
-uniform vec3 shallow_color : source_color = vec3(0.22, 0.54, 0.57);
-uniform vec3 deep_color : source_color = vec3(0.11, 0.36, 0.45);
-uniform vec3 horizon_color : source_color = vec3(0.56, 0.71, 0.77);
-uniform vec3 foam_color : source_color = vec3(0.78, 0.88, 0.85);
+uniform vec3 shallow_color : source_color = vec3(0.26, 0.49, 0.48);
+uniform vec3 deep_color : source_color = vec3(0.15, 0.31, 0.36);
+uniform vec3 horizon_color : source_color = vec3(0.53, 0.66, 0.68);
+uniform vec3 foam_color : source_color = vec3(0.70, 0.79, 0.74);
 uniform float wave_speed = 1.0;
 uniform float animation = 1.0;
 uniform float daylight = 1.0;
@@ -44,7 +44,7 @@ void fragment() {
 
 	vec3 color = mix(deep_color, shallow_color, clamp(0.52 + wave * 0.22, 0.0, 1.0));
 	float highlight = smoothstep(0.82, 1.06, wave + 0.18 * crossing);
-	color = mix(color, vec3(0.68, 0.81, 0.80), highlight * 0.07);
+	color = mix(color, vec3(0.61, 0.74, 0.68), highlight * 0.07);
 
 	// Outside the playable rectangle only. The foam band is a couple of blocks
 	// wide, so it reads as a shoreline without querying terrain per fragment.

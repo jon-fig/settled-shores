@@ -100,10 +100,10 @@ const OCEAN_REACH := 1200.0
 const OCEAN_SURFACE_OFFSET := 0.25
 const OCEAN_WAVE_SPEED := 1.0
 const COASTAL_WATER_FADE := 14.0
-const OCEAN_SHALLOW := Color("#378a92")
-const OCEAN_DEEP := Color("#1d5d72")
-const OCEAN_HORIZON := Color("#8fb4c4")
-const OCEAN_FOAM := Color("#c6dfd8")
+const OCEAN_SHALLOW := Color("#427e7b")
+const OCEAN_DEEP := Color("#264e5b")
+const OCEAN_HORIZON := Color("#88a9ad")
+const OCEAN_FOAM := Color("#b3c9bd")
 
 # --- Unshaded vegetation and held items --------------------------------------
 ## Grass blades, plant cards and the first-person viewmodel are drawn unshaded:

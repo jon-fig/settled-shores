@@ -32,12 +32,12 @@ const DECK_TOP := HULL_FLOOR + DECK_PLATE
 ## after walking, jumping or falling away.
 const DECK_SUPPORT_MARGIN := 0.18
 
-const WOOD := Color("a56233")
-const WOOD_LIGHT := Color("d79651")
-const WOOD_DARK := Color("70432f")
-const SEAT := Color("c08a54")
-const OAR := Color("b57943")
-const WATER := Color("2b7f9e")
+const WOOD := Color("765537")
+const WOOD_LIGHT := Color("9c774b")
+const WOOD_DARK := Color("4a3427")
+const SEAT := Color("8d704e")
+const OAR := Color("77583b")
+const WATER := Color("397d80")
 
 var boat_id := ""
 var world: VoxelWorld = null
