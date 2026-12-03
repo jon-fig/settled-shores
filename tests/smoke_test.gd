@@ -58,6 +58,7 @@ func _ready() -> void:
 
 	await preload("res://tests/gameplay_fixes_smoke.gd").new().run(tf, main)
 	await preload("res://tests/inventory_scene_smoke.gd").new().run(tf, main)
+	await preload("res://tests/round5_exchange_smoke.gd").new().run(tf, main)
 	await preload("res://tests/communication_smoke.gd").new().run(tf, main)
 	await preload("res://tests/bed_smoke.gd").new().run(tf, main)
 	await preload("res://tests/llm_smoke.gd").new().run(tf, main)

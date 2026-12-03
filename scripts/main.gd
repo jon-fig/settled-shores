@@ -34,6 +34,8 @@ var npc_spectator: NpcSpectator = null
 var dev_bridge: DevBridge = null
 var dialogue: DialogueUi = null
 var chat: ChatUi = null
+## Two-inventory villager exchange, opened from the dialogue window.
+var npc_exchange: NpcExchangeUi = null
 ## World-space presentation for the shared speech events.
 var speech_bubbles: SpeechBubbleLayer = null
 var _talking_to: Villager = null
@@ -62,6 +64,12 @@ func _ready() -> void:
 	ui_layer.add_child(dialogue)
 	dialogue.closed.connect(_on_dialogue_closed)
 	dialogue.order_requested.connect(_on_villager_order)
+	dialogue.trade_requested.connect(_on_trade_requested)
+
+	npc_exchange = NpcExchangeUi.new()
+	npc_exchange.name = "NpcExchange"
+	ui_layer.add_child(npc_exchange)
+	npc_exchange.closed.connect(_on_exchange_closed)
 
 	chat = ChatUi.new()
 	chat.name = "Chat"
@@ -353,6 +361,8 @@ func _teardown_session() -> void:
 	hud.bind(null, null, null)
 	if inventory_ui != null:
 		inventory_ui.close()
+	if npc_exchange != null and npc_exchange.is_open:
+		npc_exchange.close()
 	if dialogue != null and dialogue.is_open:
 		dialogue.close()
 	if chat != null and chat.is_open:
@@ -559,6 +569,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	# While the console is open every key belongs to the console input line.
 	if dev_console != null and dev_console.is_open:
+		return
+	if npc_exchange != null and npc_exchange.is_open:
+		if event.is_action_pressed("ui_cancel") or event.is_action_pressed("release_mouse"):
+			npc_exchange.close()
+			get_viewport().set_input_as_handled()
 		return
 	if inventory_ui.visible:
 		if event.is_action_pressed("inventory") or event.is_action_pressed("release_mouse") or event.is_action_pressed("ui_cancel"):
@@ -1041,6 +1056,9 @@ func _process(delta: float) -> void:
 	if dialogue != null and dialogue.is_open:
 		hud.set_interaction_prompt("")
 		return
+	if npc_exchange != null and npc_exchange.is_open:
+		hud.set_interaction_prompt("")
+		return
 	if dev_console != null and dev_console.is_open:
 		hud.set_interaction_prompt("")
 		return
@@ -1070,6 +1088,8 @@ func _open_chat() -> void:
 	if chat == null or chat.is_open:
 		return
 	if inventory_ui.visible or dialogue.is_open or dev_console.is_open:
+		return
+	if npc_exchange != null and npc_exchange.is_open:
 		return
 	player.building_tool.cancel_harvest()
 	player.building_tool.hide_target()
@@ -1112,6 +1132,8 @@ func _open_inventory() -> void:
 ## An aimed bed takes precedence over nearby villager dialogue.
 func _try_interact() -> void:
 	if world != null and world.sim_speed > 1:
+		return
+	if npc_exchange != null and npc_exchange.is_open:
 		return
 	if npc_manager == null or player == null or not player.is_controlling():
 		return
@@ -1167,6 +1189,41 @@ func _on_dialogue_closed() -> void:
 	if _talking_to != null and is_instance_valid(_talking_to):
 		_talking_to.end_interaction()
 	_talking_to = null
+	if player == null or not is_instance_valid(player):
+		return
+	if dev_console != null and dev_console.is_open:
+		return
+	player.set_controls_enabled(true)
+	player.set_mouse_captured(true)
+	if hud != null:
+		hud.set_paused(false)
+
+## Opens the exchange from the dialogue's trade button. The conversation closes
+## first so only one panel owns input at a time.
+func _on_trade_requested() -> void:
+	if not dialogue.is_open or not is_instance_valid(_talking_to) or player == null:
+		return
+	var npc := _talking_to
+	if npc.get_world_position().distance_to(player.global_position) > INTERACT_RANGE:
+		dialogue.close()
+		return
+	dialogue.close()
+	_open_npc_exchange(npc)
+
+func _open_npc_exchange(npc: Villager) -> void:
+	if npc_exchange == null or player == null or npc == null:
+		return
+	player.building_tool.cancel_harvest()
+	player.building_tool.hide_target()
+	hud.set_interaction_prompt("")
+	player.set_controls_enabled(false)
+	player.set_mouse_captured(false)
+	hud.set_paused(false)
+	hud.hide()
+	npc_exchange.open(npc, player)
+
+func _on_exchange_closed() -> void:
+	hud.visible = is_playing() and (settings == null or settings.hud_visible)
 	if player == null or not is_instance_valid(player):
 		return
 	if dev_console != null and dev_console.is_open:

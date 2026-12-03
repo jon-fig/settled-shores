@@ -10,6 +10,8 @@ extends Control
 signal closed
 signal opened(speaker_id: String, speaker_name: String)
 signal order_requested(choice: String)
+## Opens the two-inventory exchange; it does not replace this conversation.
+signal trade_requested
 
 const HINT_TEXT := "E or Esc — close"
 
@@ -94,6 +96,11 @@ func _build() -> void:
 		button.text = choice
 		button.pressed.connect(func() -> void: order_requested.emit(choice))
 		actions.add_child(button)
+	var trade := Button.new()
+	trade.text = "Trade items…"
+	trade.tooltip_text = "Inspect both inventories and exchange items"
+	trade.pressed.connect(func() -> void: trade_requested.emit())
+	actions.add_child(trade)
 
 	var hint := Label.new()
 	hint.text = HINT_TEXT
