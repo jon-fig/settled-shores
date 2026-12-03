@@ -73,15 +73,18 @@ static func build_chunk_vegetation(chunks: Dictionary, chunk_pos: Vector2i) -> D
 				transforms[block_id] = list
 				var shade := _hash01(cell.x + 13, cell.z + 29, 17)
 				var hue := _hash01(cell.x + 31, cell.z + 7, 23)
-				var tint := Color(0.88 + hue * 0.20, 0.90 + shade * 0.16, 0.86 + hue * 0.18)
+				# Plant cards are unshaded and receive only part of the sun, so
+				# their tints are lifted toward the olive grass palette. Without
+				# this they read almost black against the darker terrain.
+				var tint := Color(0.88 + hue * 0.18, 0.94 + shade * 0.14, 0.82 + hue * 0.14)
 				if block_id in [Blocks.BUSH, Blocks.DECOR_SHRUB, Blocks.BERRY_BUSH]:
-					tint = Color(0.84 + hue * 0.18, 0.88 + shade * 0.20, 0.84 + hue * 0.16)
+					tint = Color(0.80 + hue * 0.16, 0.86 + shade * 0.16, 0.80 + hue * 0.14)
 				elif block_id == Blocks.SHORT_GRASS:
 					var macro := TerrainMacro.grass_tint(float(cell.x) + 0.5, float(cell.z) + 0.5)
-					tint = Color((0.72 + hue * 0.12) * macro.r, (0.84 + shade * 0.14) * macro.g, (0.70 + hue * 0.10) * macro.b)
+					tint = Color((0.74 + hue * 0.10) * macro.r, (1.02 + shade * 0.10) * macro.g, (0.64 + hue * 0.08) * macro.b)
 				elif block_id == Blocks.TALL_GRASS:
 					var macro := TerrainMacro.grass_tint(float(cell.x) + 0.5, float(cell.z) + 0.5)
-					tint = Color(tint.r * macro.r, tint.g * macro.g, tint.b * macro.b)
+					tint = Color((0.78 + hue * 0.10) * macro.r, (1.04 + shade * 0.10) * macro.g, (0.66 + hue * 0.08) * macro.b)
 				elif block_id == Blocks.WILD_CARROT:
 					tint = Color(0.72, 0.94 + shade * 0.08, 0.66)
 				elif block_id == Blocks.WILD_POTATO:

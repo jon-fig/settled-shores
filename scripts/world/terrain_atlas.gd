@@ -17,7 +17,7 @@ extends RefCounted
 enum Tier { LEGACY, DETAILED, HIGH, ULTRA }
 
 ## Bump whenever painter output changes so disk-cached atlases invalidate cleanly.
-const PAINTER_VERSION := 3
+const PAINTER_VERSION := 5
 
 ## Tile order, which must match Blocks.Tile. Values are atlas indices, not
 ## block ids, so this file never depends on the block registry.
@@ -57,41 +57,45 @@ const TIER_PIXELS := {
 # --- Palette -----------------------------------------------------------------
 ## Warm, muted natural materials. Large surfaces stay inside a narrow value
 ## range; small highlights and shadows carry the contrast.
-const GRASS_DARK := Color("33632f")
-const GRASS_BASE := Color("4f8f3f")
-const GRASS_LIGHT := Color("6aa84f")
-const GRASS_DRY := Color("93a85c")
-const GRASS_EDGE := Color("4c7a3a")
-const GRASS_ALT_BASE := Color("56843c")
-const DIRT_DARK := Color("57402a")
-const DIRT_BASE := Color("78593b")
-const DIRT_LIGHT := Color("8d6d4a")
-const DIRT_PEBBLE := Color("a6906d")
-const STONE_DARK := Color("64656b")
-const STONE_BASE := Color("85868c")
-const STONE_LIGHT := Color("9c9ba0")
-const STONE_CRACK := Color("4b4c52")
+## These are painted as direct albedo values, so they read brighter in the
+## rendered world than the hex codes suggest. The natural-world tone pass keeps
+## them close to the documented muted anchors: olive grass, dark earth and
+## warm grey stone. Sand, snow and water palettes are intentionally untouched.
+const GRASS_DARK := Color("293e1d")
+const GRASS_BASE := Color("3f5827")
+const GRASS_LIGHT := Color("547034")
+const GRASS_DRY := Color("6e7338")
+const GRASS_EDGE := Color("374f26")
+const GRASS_ALT_BASE := Color("465c2c")
+const DIRT_DARK := Color("35251a")
+const DIRT_BASE := Color("523a27")
+const DIRT_LIGHT := Color("6b5037")
+const DIRT_PEBBLE := Color("7d6c55")
+const STONE_DARK := Color("4a484f")
+const STONE_BASE := Color("65636b")
+const STONE_LIGHT := Color("807e86")
+const STONE_CRACK := Color("35333a")
 const SAND_DARK := Color("a89463")
 const SAND_BASE := Color("c9b47a")
 const SAND_LIGHT := Color("ded0a0")
 const SNOW_SHADE := Color("b9c9db")
 const SNOW_BASE := Color("e9f0f7")
 const SNOW_SPARK := Color("ffffff")
-const BARK_DARK := Color("4a341d")
-const BARK_BASE := Color("6b4c2b")
-const BARK_LIGHT := Color("87613b")
-const GRAIN_DARK := Color("7a5b35")
-const GRAIN_BASE := Color("a07c4c")
-const GRAIN_LIGHT := Color("b7935e")
-const LEAF_DARK := Color("274c2c")
-const LEAF_BASE := Color("3a673c")
-const LEAF_LIGHT := Color("4f8449")
-const LEAF_ALT_BASE := Color("56753a")
+const BARK_DARK := Color("372616")
+const BARK_BASE := Color("543a21")
+const BARK_LIGHT := Color("6b4a2c")
+const GRAIN_DARK := Color("64482b")
+const GRAIN_BASE := Color("85653f")
+const GRAIN_LIGHT := Color("9a794e")
+const LEAF_DARK := Color("223d26")
+const LEAF_BASE := Color("305632")
+const LEAF_LIGHT := Color("42683e")
+const LEAF_ALT_BASE := Color("3d5530")
 const BOARD_SEAM := Color("6b4a28")
 const BOARD_DARK := Color("8a6538")
 const BOARD_BASE := Color("b78b52")
 const BOARD_LIGHT := Color("c99d61")
-const COBBLE_MORTAR := Color("4e4f54")
+const COBBLE_MORTAR := Color("34323a")
 const WATER_DARK := Color("15597f")
 const WATER_BASE := Color("1f7fae")
 const WATER_LIGHT := Color("62bcd4")
@@ -188,10 +192,10 @@ static func _save_cached(path: String, image: Image) -> void:
 			DirAccess.remove_absolute(path)
 		DirAccess.rename_absolute(temp_path, path)
 
-## The original 16 px sheet, normalised once: the hand-painted grass tops get
-## their yellow cast removed and the snow and sand cells get their stable grain.
-## This path is unchanged from the previous lightweight renderer, so Minimum still
-## looks exactly as it did.
+## The original 16 px sheet, normalised once to the same natural-world tones as
+## the procedural tiers. Grass, soil and stone follow the current palette while
+## snow and sand keep their stable hand-painted grain. The layout and UVs stay
+## exactly where the previous lightweight renderer put them.
 static func _legacy_image() -> Image:
 	var atlas := preload("res://assets/blocks/terrain.png").get_image()
 	if atlas.is_compressed():
@@ -204,15 +208,28 @@ static func _legacy_image() -> Image:
 				atlas.set_pixel(
 					tile_origin.x + x,
 					tile_origin.y + y,
-					Color(0.20 + shade * 0.18, 0.37 + shade * 0.27, 0.20 + shade * 0.13, source.a)
+					Color(0.10 + shade * 0.28, 0.17 + shade * 0.30, 0.08 + shade * 0.14, source.a)
 				)
-	# On grass sides only green pixels shift; the warm soil pixels stay intact.
+	# On grass sides only green pixels shift; the warm soil pixels get their own
+	# darker earth ramp so a Minimum-quality cliff matches the detailed tiers.
 	for y in range(32):
 		for x in range(32):
 			var source := atlas.get_pixel(32 + x, y)
+			var shade := clampf(source.get_luminance(), 0.25, 0.85)
 			if source.g > source.r * 1.04:
-				var shade := clampf(source.get_luminance(), 0.25, 0.85)
-				atlas.set_pixel(32 + x, y, Color(0.20 + shade * 0.17, 0.34 + shade * 0.25, 0.18 + shade * 0.13, source.a))
+				atlas.set_pixel(32 + x, y, Color(0.12 + shade * 0.26, 0.20 + shade * 0.31, 0.10 + shade * 0.14, source.a))
+			else:
+				atlas.set_pixel(32 + x, y, Color(0.11 + shade * 0.22, 0.08 + shade * 0.15, 0.05 + shade * 0.11, source.a))
+	for y in range(32):
+		for x in range(32):
+			var source := atlas.get_pixel(64 + x, y)
+			var shade := clampf(source.get_luminance(), 0.20, 0.80)
+			atlas.set_pixel(64 + x, y, Color(0.11 + shade * 0.30, 0.08 + shade * 0.21, 0.05 + shade * 0.15, source.a))
+	for y in range(32):
+		for x in range(32):
+			var source := atlas.get_pixel(96 + x, y)
+			var shade := clampf(source.get_luminance(), 0.20, 0.80)
+			atlas.set_pixel(96 + x, y, Color(0.16 + shade * 0.32, 0.15 + shade * 0.31, 0.17 + shade * 0.33, source.a))
 	for y in range(32):
 		for x in range(32):
 			var px := clampi(x - 8, 0, 15)

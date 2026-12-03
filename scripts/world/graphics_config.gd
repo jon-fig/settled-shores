@@ -111,12 +111,12 @@ const OCEAN_FOAM := Color("#c6dfd8")
 ## they still respond to sun, shade and time of day. Blades facing the sun catch
 ## direct light, edge-on blades keep only the ambient fill, and roots sit darker
 ## than tips so a meadow has internal depth instead of one flat green.
-const GRASS_ROOT_SHADE := 0.62
-const GRASS_FACING_FLOOR := 0.42
-const GRASS_SATURATION := 0.62
-## Grass sits slightly below the terrain it grows from: same light, calmer
-## colour, so a meadow reads as ground cover rather than a glowing carpet.
-const GRASS_BRIGHTNESS := 0.88
+const GRASS_ROOT_SHADE := 0.74
+const GRASS_FACING_FLOOR := 0.60
+const GRASS_SATURATION := 0.82
+## Grass follows the darkened terrain palette: a little lighter than the ground
+## so blades read as plants, but never as a separate neon or black-green layer.
+const GRASS_BRIGHTNESS := 0.98
 const PLANT_ROOT_SHADE := 0.78
 ## The held item keeps a little of the sun so it reads as part of the world, and
 ## never drops below this floor so it stays usable at night.

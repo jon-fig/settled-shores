@@ -111,7 +111,7 @@ static func build_chunk_from(markers: Markers) -> Dictionary:
 			var wz := int(floorf(xform.origin.z))
 			var warmth := Vegetation._hash01(wx, wz, 431)
 			var shade := Vegetation._hash01(wx, wz, 439)
-			var tint := Color(0.91 + warmth * 0.14, 0.93 + shade * 0.12, 0.89 + (1.0 - warmth) * 0.12)
+			var tint := Color(0.90 + warmth * 0.10, 0.94 + shade * 0.08, 0.88 + (1.0 - warmth) * 0.10)
 			mm.set_instance_color(index, tint)
 		result[key] = mm
 	return result
@@ -150,9 +150,9 @@ static func mesh_for(species: int, height: int, shape := 0) -> ArrayMesh:
 ## Flared root collar plus gently bent segmented trunk so trees feel rooted
 ## rather than standing like rigid poles.
 static func _trunk(surface: SurfaceTool, height: int, shape := 0, palm := false) -> Vector3:
-	var wood := Color("#7d5430")
-	var root_wood := Color("#634124")
-	var upper_wood := Color("#885c36")
+	var wood := Color("#664424")
+	var root_wood := Color("#51351d")
+	var upper_wood := Color("#71502e")
 	var bottom := 0.21 if palm else 0.27
 	var top := 0.12 if palm else 0.16
 	var flare := bottom * 1.32
@@ -182,7 +182,7 @@ static func _trunk(surface: SurfaceTool, height: int, shape := 0, palm := false)
 	return crown_base
 
 static func _branch(surface: SurfaceTool, base: Vector3, tip: Vector3, radius: float) -> void:
-	var wood := Color("#744e2d")
+	var wood := Color("#5f3f25")
 	FacetedMesh.ring(surface, base, tip, radius, radius * 0.36, wood, 5)
 
 static func _blob(surface: SurfaceTool, center: Vector3, radius: float, height: float, ink: Color) -> void:
@@ -190,10 +190,10 @@ static func _blob(surface: SurfaceTool, center: Vector3, radius: float, height: 
 
 static func _broadleaf(surface: SurfaceTool, height: int, shape := 0) -> void:
 	var top := _trunk(surface, height, shape)
-	var leaf := Color("#3e703a")
-	var light_leaf := Color("#4f8443")
-	var accent_leaf := Color("#5b8f48")
-	var dark_leaf := Color("#305b36")
+	var leaf := Color("#335a32")
+	var light_leaf := Color("#426f3b")
+	var accent_leaf := Color("#4a7a3e")
+	var dark_leaf := Color("#26492c")
 	var spread := 1.0 + float(shape) * 0.08
 	var crown_y := top.y + 0.05
 	var cx := top.x
@@ -216,9 +216,9 @@ static func _broadleaf(surface: SurfaceTool, height: int, shape := 0) -> void:
 
 static func _conifer(surface: SurfaceTool, height: int, shape := 0) -> void:
 	var top := _trunk(surface, height, shape)
-	var dark := Color("#2b523c")
-	var mid := Color("#345f43")
-	var light := Color("#3f6f4b")
+	var dark := Color("#254236")
+	var mid := Color("#2d503c")
+	var light := Color("#375e45")
 	var tiers := 5
 	var base_radius := 1.38 + float(height % 3) * 0.07 + float(shape) * 0.05
 	for layer in range(tiers):
@@ -232,8 +232,8 @@ static func _palm(surface: SurfaceTool, height: int, shape := 0) -> void:
 	var top := _trunk(surface, height, shape, true)
 	var crown_y := top.y + 0.04
 	var fronds := 8
-	var frond_light := Color("#5c8b40")
-	var frond_dark := Color("#406d34")
+	var frond_light := Color("#4d7440")
+	var frond_dark := Color("#375d33")
 	for index in range(fronds):
 		var angle := TAU * float(index) / float(fronds) + float(shape) * 0.25
 		var direction := Vector3(cos(angle), 0.0, sin(angle))
@@ -253,7 +253,7 @@ static func _palm(surface: SurfaceTool, height: int, shape := 0) -> void:
 			_frond_segment(surface, points[segment], points[segment + 1],
 				widths[segment], widths[segment + 1], side, tint)
 	# Three recognisable coconuts tucked under the crown.
-	var husk := Color("#7a5334")
+	var husk := Color("#67452c")
 	for index in range(3):
 		var angle := TAU * float(index) / 3.0 + 0.4
 		var at := Vector3(top.x + cos(angle) * 0.20, crown_y - 0.17, top.z + sin(angle) * 0.20)
@@ -270,9 +270,9 @@ static func _frond_segment(surface: SurfaceTool, a: Vector3, b: Vector3,
 
 static func _birch(surface: SurfaceTool, height: int, shape := 0) -> void:
 	var top := _trunk(surface, height, shape)
-	var leaf := Color("#7fb86b")
-	var light_leaf := Color("#95c97a")
-	var dark_leaf := Color("#6aa05a")
+	var leaf := Color("#6b9a5c")
+	var light_leaf := Color("#81ae6c")
+	var dark_leaf := Color("#59884f")
 	var spread := 0.92 + float(shape) * 0.06
 	var crown_y := top.y + 0.05
 	var cx := top.x
@@ -284,8 +284,8 @@ static func _birch(surface: SurfaceTool, height: int, shape := 0) -> void:
 
 static func _willow(surface: SurfaceTool, height: int, shape := 0) -> void:
 	var top := _trunk(surface, height, shape)
-	var leaf := Color("#6fa35a")
-	var dark_leaf := Color("#5a8a4a")
+	var leaf := Color("#5d8a4d")
+	var dark_leaf := Color("#4b7440")
 	var crown_y := top.y + 0.10
 	var cx := top.x
 	var cz := top.z
@@ -309,8 +309,8 @@ static func _dead(surface: SurfaceTool, height: int, shape := 0) -> void:
 
 static func _cactus(surface: SurfaceTool, height: int, shape := 0) -> void:
 	var levels := clampi(height, 1, 3)
-	var green := Color("#4f7a45")
-	var light := Color("#6a9a5a")
+	var green := Color("#456b3e")
+	var light := Color("#5a8750")
 	for i in range(levels):
 		FacetedMesh.ring(surface, Vector3(0, i, 0), Vector3(0, i + 1, 0), 0.22, 0.20, green if i % 2 == 0 else light, 6)
 	if levels >= 2 and shape != 1:
@@ -321,16 +321,16 @@ static func _cactus(surface: SurfaceTool, height: int, shape := 0) -> void:
 		FacetedMesh.ring(surface, Vector3(-0.62, 1.4, 0), Vector3(-0.62, 2.0, 0), 0.12, 0.0, green, 5)
 
 static func _reed(surface: SurfaceTool, height: int, shape := 0) -> void:
-	var green := Color("#7a9a55")
-	var dark := Color("#627a45")
+	var green := Color("#6a8850")
+	var dark := Color("#566d3f")
 	for index in range(3):
 		var angle := TAU * float(index) / 3.0 + float(shape) * 0.4
 		var offset := Vector3(cos(angle) * 0.12, 0.0, sin(angle) * 0.12)
 		FacetedMesh.ring(surface, offset, offset + Vector3.UP * (1.3 + float(index) * 0.1), 0.025, 0.018, green if index % 2 == 0 else dark, 4)
 
 static func _fern(surface: SurfaceTool, height: int, shape := 0) -> void:
-	var green := Color("#4f7a40")
-	var light := Color("#6a9a55")
+	var green := Color("#456a3a")
+	var light := Color("#5a8750")
 	for index in range(5):
 		var angle := TAU * float(index) / 5.0 + float(shape) * 0.3
 		var dir := Vector3(cos(angle), 0.0, sin(angle))

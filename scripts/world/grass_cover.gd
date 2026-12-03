@@ -50,12 +50,14 @@ const BIOME_PROFILES := {
 	},
 }
 
-## Base grass blade albedo matched to TerrainAtlas.GRASS_BASE so roots blend
-## naturally with the terrain surface underneath.
-const BLADE_BASE := Color(0.39, 0.61, 0.30)
-const BLADE_FRESH := Color(0.43, 0.65, 0.33)
-const BLADE_DEEP := Color(0.32, 0.53, 0.27)
-const BLADE_DRY := Color(0.53, 0.62, 0.34)
+## Blade albedo in the same olive family as the darkened grass atlas. Blades are
+## unshaded and receive only part of the sun, so these values are higher than
+## the painted terrain palette: the rendered result sits just above the ground
+## instead of reading as a separate, black-green layer of tufts.
+const BLADE_BASE := Color(0.43, 0.63, 0.20)
+const BLADE_FRESH := Color(0.48, 0.69, 0.22)
+const BLADE_DEEP := Color(0.37, 0.55, 0.19)
+const BLADE_DRY := Color(0.58, 0.60, 0.23)
 
 const SLOT_THRESHOLDS := [0.10, 0.25, 0.42, 0.58, 0.74, 0.90]
 const SMALL_PLANTS := [

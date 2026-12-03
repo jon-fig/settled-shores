@@ -19,14 +19,20 @@ stay inside them.
 
 | Family | Anchor | Use |
 | --- | --- | --- |
-| Grass | `#4f8f3f` base, `#33632f` shade, `#6aa84f` light, `#93a85c` dry blades | Tops, fringe on sides, dry tufts |
-| Soil | `#78593b` base, `#57402a` shade, `#8d6d4a` light, `#a6906d` pebbles | Dirt, farm soil, shores |
-| Stone | `#85868c` base, `#64656b` shade, `#9c9ba0` light, `#4b4c52` cracks | Stone, cobble mortar, cliffs |
+| Grass | `#3f5827` base, `#293e1d` shade, `#547034` light, `#6e7338` dry blades | Tops, fringe on sides, dry tufts |
+| Soil | `#523a27` base, `#35251a` shade, `#6b5037` light, `#7d6c55` pebbles | Dirt, farm soil, shores |
+| Stone | `#65636b` base, `#4a484f` shade, `#807e86` light, `#35333a` cracks | Stone, cobble mortar, cliffs |
 | Sand | `#c9b47a` base, `#a89463` shade, `#ded0a0` light | Shores, lake beds |
 | Snow | `#f2f7fc` base, `#d8e4f2` shade | Snow fields, peaks |
-| Wood | `#b78b52` boards, `#6b4a28` seams, `#6b4c2b` bark, `#a07c4c` end grain | Planks, logs, furniture |
-| Foliage | `#3a673c` base, `#274c2c` shade, `#4f8449` light | Leaves, bushes |
+| Wood | `#b78b52` boards, `#6b4a28` seams, `#543a21` bark, `#85653f` end grain | Planks, logs, furniture |
+| Foliage | `#305632` base, `#223d26` shade, `#42683e` light | Leaves, bushes |
 | Water | `#1f7fae` base, `#15597f` deep, `#62bcd4` glints | Springs, lakes, ocean |
+
+The natural-world tone pass keeps grass, soil, stone and foliage in this darker
+olive/earth range. Atlas tiles are painted as direct albedo values and then lit
+by a strong sun, so they render noticeably brighter than the hex codes alone
+suggest; tune with captures, not by reading the constants. Sand, snow and water
+keep their previous anchors.
 | Firelight | clay `#a85c44`, gold `#d8a95f`, chartreuse `#b9c463` | Lamps, embers, trim |
 
 Keep large surfaces inside a narrow value range; let small accents carry the
