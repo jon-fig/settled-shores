@@ -84,7 +84,7 @@ Author inventory art in transparent 64 ? 64 cells in `assets/items/family.svg`, 
 
 Both equipment attachments use the same cached mesh. The 0.48-unit shaft has seven sides, with the grip near its lower end. A tilted collar binds a faceted head to the shaft. The inventory, hotbar and dropped items share cached atlas regions. Each pile uses one unshaded billboard at 0.0075 world units per art pixel. Animate its sprite offset to keep its collection position fixed.
 
-Terrain uses 16 px tiles inside 32 px padded atlas cells. Keep variation broad enough to read at walking distance. Use the crossed-card vegetation atlas for blossoms and berry bushes, and a shared low-poly cluster for attached stone deposits.
+Terrain textures come from a tiered atlas (`scripts/world/terrain_atlas.gd`): 64 px tiles inside 128 px padded cells on Medium and High, and the original 16 px tiles inside 32 px cells as the Low fallback. One sheet, one material and one surface per chunk at every tier. Keep variation broad enough to read at walking distance. Use the crossed-card vegetation atlas for blossoms and berry bushes, and a shared low-poly cluster for attached stone deposits.
 
 ## Environmental presentation
 

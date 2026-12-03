@@ -59,7 +59,7 @@ func _ready() -> void:
 	add_child(layer)
 	_water_tint = ColorRect.new()
 	_water_tint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_water_tint.color = Color(0.02, 0.23, 0.32, 0.30)
+	_water_tint.color = Color(0.06, 0.19, 0.22, 0.30)
 	_water_tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_water_tint.visible = false
 	layer.add_child(_water_tint)

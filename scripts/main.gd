@@ -5,6 +5,7 @@ const WORLD_SCENE := preload("res://scenes/world.tscn")
 const PLAYER_SCENE := preload("res://scenes/player.tscn")
 ## Save location; tests point this at a temporary file.
 var save_path: String = WorldConfig.SAVE_PATH
+var last_save_warning := ""
 ## --island-prototype is accepted as a no-op alias: version 9 islands are now the
 ## ordinary new-world generator, so there is no separate prototype session.
 
@@ -33,6 +34,8 @@ var npc_spectator: NpcSpectator = null
 var dev_bridge: DevBridge = null
 var dialogue: DialogueUi = null
 var chat: ChatUi = null
+## Two-inventory villager exchange, opened from the dialogue window.
+var npc_exchange: NpcExchangeUi = null
 ## World-space presentation for the shared speech events.
 var speech_bubbles: SpeechBubbleLayer = null
 var _talking_to: Villager = null
@@ -61,6 +64,12 @@ func _ready() -> void:
 	ui_layer.add_child(dialogue)
 	dialogue.closed.connect(_on_dialogue_closed)
 	dialogue.order_requested.connect(_on_villager_order)
+	dialogue.trade_requested.connect(_on_trade_requested)
+
+	npc_exchange = NpcExchangeUi.new()
+	npc_exchange.name = "NpcExchange"
+	ui_layer.add_child(npc_exchange)
+	npc_exchange.closed.connect(_on_exchange_closed)
 
 	chat = ChatUi.new()
 	chat.name = "Chat"
@@ -99,7 +108,7 @@ func _ready() -> void:
 		var error := change_display(mode)
 		if error != "":
 			menu.show_status(error))
-	menu.set_continue_available(FileAccess.file_exists(save_path))
+	menu.set_continue_available(SaveManager.has_save_file(save_path))
 
 	# Player-only developer tool. It is never exposed through the world API.
 	dev_console = DevConsole.new()
@@ -188,9 +197,9 @@ func start_new_game(
 			_fail_start(apply_error)
 			return
 		_restore_actors(data)
-		_finish_start("Loaded saved world (seed %d, %d × %d chunks)." % [
+		_finish_start(String(loaded.get("warning", "Loaded saved world (seed %d, %d × %d chunks)." % [
 			world.world_seed, world.chunks_x, world.chunks_z,
-		], "success")
+		])), "info" if loaded.get("recovered", false) else "success")
 	else:
 		world.generation_version = WorldGenerator.NATURAL_VERSION
 		_populate_new_world(seed_value, preset_key, generation_settings)
@@ -220,9 +229,9 @@ func start_new_game_prepared(
 		if world == null or not is_instance_valid(world):
 			return
 		_restore_actors(data)
-		_finish_start("Loaded saved world (seed %d, %d × %d chunks)." % [
+		_finish_start(String(loaded.get("warning", "Loaded saved world (seed %d, %d × %d chunks)." % [
 			world.world_seed, world.chunks_x, world.chunks_z,
-		], "success")
+		])), "info" if loaded.get("recovered", false) else "success")
 	else:
 		_populate_new_world_data(seed_value, preset_key, generation_settings)
 		var dims := world.get_world_state()
@@ -243,7 +252,7 @@ func _create_session() -> bool:
 	world.async_terrain = true
 	world.defer_runtime_rebuilds = true
 	world.defer_water_rebuilds = true
-	world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
+	world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects, settings.texture_quality, settings.vegetation_quality)
 	# Only chunks near the player keep rendered geometry and collision. Voxel
 	# data stays complete for navigation, harvesting, saves and villagers.
 	world.enable_streaming(true)
@@ -352,6 +361,8 @@ func _teardown_session() -> void:
 	hud.bind(null, null, null)
 	if inventory_ui != null:
 		inventory_ui.close()
+	if npc_exchange != null and npc_exchange.is_open:
+		npc_exchange.close()
 	if dialogue != null and dialogue.is_open:
 		dialogue.close()
 	if chat != null and chat.is_open:
@@ -434,7 +445,7 @@ func _leave_game(quit_game: bool) -> void:
 	if quit_game:
 		get_tree().quit()
 	else:
-		menu.set_continue_available(FileAccess.file_exists(save_path))
+		menu.set_continue_available(SaveManager.has_save_file(save_path))
 		menu.show()
 
 func _ai_snapshot() -> Dictionary:
@@ -520,14 +531,20 @@ func _change_pause_preference(key: String, value: Variant) -> void:
 					status = "Internal resolution set to %s." % DisplaySettings.internal_resolution_label(resolution_key)
 		"graphics_preset":
 			error = settings.set_graphics_preset(String(value))
-			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
+			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects, settings.texture_quality, settings.vegetation_quality)
+		"texture_quality":
+			error = settings.set_texture_quality(String(value))
+			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects, settings.texture_quality, settings.vegetation_quality)
+		"vegetation_quality":
+			error = settings.set_vegetation_quality(String(value))
+			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects, settings.texture_quality, settings.vegetation_quality)
 		"ao", "fog", "clouds", "wind", "water":
 			settings.effects[key] = bool(value)
 			error = settings.save_settings()
-			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
+			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects, settings.texture_quality, settings.vegetation_quality)
 		"shadows_enabled":
 			error = settings.set_shadows_enabled(bool(value))
-			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects)
+			world.apply_graphics(settings.graphics_preset, settings.shadows_enabled, settings.effects, settings.texture_quality, settings.vegetation_quality)
 		"draw_distance":
 			error = apply_draw_distance(String(value))
 		"vsync":
@@ -552,6 +569,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	# While the console is open every key belongs to the console input line.
 	if dev_console != null and dev_console.is_open:
+		return
+	if npc_exchange != null and npc_exchange.is_open:
+		if event.is_action_pressed("ui_cancel") or event.is_action_pressed("release_mouse"):
+			npc_exchange.close()
+			get_viewport().set_input_as_handled()
 		return
 	if inventory_ui.visible:
 		if event.is_action_pressed("inventory") or event.is_action_pressed("release_mouse") or event.is_action_pressed("ui_cancel"):
@@ -621,7 +643,7 @@ func _reload_saved_game() -> void:
 	if error != "":
 		hud.show_notification("Load failed: %s" % error, 5.0, "error")
 		return
-	hud.show_notification("World reloaded from save.", 2.5, "success")
+	hud.show_notification(last_save_warning if last_save_warning != "" else "World reloaded from save.", 5.0 if last_save_warning != "" else 2.5, "info" if last_save_warning != "" else "success")
 
 ## Saves the active session. Returns "" on success or an error message.
 ## Shared by the F5 hotkey and the developer console.
@@ -644,6 +666,7 @@ func save_world() -> String:
 
 ## Reloads the saved world without restarting the session.
 func reload_world() -> String:
+	last_save_warning = ""
 	if world == null or player == null:
 		return "no world is loaded"
 	if world.is_preparing():
@@ -656,6 +679,7 @@ func reload_world() -> String:
 	if apply_error != "":
 		return apply_error
 	_restore_actors(data)
+	last_save_warning = String(loaded.get("warning", ""))
 	return ""
 
 func _restore_actors(data: Dictionary) -> void:
@@ -1032,6 +1056,9 @@ func _process(delta: float) -> void:
 	if dialogue != null and dialogue.is_open:
 		hud.set_interaction_prompt("")
 		return
+	if npc_exchange != null and npc_exchange.is_open:
+		hud.set_interaction_prompt("")
+		return
 	if dev_console != null and dev_console.is_open:
 		hud.set_interaction_prompt("")
 		return
@@ -1061,6 +1088,8 @@ func _open_chat() -> void:
 	if chat == null or chat.is_open:
 		return
 	if inventory_ui.visible or dialogue.is_open or dev_console.is_open:
+		return
+	if npc_exchange != null and npc_exchange.is_open:
 		return
 	player.building_tool.cancel_harvest()
 	player.building_tool.hide_target()
@@ -1103,6 +1132,8 @@ func _open_inventory() -> void:
 ## An aimed bed takes precedence over nearby villager dialogue.
 func _try_interact() -> void:
 	if world != null and world.sim_speed > 1:
+		return
+	if npc_exchange != null and npc_exchange.is_open:
 		return
 	if npc_manager == null or player == null or not player.is_controlling():
 		return
@@ -1158,6 +1189,41 @@ func _on_dialogue_closed() -> void:
 	if _talking_to != null and is_instance_valid(_talking_to):
 		_talking_to.end_interaction()
 	_talking_to = null
+	if player == null or not is_instance_valid(player):
+		return
+	if dev_console != null and dev_console.is_open:
+		return
+	player.set_controls_enabled(true)
+	player.set_mouse_captured(true)
+	if hud != null:
+		hud.set_paused(false)
+
+## Opens the exchange from the dialogue's trade button. The conversation closes
+## first so only one panel owns input at a time.
+func _on_trade_requested() -> void:
+	if not dialogue.is_open or not is_instance_valid(_talking_to) or player == null:
+		return
+	var npc := _talking_to
+	if npc.get_world_position().distance_to(player.global_position) > INTERACT_RANGE:
+		dialogue.close()
+		return
+	dialogue.close()
+	_open_npc_exchange(npc)
+
+func _open_npc_exchange(npc: Villager) -> void:
+	if npc_exchange == null or player == null or npc == null:
+		return
+	player.building_tool.cancel_harvest()
+	player.building_tool.hide_target()
+	hud.set_interaction_prompt("")
+	player.set_controls_enabled(false)
+	player.set_mouse_captured(false)
+	hud.set_paused(false)
+	hud.hide()
+	npc_exchange.open(npc, player)
+
+func _on_exchange_closed() -> void:
+	hud.visible = is_playing() and (settings == null or settings.hud_visible)
 	if player == null or not is_instance_valid(player):
 		return
 	if dev_console != null and dev_console.is_open:

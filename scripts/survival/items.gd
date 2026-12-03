@@ -53,6 +53,12 @@ const HARVEST := {
 	Blocks.NATURAL_CONIFER: {"item": "log", "quantity": 6, "seconds": 1.9, "tool": "axe"},
 	Blocks.NATURAL_PALM: {"item": "log", "quantity": 5, "bonus_item": "coconut", "bonus_quantity": 3, "bonus_chance": 1.0, "seconds": 1.9, "tool": "axe"},
 	Blocks.NATURAL_TRUNK: {"item": "log", "seconds": 1.8, "tool": "axe"},
+	Blocks.NATURAL_DEAD_TREE: {"item": "log", "quantity": 3, "seconds": 1.6, "tool": "axe"},
+	Blocks.NATURAL_CACTUS: {"seconds": 0.6, "tool": "axe"},
+	Blocks.NATURAL_BIRCH: {"item": "log", "quantity": 5, "seconds": 1.8, "tool": "axe"},
+	Blocks.NATURAL_WILLOW: {"item": "log", "quantity": 6, "seconds": 1.9, "tool": "axe"},
+	Blocks.NATURAL_REED: {"item": "stick", "quantity": 2, "seconds": 0.4},
+	Blocks.NATURAL_FERN: {"seconds": 0.2},
 	Blocks.LEAVES: {"item": "leaves", "seconds": 0.25},
 	Blocks.DIRT: {"item": "dirt", "seconds": 0.45},
 	Blocks.GRASS: {"item": "dirt", "seconds": 0.45},
@@ -69,6 +75,9 @@ const HARVEST := {
 
 ## Stable position-based yield rolls prevent save/reload or cancelled work from
 ## rerolling a plant. Both player and NPC harvesting call this helper.
+static func yields_logs(block: int) -> bool:
+	return block != Blocks.NATURAL_TRUNK and HARVEST.get(block, {}).get("item", "") == "log"
+
 static func harvest_yields(block: int, cell: Vector3i, world_seed: int) -> Dictionary:
 	var rule: Dictionary = HARVEST.get(block, {})
 	var result := {}
@@ -115,6 +124,63 @@ static func description(id: String) -> String:
 
 static func label(id: String) -> String:
 	return String(DEFINITIONS.get(id, {}).get("name", id))
+
+## Developer category groups. A group names one or more item categories, so the
+## console lists and grants every item registered under those categories without
+## a hardcoded item table. A raw category name (for example `seed`) also works.
+const CATEGORY_GROUPS := {
+	"tools": ["tool"],
+	"consumables": ["food", "drink"],
+	"materials": ["material"],
+}
+
+## Every category that currently has at least one registered item, sorted.
+static func categories() -> Array[String]:
+	var seen := {}
+	for id: String in DEFINITIONS:
+		var category := String(DEFINITIONS[id].get("category", ""))
+		if category != "":
+			seen[category] = true
+	var names: Array[String] = []
+	for category: String in seen.keys():
+		names.append(category)
+	names.sort()
+	return names
+
+## Sorted group names for help text and console output.
+static func group_names() -> Array[String]:
+	var names: Array[String] = []
+	for group: String in CATEGORY_GROUPS.keys():
+		names.append(group)
+	names.sort()
+	return names
+
+static func is_known_group(group: String) -> bool:
+	return group == "all" or CATEGORY_GROUPS.has(group) or categories().has(group)
+
+## Registered item ids that belong to a group, a raw category or `all`.
+## Returns an empty array for an unknown group.
+static func ids_for_group(group: String) -> Array[String]:
+	if not is_known_group(group):
+		return []
+	var wanted: Array = CATEGORY_GROUPS.get(group, [group])
+	var ids: Array[String] = []
+	for id: String in DEFINITIONS:
+		var category := String(DEFINITIONS[id].get("category", ""))
+		if group == "all" or category in wanted:
+			ids.append(id)
+	ids.sort()
+	return ids
+
+## Sensible default for `give_all`: unique equipment arrives one at a time,
+## bulk resources arrive as a usable handful without filling the bag.
+static func default_bulk_quantity(group: String) -> int:
+	match group:
+		"materials":
+			return 16
+		"consumables":
+			return 8
+	return 1
 
 static func is_equippable(id: String) -> bool:
 	return DEFINITIONS.get(id, {}).get("category", "") == "tool"

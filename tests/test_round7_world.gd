@@ -14,6 +14,7 @@ const DECORATION_IDS := [
 ]
 
 func run(tf: TestFramework) -> void:
+	_wetlands(tf)
 	_arid_palms(tf)
 	_arid_starting_adequacy(tf)
 	_standard_presets_preserved(tf)
@@ -262,6 +263,7 @@ func _custom_save_load(tf: TestFramework) -> void:
 		"forest": 0.10,
 		"vegetation": 0.15,
 		"resources": 0.70,
+		"wetlands": "common",
 		"water": "lake",
 	})
 	var world := _world(31337, 4, 4, settings)
@@ -270,6 +272,7 @@ func _custom_save_load(tf: TestFramework) -> void:
 	tf.equal(String(payload["generation_settings"].get("custom_base", "")), "arid", "a Custom save records its base environment")
 	tf.equal(float(payload["generation_settings"]["resources"]), 0.70, "a Custom save records its resolved resource abundance")
 
+	tf.equal(payload["generation_settings"]["wetlands"], "common", "save records wetland choice")
 	var loaded := VoxelWorld.new()
 	tf.equal(loaded.apply_save_data(payload), "", "a Custom save applies cleanly")
 	tf.equal(_fingerprint(loaded.chunks), _fingerprint(world.chunks), "a Custom save reproduces the same terrain")
@@ -302,9 +305,15 @@ func _legacy_generation(tf: TestFramework) -> void:
 			and not WorldGenerator.uses_round7_balance(WorldGenerator.V10_NATURAL_VERSION),
 		"the Round 7 balance is gated to the new version"
 	)
-	tf.equal(WorldGenerator.NATURAL_VERSION, 11, "the default generation version advances to 11")
+	tf.equal(WorldGenerator.V11_NATURAL_VERSION, 11, "Round 7 worlds retain version 11")
+	tf.equal(WorldGenerator.NATURAL_VERSION, 13, "new worlds use the vegetation variety generator")
+	tf.check(not WorldGenerator.uses_round5_vegetation(11), "v11 retains its planting rules")
+	var cactus_case := _generate_version(4242, 4, 4, GenSettings.preset("arid"), 12)
+	tf.check(_count(cactus_case.chunks, Blocks.NATURAL_CACTUS) > 0, "Arid vegetation includes cacti")
+	for plant in [Blocks.NATURAL_CACTUS, Blocks.NATURAL_REED, Blocks.NATURAL_FERN]:
+		tf.check(not Items.yields_logs(plant), "wood gatherers ignore plant %d" % plant)
 	var old_style := GenSettings.normalized({"format_version": 3})
-	tf.equal(int(old_style["format_version"]), 4, "format 3 settings upgrade on load")
+	tf.equal(int(old_style["format_version"]), 5, "format 3 settings upgrade on load")
 	tf.equal(GenSettings.validate(old_style), "", "upgraded settings still validate")
 
 func _large_world_residency(tf: TestFramework) -> void:
@@ -601,3 +610,26 @@ func _first_tree_root(world: VoxelWorld) -> Vector3i:
 				if world.get_block(Vector3i(x, y, z)) == Blocks.NATURAL_PALM:
 					return Vector3i(x, y, z)
 	return Vector3i(-1, -1, -1)
+
+
+func _wetlands(tf: TestFramework) -> void:
+	tf.begin_suite("Local freshwater wetlands")
+	tf.equal(GenSettings.preset("temperate").wetlands, "occasional", "Temperate has occasional wetlands")
+	tf.equal(GenSettings.preset("tropical").wetlands, "common", "Tropical has common wetlands")
+	for base in ["arid", "highland"]:
+		tf.equal(GenSettings.preset(base).wetlands, "off", "%s wetlands default off" % base)
+	var settings := GenSettings.preset("tropical")
+	settings["wetlands"] = "off"
+	var dry := _generate(4242, 4, 4, settings)
+	settings["wetlands"] = "common"
+	var wet := _generate(4242, 4, 4, settings)
+	tf.check(_count(wet.chunks, Blocks.MUD) > _count(dry.chunks, Blocks.MUD), "freshwater banks acquire wetland mud")
+	tf.equal(_count(wet.chunks, Blocks.SPRING), _count(dry.chunks, Blocks.SPRING), "wetlands preserve water volumes")
+	settings["water"] = "none"
+	var no_water := _generate(4242, 4, 4, settings)
+	settings["wetlands"] = "off"
+	var disabled := _generate(4242, 4, 4, settings)
+	tf.equal(_fingerprint(no_water.chunks), _fingerprint(disabled.chunks), "ocean-only worlds have no local wetlands")
+	var invalid := GenSettings.normalized(settings)
+	invalid["wetlands"] = "unknown"
+	tf.not_equal(GenSettings.validate(invalid), "", "unknown wetland settings are rejected")

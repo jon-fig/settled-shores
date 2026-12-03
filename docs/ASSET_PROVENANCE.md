@@ -26,7 +26,7 @@ build (see below).
 
 | File | Kind | First committed | What the repository records |
 | --- | --- | --- | --- |
-| `assets/blocks/terrain.png` | Block atlas | `17348a4`, 2026-11-22 | Added in the commit that coordinates terrain, character and first-person atlases. `docs/ARCHITECTURE.md` describes terrain as 16 px tiles inside 32 px padded atlas cells. |
+| `assets/blocks/terrain.png` | Block atlas, legacy tier | `17348a4`, 2026-11-22 | Added in the commit that coordinates terrain, character and first-person atlases. `docs/ARCHITECTURE.md` describes it as 16 px tiles inside 32 px padded cells; it remains the lightweight Low fallback. |
 | `assets/blocks/plants.png` | Vegetation atlas | `17348a4`, 2026-11-22 | Same commit. Documented as the crossed-card vegetation atlas for blossoms and berry bushes. |
 | `assets/blocks/fractures.png` | Block break overlay | `17348a4`, 2026-11-22 | Same commit. Small overlay texture (209 bytes). |
 | `assets/characters/villagers.png` | Villager atlas | `17348a4`, 2026-11-22 | Same commit. Villagers are described as flat-shaded, textured bodies built from the project's own model code. |
@@ -43,7 +43,16 @@ compression and mipmap options only; they contain no author or licence metadata.
 
 `assets/items/family.svg` was extended in the agriculture milestone with seed and
 crop cells and two bucket states, following the same documented cell grid and
-palette rules. Crop growth stages, farmland overlays, the stone hoe and the
+palette rules.
+
+The 64 px terrain atlas of the graphical-fidelity milestone is **not a committed
+image asset**. It is painted at startup by project code
+(`scripts/world/terrain_atlas.gd`) from the palette documented in
+`docs/ART_DIRECTION.md`, with no external texture, tool or traced reference:
+value fields, blades, strata, cracks, cobble and plank seams are all written by
+that GDScript. The legacy 16 px sheet above remains the Low fallback. If a
+future higher-resolution tier is committed as an image instead, its origin must
+be recorded here first. Crop growth stages, farmland overlays, the stone hoe and the
 first-person bucket are generated as low-poly meshes by project code
 (`scripts/agriculture/farm_art.gd`, `scripts/player/tool_model.gd`); no external
 mesh files or new image assets were added for them.

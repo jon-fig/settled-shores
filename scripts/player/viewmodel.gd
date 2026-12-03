@@ -12,11 +12,20 @@ const Humanoid := preload("res://scripts/npc/humanoid_geometry.gd")
 const ToolModel := preload("res://scripts/player/tool_model.gd")
 const BASE_POSITION := Vector3(0.58, -0.435, -0.91)
 ## Grip point of a drawn tool: low and to the right, with the head up-left.
-const TOOL_POSITION := Vector3(0.72, -0.50, -0.86)
+const TOOL_POSITION := Vector3(0.83, -0.62, -0.91)
 ## Turn the held item toward the camera at the right-hand grip. Shared with
 ## ToolModel so the first-person hoe blade is authored against this same basis.
 const TOOL_ROTATION := ToolModel.FIRST_PERSON_ROTATION
-const TOOL_SCALE := Vector3.ONE
+const TOOL_SCALE := Vector3(1.20, 1.20, 1.20)
+## Camera-space presentation only. Meshes also serve world attachments, so
+## apparent size and grip are tuned here without changing gameplay or pickups.
+const ITEM_PRESENTATION := {
+	"stone_pickaxe": {"position": Vector3(0.83, -0.62, -0.91), "scale": 1.20, "rotation": Vector3(-0.06, -0.68, 0.04)},
+	"stone_axe": {"position": Vector3(0.84, -0.62, -0.91), "scale": 1.20, "rotation": Vector3(-0.06, -0.68, 0.04)},
+	"stone_hoe": {"position": Vector3(0.88, -0.64, -0.91), "scale": 1.25, "rotation": Vector3(-0.06, -0.44, 0.04)},
+	"bucket_empty": {"position": Vector3(0.78, -0.54, -0.91), "scale": 1.28, "rotation": Vector3(-0.06, -0.68, 0.04)},
+	"bucket_water": {"position": Vector3(0.78, -0.54, -0.91), "scale": 1.28, "rotation": Vector3(-0.06, -0.68, 0.04)},
+}
 const HARVEST_PERIOD := 0.26
 const IMPACT_TIME := HARVEST_PERIOD * 0.5
 const WINDUP_TIME := HARVEST_PERIOD * 0.28
@@ -104,7 +113,27 @@ func play_consumption(item: String, slot: int, action: String) -> void:
 func _overlay_material() -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = preload("res://scripts/player/viewmodel.gdshader")
+	material.set_shader_parameter("light", _world_light())
 	return material
+
+## The viewmodel shader is unshaded, so the world's hand-computed light is
+## pushed in every frame. Tools and the bare fist then dim with shade and night
+## instead of glowing at full albedo.
+func _apply_world_light() -> void:
+	var light := _world_light()
+	if _held != null:
+		var tool_material := _held.material_override as ShaderMaterial
+		if tool_material != null:
+			tool_material.set_shader_parameter("light", light)
+	if _arm != null:
+		var skin := _arm.material_override as ShaderMaterial
+		if skin != null:
+			skin.set_shader_parameter("light", light)
+
+func _world_light() -> Color:
+	if player != null and player.world != null and player.world.has_method("held_item_light"):
+		return player.world.held_item_light()
+	return Color.WHITE
 
 ## Only one of the hand and the tool exists on screen at a time. The fist keeps
 ## its closed grip pose for bare-handed punching.
@@ -119,14 +148,20 @@ func _show_tool(id: String) -> void:
 		_held.first_person = true
 		_held.material_override = _overlay_material()
 		_held.position = Vector3.ZERO
-		_held.rotation = TOOL_ROTATION
-		_held.scale = TOOL_SCALE
 		add_child(_held)
 	if _held != null:
+		var presentation: Dictionary = ITEM_PRESENTATION.get(id, {})
+		var resting: Vector3 = presentation.get("rotation", TOOL_ROTATION)
+		_tool_rest_basis = Basis.from_euler(resting)
+		_held.basis = _tool_rest_basis
+		var apparent: float = float(presentation.get("scale", TOOL_SCALE.x))
+		_held.scale = Vector3.ONE * apparent
 		_held.equip(id)
 
 func _rest_position() -> Vector3:
-	return TOOL_POSITION if _equipped != "" else BASE_POSITION
+	if _equipped == "":
+		return BASE_POSITION
+	return ITEM_PRESENTATION.get(_equipped, {}).get("position", TOOL_POSITION)
 
 func _aim_sleeve() -> void:
 	# The forearm reaches back to the same offscreen shoulder throughout the
@@ -168,6 +203,7 @@ func _swing_basis(arc: Vector2) -> Basis:
 func _process(delta: float) -> void:
 	if player == null:
 		return
+	_apply_world_light()
 	var tool: String = player.survival.inventory.equipped if player.survival_mode else ""
 	var shown := tool
 	if player.survival_mode:

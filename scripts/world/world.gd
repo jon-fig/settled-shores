@@ -36,6 +36,7 @@ var _environment_node: WorldEnvironment = null
 var _sun: DirectionalLight3D = null
 var _sky_disk: DirectionalLight3D
 var _plant_material: ShaderMaterial
+var _grass_material: ShaderMaterial
 ## The developer console can switch to a flat background independently of lighting.
 var _enhanced_visuals := true
 var _graphics_preset := GameSettings.DEFAULT_GRAPHICS
@@ -57,6 +58,10 @@ var last_sim_steps := 1
 ## Player-built harvestable cells. True means placed for free in creative.
 var placed_resources: Dictionary = {}
 var _sky_minute := -1
+## Terrain atlas tier preference, applied by `_apply_texture_tier()`.
+var _texture_quality := GraphicsConfig.TEXTURE_QUALITY_AUTO
+var _vegetation_quality := GameSettings.DEFAULT_VEGETATION_QUALITY
+var _grass_lod_focus := Vector2(INF, INF)
 
 ## Incremental render preparation. Geometry data is built on the main thread in
 ## bounded slices; no scene-tree or physics work leaves the main thread.
@@ -154,6 +159,7 @@ func _physics_process(delta: float) -> void:
 		step_water_rebuilds(water_rebuild_budget_ms)
 	if sim_speed == 1 and not _preparing and not simulation_paused:
 		step_water(delta)
+	_step_grass_lod()
 
 func step_water(delta: float) -> void:
 	if profiler.enabled:
@@ -328,7 +334,9 @@ func _ensure_environment() -> void:
 		_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		_material.vertex_color_use_as_albedo = true
 		_material.albedo_texture = Blocks.TERRAIN_ATLAS
-		_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+		# Trilinear sampling stabilizes the detailed atlas on oblique ground views.
+		# Nearest mip levels produced moving rows even with shadows disabled.
+		_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		_material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 		# Double-sided: internal faces are already culled by the mesher, and
 		# disabling back-face culling removes hairline sky slivers where a top
@@ -337,6 +345,7 @@ func _ensure_environment() -> void:
 		_plant_material = ShaderMaterial.new()
 		_plant_material.shader = preload("res://scripts/world/plant_breeze.gdshader")
 		_plant_material.set_shader_parameter("atlas", Vegetation.PLANTS)
+		_grass_material = GrassCover.create_material()
 		villager_material.vertex_color_use_as_albedo = true
 		villager_material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 		villager_material.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -362,10 +371,17 @@ func _ensure_environment() -> void:
 		_sun = DirectionalLight3D.new()
 		_sun.name = "Sun"
 		_sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
-		_sun.directional_shadow_split_1 = 0.42
-		_sun.directional_shadow_fade_start = 0.65
-		_sun.shadow_bias = 0.25
-		_sun.shadow_normal_bias = 1.8
+		_sun.directional_shadow_split_1 = 0.5
+		_sun.directional_shadow_fade_start = 0.7
+		# Round 4 carried a very large bias (0.25) and normal bias (1.8). They
+		# removed acne at the cost of every contact shadow: tree and terrain
+		# shadows were pushed off their casters and effectively invisible. Values
+		# this size only need to cover the 34-64 m directional range.
+		# Compatibility shadow maps show horizontal acne bands on bright vertical
+		# sand faces at the close camera distance. A modest increase removes the
+		# self-shadow pattern while retaining attached tree contact shadows.
+		_sun.shadow_bias = 0.06
+		_sun.shadow_normal_bias = 0.9
 		add_child(_sun)
 		# ProceduralSkyMaterial uses light energy for the disk. Keep the disk
 		# independent so dim twilight lighting cannot darken it below the sky.
@@ -374,7 +390,7 @@ func _ensure_environment() -> void:
 		_sky_disk.sky_mode = DirectionalLight3D.SKY_MODE_SKY_ONLY
 		_sky_disk.light_energy = 1.25
 		add_child(_sky_disk)
-		apply_graphics(_graphics_preset, _shadows_enabled, effect_preferences)
+		apply_graphics(_graphics_preset, _shadows_enabled, effect_preferences, _texture_quality, _vegetation_quality)
 		apply_fog_range()
 
 	_apply_visuals()
@@ -382,28 +398,68 @@ func _ensure_environment() -> void:
 var _cloud_texture: NoiseTexture2D
 var _ao := true
 var _ao_revision := 0
+## Current solar elevation in [-1, 1]; unshaded surfaces use it to stay
+## consistent with the lit terrain without sampling the sun again.
+var _sun_elevation := 0.0
 var effect_preferences := {}
 
-func apply_graphics(preset: String, shadows: bool, effects := {}) -> void:
+func apply_graphics(
+	preset: String,
+	shadows: bool,
+	effects := {},
+	texture_quality := "auto",
+	vegetation_quality := "auto"
+) -> void:
 	var previous_ao := _ao
-	_ao = preset != "low" and effects.get("ao", true)
+	var previous_grass := _effective_grass_quality()
+	var unlit := preset in ["minimum", "low"]
+	_ao = not unlit and effects.get("ao", true)
 	_graphics_preset = preset
 	effect_preferences = effects.duplicate()
 	_shadows_enabled = shadows
+	_vegetation_quality = vegetation_quality
+	_apply_texture_tier(texture_quality)
+	var next_grass := _effective_grass_quality()
+	if _grass_material != null:
+		_grass_material.set_shader_parameter("max_distance", GrassCover.visibility_distance(next_grass))
+	if previous_grass != next_grass and not _resident.is_empty():
+		_refresh_resident_grass()
 	if _sun == null:
 		return
 	if previous_ao != _ao:
 		_ao_revision += 1
 		_refresh_ao(_ao_revision)
-	var high := preset == "high"
-	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if high else DirectionalLight3D.SHADOW_ORTHOGONAL
-	_sun.directional_shadow_blend_splits = high
-	_sun.directional_shadow_max_distance = GraphicsConfig.SHADOW_DISTANCE_HIGH if high else GraphicsConfig.SHADOW_DISTANCE_MEDIUM
-	var shading := BaseMaterial3D.SHADING_MODE_UNSHADED if preset == "low" else BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	var split_shadows := preset in ["high", "ultra"]
+	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if split_shadows else DirectionalLight3D.SHADOW_ORTHOGONAL
+	_sun.directional_shadow_blend_splits = split_shadows
+	if preset == "ultra":
+		_sun.directional_shadow_max_distance = GraphicsConfig.SHADOW_DISTANCE_ULTRA
+	elif preset == "high":
+		_sun.directional_shadow_max_distance = GraphicsConfig.SHADOW_DISTANCE_HIGH
+	else:
+		_sun.directional_shadow_max_distance = GraphicsConfig.SHADOW_DISTANCE_MEDIUM
+	var shading := BaseMaterial3D.SHADING_MODE_UNSHADED if unlit else BaseMaterial3D.SHADING_MODE_PER_PIXEL
 	_material.shading_mode = shading
 	villager_material.shading_mode = shading
 	_sky_minute = -1
 	update_daylight()
+	_update_grass_lods(true)
+
+## Terrain texture resolution follows the stored preference, or the preset when
+## the preference is auto. A tier change rebuilds one shared atlas and refreshes
+## visible UVs; voxel data, collision and decorations are untouched.
+func _apply_texture_tier(texture_quality: String) -> void:
+	_texture_quality = texture_quality
+	var tier := GraphicsConfig.texture_tier(texture_quality, _graphics_preset)
+	if _material != null and Blocks.TEXTURE_TIER == tier:
+		return
+	if not Blocks.set_texture_tier(tier):
+		return
+	# Padding scales with the tile, so a tile covers the same fraction of the
+	# atlas at every tier and normalised UVs are tier-invariant. Only the one
+	# shared texture binding changes: no chunk mesh is rebuilt on a preset swap.
+	if _material != null:
+		_material.albedo_texture = Blocks.TERRAIN_ATLAS
 
 ## Refresh visible surfaces one chunk per frame. Physics shapes and decorations
 ## stay valid because changing AO only changes coplanar triangles and colors.
@@ -458,27 +514,39 @@ func update_daylight() -> void:
 	if bucket == _sky_minute or _environment_node == null:
 		return
 	_sky_minute = bucket
-	var angle := TAU * (bucket / 1440.0 - 0.25)
-	var elevation := sin(angle)
-	var light := smoothstep(-0.22, 0.45, elevation)
+	var phase := TAU * (bucket / 1440.0 - 0.25)
+	# Capped solar arc (see SUN_PEAK_ELEVATION_DEGREES). The lighting scalar and
+	# the light direction both come from this pitch, so the visible sun, the sky
+	# disk and the shaded faces never disagree about where the sun is.
+	var peak := deg_to_rad(GraphicsConfig.SUN_PEAK_ELEVATION_DEGREES)
+	var elevation := clampf(sin(phase), -1.0, 1.0) * sin(peak)
+	var pitch := asin(elevation)
+	_sun_elevation = elevation
+	var light := smoothstep(-0.20, 0.44, elevation)
 	var direct := smoothstep(0.0, 0.52, elevation)
 	var twilight := light * (1.0 - direct)
-	var lit := _graphics_preset != "low"
+	var lit := not (_graphics_preset in ["minimum", "low"])
 	var horizon := Color(0.14, 0.18, 0.31).lerp(Color(0.71, 0.83, 0.94), light)
 	var env := _environment_node.environment
 	env.background_color = horizon
 	if lit:
 		# Cool fill in shade, warm at twilight, and much weaker than the sun at
 		# midday so voxel faces keep their own light/dark structure.
-		env.ambient_light_color = Color("#7f8fae").lerp(Color("#d5dde5"), light).lerp(Color("#e0a884"), twilight * 0.55)
+		env.ambient_light_color = GraphicsConfig.AMBIENT_SHADE_COLOR.lerp(
+			GraphicsConfig.AMBIENT_DAY_COLOR, light
+		).lerp(GraphicsConfig.AMBIENT_TWILIGHT_COLOR, twilight * 0.55)
 		env.ambient_light_energy = lerpf(
 			GraphicsConfig.AMBIENT_NIGHT_ENERGY,
 			GraphicsConfig.AMBIENT_MIDDAY_ENERGY,
 			light
 		)
 	else:
-		env.ambient_light_color = Color(0.22, 0.26, 0.40).lerp(Color(0.55, 0.64, 0.76), light)
-		env.ambient_light_energy = lerpf(0.42, 0.72, light)
+		# Low keeps the flat single-pass look but still gets a moonlit floor,
+		# so night terrain silhouettes stay readable.
+		env.ambient_light_color = GraphicsConfig.AMBIENT_NIGHT_COLOR.lerp(
+			GraphicsConfig.AMBIENT_DAY_COLOR.darkened(0.10), light
+		)
+		env.ambient_light_energy = lerpf(0.46, 0.72, light)
 	if env.sky != null:
 		if lit:
 			var atmosphere := env.sky.sky_material as ShaderMaterial
@@ -501,7 +569,7 @@ func update_daylight() -> void:
 			atmosphere.set_shader_parameter("zenith", Color("#17233d").lerp(Color("#3f86c4"), light))
 			atmosphere.set_shader_parameter("cloud_cover", 0.38 if effect_preferences.get("clouds", true) else -1.0)
 			atmosphere.set_shader_parameter("daylight", light)
-			atmosphere.set_shader_parameter("sun_direction", Basis.from_euler(Vector3(-angle, deg_to_rad(38.0), 0.0)).z)
+			atmosphere.set_shader_parameter("sun_direction", Basis.from_euler(Vector3(-pitch, deg_to_rad(38.0), 0.0)).z)
 		else:
 			var sky := env.sky.sky_material as ProceduralSkyMaterial
 			if sky == null:
@@ -515,7 +583,11 @@ func update_daylight() -> void:
 			sky.sky_horizon_color = horizon
 			sky.ground_horizon_color = horizon
 	env.fog_enabled = lit and effect_preferences.get("fog", true)
-	var fog_density := GraphicsConfig.FOG_DENSITY_HIGH if _graphics_preset == "high" else GraphicsConfig.FOG_DENSITY_MEDIUM
+	var fog_density := GraphicsConfig.FOG_DENSITY_MEDIUM
+	if _graphics_preset == "high":
+		fog_density = GraphicsConfig.FOG_DENSITY_HIGH
+	elif _graphics_preset == "ultra":
+		fog_density = GraphicsConfig.FOG_DENSITY_ULTRA
 	env.fog_density = lerpf(GraphicsConfig.FOG_DENSITY_NIGHT, fog_density, light)
 	# Depth fog is what actually hides the edge of the rendered region, so it
 	# follows the selected draw distance instead of a fixed distance.
@@ -523,9 +595,9 @@ func update_daylight() -> void:
 	env.fog_depth_begin = DrawDistance.fog_start(draw_distance)
 	env.fog_depth_end = DrawDistance.fog_end(draw_distance)
 	env.fog_depth_curve = 1.0
-	env.fog_light_color = horizon.lerp(Color("#9bb9c6"), light * 0.35)
+	env.fog_light_color = horizon.lerp(GraphicsConfig.FOG_DAY_COLOR, light * 0.35)
 	env.fog_sky_affect = 0.0
-	_sky_disk.rotation = Vector3(-angle, deg_to_rad(38.0), 0.0)
+	_sky_disk.rotation = Vector3(-pitch, deg_to_rad(38.0), 0.0)
 	_sky_disk.visible = _enhanced_visuals and elevation > -0.04
 	_sky_disk.light_color = Color("#ffc382").lerp(Color("#fff2ce"), light)
 	_sun.rotation = _sky_disk.rotation
@@ -541,8 +613,31 @@ func update_daylight() -> void:
 	_sun.shadow_opacity = GraphicsConfig.SUN_SHADOW_OPACITY * smoothstep(0.10, 0.32, elevation)
 
 	_material.albedo_color = Color.WHITE if lit else Color(0.52, 0.56, 0.68).lerp(Color.WHITE, light)
+	# Sun and ambient contributions, shared by every unshaded surface below.
+	# Lit presets take the scene values; unlit presets (minimum/low) keep the
+	# original single-pass albedo modulation.
+	var sun_contrib := Color.BLACK
+	if lit and _sun.visible:
+		sun_contrib = _sun.light_color * (_sun.light_energy * maxf(elevation, 0.0))
+	var ambient_contrib: Color = env.ambient_light_color * env.ambient_light_energy if lit else _material.albedo_color
 	_plant_material.set_shader_parameter("wind_strength", GraphicsConfig.WIND_GRASS if lit and effect_preferences.get("wind", true) else 0.0)
-	_plant_material.set_shader_parameter("tint", Color("#65718a").lerp(Color.WHITE, light) if lit else Color.WHITE)
+	# Plants are vertical cards, so they read like a shaded terrain face: about
+	# two thirds of the direct term, never fully black at night.
+	_plant_material.set_shader_parameter("tint", (ambient_contrib + sun_contrib * 0.62).clamp(
+		Color(0.20, 0.22, 0.28), Color.WHITE))
+	if _grass_material != null:
+		var grass_wind := 0.0
+		if _graphics_preset != "minimum" and effect_preferences.get("wind", true):
+			grass_wind = GraphicsConfig.WIND_GRASS if lit else GraphicsConfig.WIND_GRASS * 0.65
+		_grass_material.set_shader_parameter("wind_strength", grass_wind)
+		_grass_material.set_shader_parameter("ambient_light", ambient_contrib)
+		_grass_material.set_shader_parameter("sun_light", sun_contrib)
+		# Local basis, not global: tests and generators create worlds outside the
+		# tree, where global transforms are unavailable. The sun has no parent
+		# transform, so its local basis is its world basis.
+		_grass_material.set_shader_parameter("sun_direction",
+			_sun.transform.basis.z.normalized() if _sun.visible else Vector3.UP)
+		_grass_material.set_shader_parameter("max_distance", GrassCover.visibility_distance(_effective_grass_quality()))
 	var water_fog := env.fog_light_color
 	for node: ChunkNode in chunk_nodes.values():
 		var material := node.water_instance.material_override as ShaderMaterial
@@ -556,6 +651,22 @@ func update_daylight() -> void:
 		_ocean_material.set_shader_parameter("horizon_color", water_fog.lerp(GraphicsConfig.OCEAN_HORIZON, 0.55))
 		_ocean_material.set_shader_parameter("animation", 1.0 if effect_preferences.get("water", true) else 0.0)
 		_ocean_material.set_shader_parameter("daylight", light)
+
+## Light multiplier for unshaded first-person props. The viewmodel shares the
+## world's ambient fill and most of the direct sun, so a tool is bright in
+## daylight, dimmer in shade, and readable but never glowing at night.
+func held_item_light() -> Color:
+	if _environment_node == null or _environment_node.environment == null or _material == null:
+		return Color.WHITE
+	if _graphics_preset in ["minimum", "low"]:
+		return _material.albedo_color
+	var environment := _environment_node.environment
+	var direct := Color.BLACK
+	if _sun != null and _sun.visible:
+		direct = _sun.light_color * (_sun.light_energy * maxf(_sun_elevation, 0.0) * GraphicsConfig.HELD_LIGHT_SUN)
+	var floor_value := GraphicsConfig.HELD_LIGHT_FLOOR
+	var fill: Color = environment.ambient_light_color * environment.ambient_light_energy + direct
+	return fill.clamp(Color(floor_value, floor_value, floor_value * 1.12), Color.WHITE)
 
 func spring_cell() -> Vector3i:
 	return Vector3i(chunks_x * CHUNK_SIZE / 2 + 4, WorldGenerator.SPAWN_LEVEL, chunks_z * CHUNK_SIZE / 2 - 4)
@@ -856,7 +967,7 @@ func tree_root(cell: Vector3i) -> Vector3i:
 func fell_tree(cell: Vector3i) -> bool:
 	var root := tree_root(cell)
 	var species := get_block(root)
-	if species not in [Blocks.NATURAL_OAK, Blocks.NATURAL_CONIFER, Blocks.NATURAL_PALM]:
+	if not Blocks.is_tree(species) or species == Blocks.NATURAL_TRUNK:
 		return false
 	var height := 1
 	while get_block(root + Vector3i.UP * height) == Blocks.NATURAL_TRUNK:
@@ -866,11 +977,11 @@ func fell_tree(cell: Vector3i) -> bool:
 		edits.append({"position": root + Vector3i.UP * offset, "block": Blocks.AIR})
 	if not set_blocks(edits):
 		return false
-	if is_inside_tree():
+	if is_inside_tree() and Blocks.is_solid(species):
 		var pivot := Node3D.new()
 		pivot.position = Vector3(root) + Vector3(0.5, 0.0, 0.5)
 		var visual := MeshInstance3D.new()
-		visual.mesh = Trees.mesh_for(species, clampi(height, 4, 8))
+		visual.mesh = Trees.mesh_for(species, clampi(height, 1 if species == Blocks.NATURAL_CACTUS else 4, 8), posmod(root.x * 5 + root.z * 11, 3))
 		pivot.add_child(visual)
 		add_child(pivot)
 		var direction := -1.0 if Vegetation._hash01(root.x, root.z, world_seed + 503) < 0.5 else 1.0
@@ -883,6 +994,7 @@ func fell_tree(cell: Vector3i) -> bool:
 func place_bed(cell: Vector3i, facing: int) -> bool:
 	if not beds.place(self, cell, facing):
 		return false
+	_refresh_bed_grass(cell, facing)
 	block_changed.emit(cell, Blocks.AIR)
 	block_changed.emit(cell + BedSites.DIRECTIONS[facing], Blocks.AIR)
 	return true
@@ -890,7 +1002,9 @@ func place_bed(cell: Vector3i, facing: int) -> bool:
 func remove_bed(cell: Vector3i) -> bool:
 	if not beds.entries.has(cell) or drops.size() >= DROP_LIMIT:
 		return false
+	var facing := int(beds.entries[cell].facing)
 	beds.remove(cell)
+	_refresh_bed_grass(cell, facing)
 	spawn_drop(cell, "bed")
 	return true
 
@@ -1115,7 +1229,7 @@ func _collapse_unsupported_trees(changed: Array[Dictionary], changed_positions: 
 	for change: Dictionary in changed:
 		var root := Vector3i(change.position) + Vector3i.UP
 		var species := get_block(root)
-		if species in [Blocks.NATURAL_OAK, Blocks.NATURAL_CONIFER, Blocks.NATURAL_PALM] and not Blocks.is_solid(get_block(root + Vector3i.DOWN)):
+		if Blocks.is_tree(species) and species != Blocks.NATURAL_TRUNK and not Blocks.is_solid(get_block(root + Vector3i.DOWN)):
 			roots[root] = true
 	for root: Vector3i in roots.keys():
 		var height := 1
@@ -1407,6 +1521,7 @@ func _rebuild_vegetation(chunk_pos: Vector2i) -> int:
 		return 0
 	var started_us := Time.get_ticks_usec()
 	node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos), _plant_material)
+	_apply_decorative_grass(chunk_pos, node)
 	var markers := Trees.scan(chunks, chunk_pos)
 	node.set_trees(Trees.build_chunk_from(markers), Trees.collision_faces_from(markers))
 	var elapsed_us := Time.get_ticks_usec() - started_us
@@ -1466,6 +1581,9 @@ func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false, build_wate
 		var veg_started := Time.get_ticks_usec()
 		node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos), _plant_material)
 		timings["vegetation_us"] = Time.get_ticks_usec() - veg_started
+	var grass_started := Time.get_ticks_usec()
+	_apply_decorative_grass(chunk_pos, node)
+	timings["vegetation_us"] = int(timings["vegetation_us"]) + (Time.get_ticks_usec() - grass_started)
 	chunk_rebuilt.emit(chunk_pos)
 	return timings
 
@@ -2085,7 +2203,10 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 		if not Items.whole(quantity, 1, Items.DEFINITIONS[row[3]].stack):
 			return "invalid ground item count"
 		var terrain: PackedByteArray = loaded.get(WorldConfig.world_to_chunk(location), PackedByteArray())
-		if terrain.is_empty() or terrain[WorldConfig.chunk_index(WorldConfig.local_from_world(location))] != Blocks.AIR:
+		var terrain_id := int(terrain[WorldConfig.chunk_index(WorldConfig.local_from_world(location))]) if not terrain.is_empty() else Blocks.AIR
+		# Ground items may share a cell with water: runtime flow explicitly keeps
+		# those pickups from damming the simulation. Solid terrain is still invalid.
+		if terrain.is_empty() or (terrain_id != Blocks.AIR and not Blocks.is_water(terrain_id)):
 			return "ground item intersects terrain"
 		saved_drops[location] = [row[3], int(quantity)]
 	var protected_cells := {}
@@ -2282,7 +2403,7 @@ func _step_async_terrain(budget_ms: float) -> int:
 	for pos: Vector2i in wanted:
 		if _terrain_collision_cache.has(pos):
 			var cached: Dictionary = _terrain_collision_cache[pos]
-			if terrain_jobs.matches(cached, _chunk_revisions) and cached.job.ao == _ao:
+			if terrain_jobs.matches(cached, _chunk_revisions) and cached.job.ao == _ao and cached.job.grass_quality == _effective_grass_quality() and cached.job.bed_revision == beds.revision:
 				cached["reuse_collision"] = true
 				terrain_jobs.ready[pos] = cached
 				terrain_jobs.pending.erase(pos)
@@ -2348,6 +2469,11 @@ func _step_async_terrain(budget_ms: float) -> int:
 				profiler.record("terrain_mesh_construct_assign", Time.get_ticks_usec() - mesh_started)
 			node.set_trees(Trees.build_chunk_from(markers), PackedVector3Array(), false)
 			node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, pos), _plant_material)
+			var grass_data: Dictionary = job.grass_data
+			if job.grass_quality != _effective_grass_quality() or job.bed_revision != beds.revision:
+				grass_data = GrassCover.build_chunk_data(chunks, pos, _effective_grass_quality(), biome_environment, beds.footprint)
+			node.set_decorative_grass(grass_data, _grass_material)
+			node.update_grass_lod(Vector2(stream_focus.x, stream_focus.z), GrassCover.visibility_distance(_effective_grass_quality()))
 			_resident[pos] = true
 			_stream_built += 1
 			node.visible = true
@@ -2375,7 +2501,10 @@ func _step_async_terrain(budget_ms: float) -> int:
 	var water_reservation := _water_jobs.size()
 	if not _water_queue.is_empty() and (terrain_jobs.limit > 1 or not _single_job_terrain_turn):
 		water_reservation = maxi(water_reservation, 1)
-	terrain_jobs.dispatch(chunks, _chunk_revisions, _ao, water_reservation)
+	terrain_jobs.dispatch(
+		chunks, _chunk_revisions, _ao, water_reservation,
+		_effective_grass_quality(), biome_environment, beds.footprint.duplicate(), beds.revision
+	)
 	if terrain_jobs.limit == 1 and terrain_jobs.active.size() > active_before:
 		_single_job_terrain_turn = false
 	if profiler.enabled:
@@ -2457,3 +2586,64 @@ func _has_distant_residents(radius: int) -> bool:
 		if _chunk_distance(coord, _focus_chunk()) > collision_radius and not _near_focus_point(coord, DrawDistance.GUARANTEE_CHUNKS + DrawDistance.RELEASE_MARGIN_CHUNKS):
 			return true
 	return false
+
+func _effective_grass_quality() -> String:
+	return GraphicsConfig.vegetation_quality(_vegetation_quality, _graphics_preset)
+
+func _apply_decorative_grass(chunk_pos: Vector2i, node: ChunkNode) -> void:
+	var quality := _effective_grass_quality()
+	if quality == GrassCover.QUALITY_OFF:
+		node.set_decorative_grass({}, _grass_material)
+		return
+	var data := GrassCover.build_chunk_data(chunks, chunk_pos, quality, biome_environment, beds.footprint)
+	node.set_decorative_grass(data, _grass_material)
+	node.update_grass_lod(Vector2(stream_focus.x, stream_focus.z), GrassCover.visibility_distance(quality))
+
+func _refresh_resident_grass() -> void:
+	var quality := _effective_grass_quality()
+	var max_dist := GrassCover.visibility_distance(quality)
+	var focus_xz := Vector2(stream_focus.x, stream_focus.z)
+	for pos: Vector2i in _resident.keys():
+		var node: ChunkNode = chunk_nodes.get(pos)
+		if node == null:
+			continue
+		if quality == GrassCover.QUALITY_OFF:
+			node.set_decorative_grass({}, _grass_material)
+		else:
+			node.set_decorative_grass(
+				GrassCover.build_chunk_data(chunks, pos, quality, biome_environment, beds.footprint),
+				_grass_material
+			)
+			node.update_grass_lod(focus_xz, max_dist)
+
+func _refresh_bed_grass(cell: Vector3i, facing: int) -> void:
+	var visited := {}
+	for part: Vector3i in [cell, cell + BedSites.DIRECTIONS[facing]]:
+		var cpos := WorldConfig.world_to_chunk(part)
+		if visited.has(cpos):
+			continue
+		visited[cpos] = true
+		if streaming_enabled and not _resident.has(cpos):
+			continue
+		var node: ChunkNode = chunk_nodes.get(cpos)
+		if node != null:
+			_apply_decorative_grass(cpos, node)
+
+func _step_grass_lod() -> void:
+	if _resident.is_empty():
+		return
+	var focus_xz := Vector2(stream_focus.x, stream_focus.z)
+	if not is_inf(_grass_lod_focus.x) and focus_xz.distance_squared_to(_grass_lod_focus) < 4.0:
+		return
+	_update_grass_lods(false)
+
+func _update_grass_lods(force := false) -> void:
+	var focus_xz := Vector2(stream_focus.x, stream_focus.z)
+	if not force and not is_inf(_grass_lod_focus.x) and focus_xz.distance_squared_to(_grass_lod_focus) < 0.01:
+		return
+	_grass_lod_focus = focus_xz
+	var max_dist := GrassCover.visibility_distance(_effective_grass_quality())
+	for pos: Vector2i in _resident.keys():
+		var node: ChunkNode = chunk_nodes.get(pos)
+		if node != null:
+			node.update_grass_lod(focus_xz, max_dist)

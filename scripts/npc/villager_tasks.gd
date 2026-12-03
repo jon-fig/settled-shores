@@ -383,7 +383,7 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 				return
 		_phase = "approaching"
 	var target_block := npc.world.get_block(_target)
-	var target_matches := (target_block == Blocks.WOOD or Blocks.is_tree(target_block)) if block == Blocks.WOOD else target_block == block
+	var target_matches := Items.yields_logs(target_block) if block == Blocks.WOOD else target_block == block
 	if not (Blocks.is_water(target_block) if block == Blocks.SPRING else target_matches):
 		_retry(npc, "Target unavailable.")
 		return

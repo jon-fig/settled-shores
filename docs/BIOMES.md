@@ -151,3 +151,20 @@ Safe Custom ranges and their rationale are documented in
 [development](DEVELOPMENT.md#custom-islands). The generator still accepts any
 0..1 value from a hand-edited save and clamps it, so a malformed file can never
 produce a world outside the tested envelope.
+
+## Local wetlands (version 13)
+
+New worlds use a local wetland cover around gently sloping freshwater banks.
+Temperate defaults to Occasional, Tropical to Common, and Arid and Highland to
+Off. Custom can override the base with Off, Occasional or Common. The control
+is disabled for ocean-only worlds and its selection is retained when inland
+water is restored.
+
+Low-frequency patches convert suitable ground to mud within three cells of
+freshwater above ocean level, at most one block above or below its surface.
+The spawn clearing and steep slopes are excluded. Wetland cover guides sparse
+willows and ground plants without replacing the climate map or carving water.
+The original Wetlands climate remains available in explicit biome palettes.
+
+Settings format 5 stores the resolved wetlands choice. Saves restore that
+choice through the normal world generation settings path.

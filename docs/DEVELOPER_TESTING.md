@@ -32,9 +32,53 @@ registered handlers; nothing evaluates GDScript, shell commands or user code.
 | `spectate_orbit YAW PITCH [DISTANCE]` | Aim the spectator camera without the mouse |
 | `screenshot [PATH]` | Save the rendered frame under `.godot/dev_screenshots` |
 | `dev_bridge [on\|off\|status]` | Control the localhost agent bridge |
+| `items [GROUP]` | List registered item identifiers, optionally by group |
+| `give ITEM_ID [QUANTITY]` | Add a registered item to the player inventory |
+| `give_all GROUP [QUANTITY]` | Add every item in a group, reporting what did not fit |
 
 Existing commands such as `npcs`, `npc_info`, `profile`, `water_stats` and
 `boats` are unchanged.
+
+### Item grants
+
+Item commands read the authoritative registry in `Items.DEFINITIONS`; there is no
+second item table in the console, so a newly registered definition is listable
+and grantable immediately. A **group** names one or more categories:
+
+| Group | Categories | Default `give_all` quantity |
+| --- | --- | ---: |
+| `tools` | `tool` | 1 |
+| `consumables` | `food`, `drink` | 8 |
+| `materials` | `material` | 16 |
+| `all` | every registered item | 1 |
+
+Every raw category (`seed`, `block`, `boat`, `bucket`, `container`, `furniture`,
+`station`) is also accepted as a group name.
+
+```
+items                     # every identifier with its category and stack limit
+items tools
+items consumables
+give stone_axe 1
+give food 20              # the berry stack id is `food`
+give_all tools            # one of each tool
+give_all materials 4
+give_all consumables      # eight of each
+```
+
+Quantities must be whole numbers from 1 to 2048. A grant is atomic: if the
+inventory cannot hold the whole amount, nothing is added and the command says so.
+`give_all` applies each item separately and reports exactly which items were
+added and which were refused (normally `Inventory is full.`). Items arrive
+through the same `Inventory.add` path as gameplay pickups, so stack limits,
+selected slots, notifications and UI updates behave identically.
+
+### Villager exchange
+
+Aim at a villager, press **E**, then choose **Trade items…** in the dialogue
+window. Select a slot, set the quantity, and use **Give →** or **← Request**.
+Esc closes the window. The exchange is described in
+[NPC system](NPC_SYSTEM.md#inventory-exchange); it needs no LLM provider.
 
 ### Actions
 

@@ -27,6 +27,11 @@ var resource_probes := 0
 var last_rejection := ""
 var _truncated := false
 var _probe_truncated := false
+## True once the square spiral has visited every column of the search area. The
+## surface pass is what actually decides whether a resource exists nearby; the
+## walkable-cell flood only finds approach positions, so its truncation must not
+## be reported as "no resource" once this scan is complete.
+var _surface_complete := false
 
 # Walk a square spiral so a nearby exposed resource gets an A* probe before
 # the standing-cell flood spends its budget exploring unrelated terrain.
@@ -52,7 +57,13 @@ func _surface_step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionar
 			if _matches(material, block) and not skip.has(cell) and not world.placed_resources.has(cell):
 				candidates += 1
 				resource_probes += 1
+				# Probe one approach per candidate, then keep scanning. Returning
+				# after the first blocked candidate abandoned the rest of the tick
+				# and could spend all eight probes on one unreachable resource.
+				var probed := false
 				for dir in _interaction_directions(block):
+					if probed:
+						break
 					var side := cell + Vector3i(dir.x, 0, dir.y)
 					for dy in [1, 0, -1, 2]:
 						var stand := side + Vector3i.UP * int(dy)
@@ -64,7 +75,8 @@ func _surface_step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionar
 							if route.ok:
 								return {"status": "found", "cell": cell, "stand": stand}
 							last_rejection = "Resource interaction position is unreachable."
-							return {}
+							probed = true
+							break
 			if material != Blocks.AIR and material != Blocks.LEAVES and not Blocks.is_decoration(material):
 				break
 	return {}
@@ -80,23 +92,41 @@ func step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionary:
 		var surface := _surface_step(world, block, skip)
 		if not surface.is_empty():
 			return surface
+	if _columns >= SURFACE_COLUMNS:
+		_surface_complete = true
 	for _i in range(CELLS_PER_TICK):
 		if _next >= _queue.size() or _next >= LIMIT:
 			if _columns < SURFACE_COLUMNS and _probes < MAX_PATH_PROBES:
 				return {"status": "searching"}
+			# A completed area scan with no candidate is a conclusive "not here",
+			# even when the walkable flood hit its cell limit: the flood only
+			# supplies approach positions, it does not prove anything about the
+			# existence of the resource.
 			var code := "RESOURCE_NOT_FOUND"
-			if _truncated or _probe_truncated or _probes >= MAX_PATH_PROBES:
+			var exhausted := false
+			if candidates == 0 and _surface_complete:
+				code = "RESOURCE_NOT_FOUND"
+			elif _probe_truncated or _probes >= MAX_PATH_PROBES or _truncated:
 				code = "SEARCH_BUDGET_EXHAUSTED"
+				exhausted = true
 			elif candidates > 0:
 				code = "RESOURCE_UNREACHABLE" if valid_stands else "NO_VALID_INTERACTION_POSITION"
+			var reason := "No matching resource in the search area (%s)." % code
+			if exhausted:
+				reason = "No reachable match before the search budget ran out (%s); the search area was not fully checked." % code
+			elif code == "RESOURCE_UNREACHABLE":
+				reason = "Matching resources were found, but no approach position had a route (%s)." % code
 			return {
 				"status": "failed", "code": code,
-				"reason": "No reachable resource in the search area (%s)." % code,
+				"reason": reason,
 				"search_origin": [ _origin.x, _origin.y, _origin.z ],
 				"resource": block, "cells": _next, "columns": _columns,
 				"candidates": candidates, "valid_stands": valid_stands,
 				"resource_probes": resource_probes, "path_probes": _probes,
-				"budget_exhausted": code == "SEARCH_BUDGET_EXHAUSTED",
+				"budget_exhausted": exhausted,
+				"area_complete": _surface_complete,
+				"walk_truncated": _truncated,
+				"path_truncated": _probe_truncated,
 				"last_rejection": last_rejection,
 			}
 		var stand := _queue[_next]
@@ -128,7 +158,9 @@ func diagnostics() -> Dictionary:
 		"search_origin": [_origin.x, _origin.y, _origin.z],
 		"candidates": candidates, "valid_stands": valid_stands,
 		"resource_probes": resource_probes, "path_probes": _probes,
-		"cells": _next, "columns": _columns, "budget_exhausted": _truncated or _probe_truncated or _probes >= MAX_PATH_PROBES,
+		"cells": _next, "columns": _columns,
+		"budget_exhausted": _probe_truncated or _probes >= MAX_PATH_PROBES or (_truncated and not _surface_complete),
+		"area_complete": _surface_complete,
 		"last_rejection": last_rejection,
 	}
 
@@ -141,7 +173,7 @@ func _matches(material: int, wanted: int) -> bool:
 	if wanted == Blocks.BERRY_BUSH:
 		return material in [Blocks.BERRY_BUSH, Blocks.BUSH]
 	if wanted == Blocks.WOOD:
-		return material == Blocks.WOOD or Blocks.is_tree(material)
+		return Items.yields_logs(material)
 	return Blocks.is_water(material) if wanted == Blocks.SPRING else material == wanted
 
 static func _interaction_directions(block: int) -> Array[Vector2i]:

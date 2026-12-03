@@ -69,9 +69,13 @@ func _transition(tf: TestFramework) -> void:
 
 	# Change the setting again while workers are mid-flight: the shrink must
 	# not let an in-flight result from the wider region resurrect a chunk.
-	for _step in range(20):
+	# Decorative grass is built on the worker with the terrain. Give the first
+	# widened-region result time to finish before checking residency progress.
+	for _step in range(120):
 		world.step_streaming(4.0)
 		world.step_water_rebuilds(3.0)
+		if world._resident.size() > low_visuals:
+			break
 		OS.delay_msec(1)
 	tf.check(world._resident.size() > low_visuals, "the wider region starts filling in")
 	world.set_draw_distance("low")

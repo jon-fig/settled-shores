@@ -75,7 +75,7 @@ func run(tf: TestFramework) -> void:
 	malformed.set_value("settings", "fps_limit", -3)
 	malformed.set_value("settings", "hud_visible", 1)
 	malformed.set_value("settings", "debug_overlay_visible", "no")
-	malformed.set_value("settings", "graphics_preset", "ultra")
+	malformed.set_value("settings", "graphics_preset", "extreme")
 	malformed.set_value("settings", "shadows_enabled", "no")
 	malformed.save(path)
 	var fallback := GameSettings.new(path, legacy)

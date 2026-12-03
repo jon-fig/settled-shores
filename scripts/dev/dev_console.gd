@@ -247,6 +247,9 @@ func _register_commands() -> void:
 	registry.register("visuals", "visuals on|off", "Toggle the procedural sky and sun disk", 1, 1, _cmd_visuals)
 	registry.register("save", "save", "Save the world", 0, 0, _cmd_save)
 	registry.register("load", "load", "Reload the saved world", 0, 0, _cmd_load)
+	registry.register("items", "items [tools|consumables|materials|CATEGORY|all]", "List registered item identifiers, optionally filtered by group", 0, 1, _cmd_items)
+	registry.register("give", "give ITEM_ID [QUANTITY]", "Add a registered item to the player inventory, e.g. give berries 20", 1, 2, _cmd_give)
+	registry.register("give_all", "give_all tools|consumables|materials|CATEGORY|all [QUANTITY]", "Add every item in a group; tools default to 1, consumables 8, materials 16", 1, 2, _cmd_give_all)
 	registry.register("clear", "clear", "Clear the console output", 0, 0, _cmd_clear)
 
 func _cmd_help(args: PackedStringArray) -> String:
@@ -865,6 +868,101 @@ func _cmd_load(_args: PackedStringArray) -> String:
 func _cmd_clear(_args: PackedStringArray) -> String:
 	clear_history()
 	return ""
+
+# ---------------------------------------------------------------------------
+# Item discovery and developer grants
+# ---------------------------------------------------------------------------
+
+## A single grant may not request an allocation larger than this. Stack limits
+## and inventory capacity still apply afterwards; this only rejects absurd input
+## before it reaches the inventory planner.
+const MAX_GIVE_QUANTITY := 2048
+
+func _cmd_items(args: PackedStringArray) -> String:
+	var group := "all" if args.is_empty() else String(args[0]).to_lower()
+	if not Items.is_known_group(group):
+		return "Error: unknown item group '%s'. Try: all, %s, %s." % [
+			group, _join_groups(), _join_categories(),
+		]
+	var ids := Items.ids_for_group(group)
+	var heading := "All items" if group == "all" else ("Items in '%s'" % group)
+	var lines: Array[String] = ["%s (%d):" % [heading, ids.size()]]
+	for id: String in ids:
+		var item: Dictionary = Items.DEFINITIONS[id]
+		lines.append("  %s — %s [%s] stack %d" % [
+			id, String(item.get("name", id)), String(item.get("category", "")), int(item.get("stack", 1)),
+		])
+	lines.append("Groups: all, %s, %s." % [_join_groups(), _join_categories()])
+	return "\n".join(lines)
+
+func _cmd_give(args: PackedStringArray) -> String:
+	var player := _player()
+	if player == null:
+		return NO_SESSION
+	var id := String(args[0])
+	if not Items.DEFINITIONS.has(id):
+		return "Error: unknown item '%s'. Type 'items' for the registered identifiers." % id
+	var quantity := 1
+	if args.size() > 1:
+		var parsed := _give_quantity(args[1])
+		if parsed.error != "":
+			return "Error: " + String(parsed.error)
+		quantity = int(parsed.value)
+	var bag: Inventory = player.survival.inventory
+	var error: String = bag.add(id, quantity)
+	if error != "":
+		return "Error: %s Nothing was added." % error
+	return "Gave %d × %s ('%s'). Inventory now holds %d." % [
+		quantity, Items.label(id), id, bag.count(id),
+	]
+
+func _cmd_give_all(args: PackedStringArray) -> String:
+	var player := _player()
+	if player == null:
+		return NO_SESSION
+	var group := String(args[0]).to_lower()
+	if not Items.is_known_group(group):
+		return "Error: unknown item group '%s'. Try: all, %s." % [group, _join_groups()]
+	var quantity := Items.default_bulk_quantity(group)
+	if args.size() > 1:
+		var parsed := _give_quantity(args[1])
+		if parsed.error != "":
+			return "Error: " + String(parsed.error)
+		quantity = int(parsed.value)
+	var bag: Inventory = player.survival.inventory
+	var added: Array[String] = []
+	var failed: Array[String] = []
+	for id: String in Items.ids_for_group(group):
+		var error: String = bag.add(id, quantity)
+		if error == "":
+			added.append("%s ×%d" % [id, quantity])
+		else:
+			failed.append("%s (%s)" % [id, error])
+	var lines: Array[String] = ["give_all %s ×%d: added %d, not added %d." % [
+		group, quantity, added.size(), failed.size(),
+	]]
+	if not added.is_empty():
+		lines.append("  Added: " + ", ".join(added))
+	if not failed.is_empty():
+		lines.append("  Not added: " + ", ".join(failed))
+	return "\n".join(lines)
+
+func _join_groups() -> String:
+	return ", ".join(PackedStringArray(Items.group_names()))
+
+func _join_categories() -> String:
+	return ", ".join(PackedStringArray(Items.categories()))
+
+## Shared quantity validation: whole numbers only, no negatives, no overflow and
+## an explicit upper bound so a mistyped value cannot request a huge allocation.
+func _give_quantity(text: String) -> Dictionary:
+	var stripped := text.strip_edges()
+	if not stripped.is_valid_int():
+		return {"error": "quantity must be a whole number between 1 and %d." % MAX_GIVE_QUANTITY}
+	var value := stripped.to_int()
+	if value < 1 or value > MAX_GIVE_QUANTITY:
+		return {"error": "quantity must be a whole number between 1 and %d." % MAX_GIVE_QUANTITY}
+	return {"error": "", "value": value}
 
 func _player() -> Node:
 	if main == null:

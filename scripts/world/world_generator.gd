@@ -58,13 +58,13 @@ const V9_NATURAL_VERSION := 9
 ## version 11 changes Arid palms and resource abundance without touching the
 ## marker scheme.
 const V10_NATURAL_VERSION := 10
-## Current default natural world. Version 11 adds the Arid palm-grove layout and
-## the Custom resource-abundance control. Every earlier natural version keeps
-## its original planting rules, so an existing v9 or v10 world regenerates the
-## same untouched chunks instead of silently acquiring the new palms.
-## [constant PROTOTYPE_VERSION] is kept as an alias so older callers and test
-## scripts keep referring to the natural path.
-const NATURAL_VERSION := 11
+const V11_NATURAL_VERSION := 11
+## Round 5 vegetation variety: dead trees, cacti, birch, willow, reeds, ferns
+## and denser shrubs. Gated so earlier saves keep their original markers.
+const V12_NATURAL_VERSION := 12
+## Version 13 adds local freshwater wetlands using saved settings.
+const V13_WETLAND_VERSION := 13
+const NATURAL_VERSION := 13
 const PROTOTYPE_VERSION := NATURAL_VERSION
 
 ## True for both finite-island versions. Round 4 markers are gated separately by
@@ -78,7 +78,10 @@ static func uses_round4_markers(version: int) -> bool:
 ## Round 7 vegetation balance: Arid islands use palm groves and Custom worlds
 ## can scale stone outcrops. Earlier versions keep their exact original layout.
 static func uses_round7_balance(version: int) -> bool:
-	return version >= NATURAL_VERSION
+	return version >= V11_NATURAL_VERSION
+
+static func uses_round5_vegetation(version: int) -> bool:
+	return version >= V12_NATURAL_VERSION
 const GenSettings = preload("res://scripts/world/generation_settings.gd")
 ## Natural-world sea level. Ocean fills every column at or below this height and
 ## every map edge keeps this many cells of open water.
@@ -223,12 +226,17 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	phase_us = now_us
 	if is_natural_version(version):
 		_apply_v8_surfaces(chunks, heights, biomes, land_weights, width, depth, world_seed, water_columns, v8_palette, v8)
+	var wetland_biomes := biomes.duplicate()
+	if version >= V13_WETLAND_VERSION:
+		_apply_wetland_banks(chunks, heights, wetland_biomes, land_weights, width, depth,
+			center_x, center_z, world_seed, v8, water_columns)
 	var tree_timing := {}
 	var round4 := uses_round4_markers(version)
+	var round5 := uses_round5_vegetation(version)
 	if is_natural_version(version):
 		tree_timing = _plant_trees_v8(
-			chunks, heights, biomes, width, depth, center_x, center_z,
-			world_seed, v8, water_columns, round4
+			chunks, heights, wetland_biomes, width, depth, center_x, center_z,
+			world_seed, v8, water_columns, round4, round5, version >= V13_WETLAND_VERSION
 		)
 		if round4:
 			var palms := _plant_palms_v8(
@@ -236,6 +244,17 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 				water_columns, uses_round7_balance(version)
 			)
 			tree_timing["planted"] = int(tree_timing["planted"]) + palms
+		if round5:
+			var cacti := _plant_cacti_v8(
+				chunks, heights, wetland_biomes, width, depth, center_x, center_z,
+				world_seed, water_columns, float(v8["vegetation"])
+			)
+			tree_timing["planted"] = int(tree_timing["planted"]) + cacti
+			var reeds := _plant_reeds_ferns_v8(
+				chunks, heights, wetland_biomes, width, depth, center_x, center_z,
+				world_seed, water_columns, float(v8["vegetation"])
+			)
+			tree_timing["planted"] = int(tree_timing["planted"]) + reeds
 	else:
 		tree_timing = _plant_trees(chunks, heights, width, depth, center_x, center_z, world_seed, version, biomes)
 	now_us = Time.get_ticks_usec()
@@ -246,8 +265,8 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	phase_us = now_us
 	if is_natural_version(version):
 		_scatter_v8_vegetation(
-			chunks, heights, biomes, width, depth, center_x, center_z,
-			world_seed, v8, water_columns, round4
+			chunks, heights, wetland_biomes, width, depth, center_x, center_z,
+			world_seed, v8, water_columns, round4, round5
 		)
 	elif version >= 3:
 		_scatter_vegetation(chunks, heights, width, depth, center_x, center_z, world_seed, water_columns)
@@ -1223,7 +1242,8 @@ static func _scatter_v8_vegetation(
 	world_seed: int,
 	settings: Dictionary,
 	water: Dictionary,
-	round4 := true
+	round4 := true,
+	round5 := false
 ) -> void:
 	var vegetation := clampf(float(settings["vegetation"]), 0.0, 1.0)
 	if vegetation <= 0.0:
@@ -1257,7 +1277,7 @@ static func _scatter_v8_vegetation(
 			match String(definition.id):
 				"temperate_forest": factor = 1.0
 				"wetlands": factor = 1.25
-				"desert": factor = 0.08
+				"desert": factor = 0.15 if round5 else 0.08
 				"snowy_highlands": factor = 0.28
 			var patch := clampf(0.5 + patch_noise.get_noise_2d(x, z) * 0.5, 0.0, 1.0)
 			# A separate low-frequency field leaves whole meadows empty instead
@@ -1282,9 +1302,9 @@ static func _scatter_v8_vegetation(
 						_set_block(chunks, x, y, z, Blocks.FLOWER_BLUE)
 				elif roll < density:
 					_set_block(chunks, x, y, z, Blocks.TALL_GRASS)
-			elif roll < density * 0.055 and patch > 0.62 and String(definition.id) == "temperate_forest":
+			elif roll < density * (0.09 if round5 else 0.055) and patch > (0.58 if round5 else 0.62) and (definition.id == "temperate_forest" or (round5 and definition.id == "plains")):
 				_set_block(chunks, x, y, z, Blocks.BERRY_BUSH)
-			elif roll < density * 0.11 and patch > 0.55:
+			elif roll < density * (0.15 if round5 else 0.11) and patch > (0.50 if round5 else 0.55):
 				_set_block(chunks, x, y, z, Blocks.DECOR_SHRUB)
 			elif roll < density * 0.18 and crop_noise.get_noise_2d(x, z) > 0.18:
 				var habitat := String(definition.id)
@@ -1329,7 +1349,9 @@ static func _plant_trees_v8(
 	world_seed: int,
 	settings: Dictionary,
 	water: Dictionary,
-	round4 := true
+	round4 := true,
+	round5 := false,
+	local_wetlands := false
 ) -> Dictionary:
 	var planted: Array[Vector2i] = []
 	var volumes: Array[AABB] = []
@@ -1380,7 +1402,21 @@ static func _plant_trees_v8(
 					trunk_height = maxi(3, trunk_height - 1)
 				if base_y + trunk_height + 5 >= WorldConfig.WORLD_HEIGHT:
 					continue
-				_place_tree(chunks, x, base_y, z, trunk_height, variant, round4)
+				var species_override := -1
+				if round5:
+					var species_roll := _hash01(x + 301, z + 409, world_seed + 709)
+					if String(definition.id) == "wetlands" and local_wetlands:
+						species_override = Blocks.NATURAL_WILLOW
+					elif String(definition.id) == "temperate_forest":
+						if species_roll < 0.12:
+							species_override = Blocks.NATURAL_BIRCH
+						elif species_roll < 0.20:
+							species_override = Blocks.NATURAL_WILLOW
+						elif species_roll < 0.26:
+							species_override = Blocks.NATURAL_DEAD_TREE
+					elif String(definition.id) == "snowy_highlands" and species_roll < 0.12:
+						species_override = Blocks.NATURAL_DEAD_TREE
+				_place_tree(chunks, x, base_y, z, trunk_height, variant, round4, species_override)
 				planted.append(cell)
 				volumes.append(_tree_volume(x, base_y, z, trunk_height))
 
@@ -1547,6 +1583,115 @@ static func _plant_arid_palms(
 ## A small three-palm stand near spawn so an Arid start always has harvestable
 ## wood. The site is the deterministic best of a fixed ring, never a random
 ## pick, and every palm still needs bare ground above the surface.
+## Local wetland cover leaves the climate map and freshwater volumes intact.
+static func _apply_wetland_banks(chunks: Dictionary, heights: PackedInt32Array,
+	cover: PackedByteArray, land: PackedFloat32Array, width: int, depth: int,
+	cx: float, cz: float, world_seed: int, settings: Dictionary, water: Dictionary) -> void:
+	var level := String(settings.get("wetlands", "off"))
+	if level == "off" or settings.get("water", "none") == "none":
+		return
+	var patches := _v8_noise(world_seed, 0x7e71, 0.085)
+	var threshold := 0.12 if level == "occasional" else -0.12
+	for z in range(3, depth - 3):
+		for x in range(3, width - 3):
+			var cell := Vector2i(x, z)
+			var index := z * width + x
+			var top := heights[index]
+			if water.has(cell) or land[index] < 0.35 or top <= V8_SEA_LEVEL:
+				continue
+			if Vector2(x - cx, z - cz).length() <= SPAWN_CLEAR_RADIUS + 2:
+				continue
+			if patches.get_noise_2d(x, z) < threshold or not _gentle_site(heights, width, depth, x, z):
+				continue
+			var near_freshwater := false
+			for dz in range(-3, 4):
+				for dx in range(-3, 4):
+					var neighbour := cell + Vector2i(dx, dz)
+					if water.has(neighbour) and int(water[neighbour]) > V8_SEA_LEVEL and absi(top - int(water[neighbour])) <= 1:
+						near_freshwater = true
+			if not near_freshwater:
+				continue
+			var ground := _get_block(chunks, x, top, z)
+			if ground not in [Blocks.GRASS, Blocks.SAND, Blocks.MUD]:
+				continue
+			cover[index] = _biome_index("wetlands")
+			_set_block(chunks, x, top, z, Blocks.MUD)
+
+static func _plant_cacti_v8(
+	chunks: Dictionary, heights: PackedInt32Array, biomes: PackedByteArray,
+	width: int, depth: int, center_x: float, center_z: float,
+	world_seed: int, water: Dictionary, vegetation: float
+) -> int:
+	if vegetation <= 0.0:
+		return 0
+	var placed := 0
+	for z in range(3, depth - 3):
+		for x in range(3, width - 3):
+			if Vector2(float(x) - center_x, float(z) - center_z).length() < SPAWN_CLEAR_RADIUS + 2.0:
+				continue
+			var cell := Vector2i(x, z)
+			if water.has(cell):
+				continue
+			var top := heights[z * width + x]
+			var ground := _get_block(chunks, x, top, z)
+			var is_desert := String(Climate.DEFINITIONS[biomes[z * width + x]].id) == "desert"
+			if not is_desert:
+				continue
+			if ground not in [Blocks.SAND, Blocks.GRASS]:
+				continue
+			if _get_block(chunks, x, top + 1, z) != Blocks.AIR:
+				continue
+			var chance := 0.035 * vegetation
+			if _hash01(x, z, world_seed + 1709) > chance:
+				continue
+			_place_cactus(chunks, x, top, z, world_seed)
+			placed += 1
+	return placed
+
+static func _place_cactus(chunks: Dictionary, x: int, top: int, z: int, world_seed: int) -> void:
+	var height := 1 + int(_hash01(x + 17, z + 23, world_seed + 1711) * 2.0)
+	_set_block(chunks, x, top + 1, z, Blocks.NATURAL_CACTUS)
+	for i in range(1, height):
+		_set_block(chunks, x, top + 1 + i, z, Blocks.NATURAL_TRUNK)
+
+static func _plant_reeds_ferns_v8(
+	chunks: Dictionary, heights: PackedInt32Array, biomes: PackedByteArray,
+	width: int, depth: int, center_x: float, center_z: float,
+	world_seed: int, water: Dictionary, vegetation: float
+) -> int:
+	if vegetation <= 0.0:
+		return 0
+	var placed := 0
+	for z in range(2, depth - 2):
+		for x in range(2, width - 2):
+			if Vector2(float(x) - center_x, float(z) - center_z).length() < SPAWN_CLEAR_RADIUS:
+				continue
+			var cell := Vector2i(x, z)
+			if water.has(cell):
+				continue
+			# Only place near water.
+			var near_water := false
+			for dir: Vector2i in DIRS_4:
+				if water.has(cell + dir) and absi(heights[z * width + x] - int(water[cell + dir])) <= 1:
+					near_water = true
+					break
+			if not near_water:
+				continue
+			var top := heights[z * width + x]
+			var ground := _get_block(chunks, x, top, z)
+			if ground not in [Blocks.GRASS, Blocks.MUD, Blocks.SAND]:
+				continue
+			if _get_block(chunks, x, top + 1, z) != Blocks.AIR:
+				continue
+			var roll := _hash01(x, z, world_seed + 1801)
+			if roll < 0.20 * vegetation:
+				_set_block(chunks, x, top + 1, z, Blocks.NATURAL_REED)
+				placed += 1
+			elif roll < 0.30 * vegetation and ground != Blocks.SAND and Climate.DEFINITIONS[biomes[z * width + x]].id in ["temperate_forest", "wetlands"]:
+				_set_block(chunks, x, top + 1, z, Blocks.NATURAL_FERN)
+				placed += 1
+	return placed
+
 static func _plant_arid_starter_grove(
 	chunks: Dictionary, heights: PackedInt32Array, width: int, depth: int,
 	center_x: float, center_z: float, world_seed: int,
@@ -2015,10 +2160,11 @@ static func _place_tree(
 	z: int,
 	trunk_height: int,
 	variant: int,
-	safe_branches := false
+	safe_branches := false,
+	species_override := -1
 ) -> void:
 	if safe_branches:
-		var species := Blocks.NATURAL_CONIFER if variant == TREE_TALL else Blocks.NATURAL_OAK
+		var species := species_override if species_override != -1 else (Blocks.NATURAL_CONIFER if variant == TREE_TALL else Blocks.NATURAL_OAK)
 		_set_block(chunks, x, base_y + 1, z, species)
 		for i in range(1, trunk_height):
 			_set_block(chunks, x, base_y + 1 + i, z, Blocks.NATURAL_TRUNK)

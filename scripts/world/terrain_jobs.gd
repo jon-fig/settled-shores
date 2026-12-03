@@ -24,8 +24,19 @@ func request(coord: Vector2i) -> void:
 		return
 	pending[coord] = true
 
-func dispatch(chunks: Dictionary, revisions: Dictionary, ao: bool, other_jobs: int) -> void:
+func dispatch(
+	chunks: Dictionary,
+	revisions: Dictionary,
+	ao: bool,
+	other_jobs: int,
+	grass_quality := GrassCover.QUALITY_OFF,
+	biome_env: Dictionary = {},
+	excluded_cells: Dictionary = {},
+	bed_revision := 0
+) -> void:
 	ChunkMesher.warm_up()
+	if grass_quality != GrassCover.QUALITY_OFF:
+		GrassCover.warm_up()
 	for coord: Vector2i in pending.keys():
 		if active.size() + ready.size() + other_jobs >= limit:
 			break
@@ -37,6 +48,10 @@ func dispatch(chunks: Dictionary, revisions: Dictionary, ao: bool, other_jobs: i
 		var job := ChunkMesher.Job.new()
 		job.coord = coord
 		job.ao = ao
+		job.grass_quality = grass_quality
+		job.biome_env = biome_env
+		job.excluded_cells = excluded_cells
+		job.bed_revision = bed_revision
 		var started := Time.get_ticks_usec()
 		job.chunks = ChunkMesher.snapshot(chunks, coord)
 		snapshot_us += Time.get_ticks_usec() - started

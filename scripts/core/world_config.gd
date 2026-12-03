@@ -30,6 +30,9 @@ const WORLD_PRESETS := {
 }
 const PRESET_ORDER := ["small", "medium", "large", "huge"]
 const DEFAULT_PRESET := "medium"
+## Save validation accepts historical custom grids up to the largest offered
+## preset. Keep this bound with the creation menu when presets change.
+const MAX_SAVED_CHUNKS_PER_AXIS := 32
 
 ## Sparse vegetation densities, as a chance per grass column.
 const TREE_CHANCE := 0.012

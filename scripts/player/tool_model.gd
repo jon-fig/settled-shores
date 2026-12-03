@@ -8,9 +8,8 @@ const CELLS := ["stone_pickaxe", "stone_axe", "food", "water", "empty_flask",
 	"coconut"]
 const CONSUMABLE_CELLS := {"food": true, "water": true, "empty_flask": true, "carrot": true, "potato": true, "tomato": true, "coconut": true}
 const PIXEL := 0.036
-## Grip used by the viewmodel. The hoe builds its blade against this basis so
-## the head points away from the player instead of broadside to the camera.
-const FIRST_PERSON_ROTATION := Vector3(-0.06, -0.78, 0.04)
+## Resting grip for first-person tools; the hoe uses its own angle in Viewmodel.
+const FIRST_PERSON_ROTATION := Vector3(-0.06, -0.68, 0.04)
 static var _icons: Dictionary = {}
 static var _meshes: Dictionary = {}
 static var _world_material: StandardMaterial3D
@@ -45,13 +44,11 @@ func equip(id: String) -> void:
 		mesh = null
 		return
 	var key := id
-	if first_person and id == "stone_hoe":
-		key = "stone_hoe/viewmodel"
 	if not _meshes.has(key):
 		if id in ["bucket_empty", "bucket_water"]:
 			_meshes[key] = _bucket(id == "bucket_water")
 		elif Items.is_equippable(id):
-			_meshes[key] = _stone_tool(id, Basis.from_euler(FIRST_PERSON_ROTATION) if key != id else Basis.IDENTITY)
+			_meshes[key] = _stone_tool(id)
 		else:
 			var sprite := icon(id).get_image()
 			sprite.resize(16, 16, Image.INTERPOLATE_LANCZOS)
@@ -59,25 +56,19 @@ func equip(id: String) -> void:
 	mesh = _meshes[key]
 
 ## Build in handle-local coordinates, then tilt around the existing hand grip.
-static func _stone_tool(id: String, view_basis := Basis.IDENTITY) -> ArrayMesh:
+static func _stone_tool(id: String) -> ArrayMesh:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var tilt := Basis(Vector3.BACK, 0.55)
-	_add_wrap(surface, tilt, 0.13, 0.48, 0.032, Color("#b57943"))
-	_add_wrap(surface, tilt, 0.31, 0.045, 0.047, Color("#80482e"))
-	_add_wrap(surface, tilt, 0.265, 0.027, 0.043, Color("#a36843"))
-	_add_wrap(surface, tilt, -0.06, 0.032, 0.039, Color("#865135"))
-	_add_wrap(surface, tilt, 0.375, 0.027, 0.067, Color("#8f5336"), 0.68)
-	_add_wrap(surface, tilt, -0.092, 0.024, 0.043, Color("#c79356"))
-	_add_wrap(surface, tilt, 0.29, 0.013, 0.049, Color("#c19669"), -0.16)
+	_add_wrap(surface, tilt, 0.13, 0.48, 0.032, Color("#806042"))
+	_add_wrap(surface, tilt, 0.31, 0.045, 0.047, Color("#59402e"))
+	_add_wrap(surface, tilt, 0.265, 0.027, 0.043, Color("#705039"))
+	_add_wrap(surface, tilt, -0.06, 0.032, 0.039, Color("#624732"))
+	_add_wrap(surface, tilt, 0.375, 0.027, 0.067, Color("#684a33"), 0.68)
+	_add_wrap(surface, tilt, -0.092, 0.024, 0.043, Color("#9d7750"))
+	_add_wrap(surface, tilt, 0.29, 0.013, 0.049, Color("#a48969"), -0.16)
 	if id == "stone_hoe":
-		# A hoe is a long handle with a flat blade. In the viewmodel the blade
-		# is laid out in camera space so it points ahead of the player; the
-		# villager version keeps the simpler handle-local head.
-		if view_basis == Basis.IDENTITY:
-			_hoe_blade(surface, tilt)
-		else:
-			_hoe_blade_forward(surface, tilt, view_basis)
+		_hoe_blade(surface, tilt)
 		return surface.commit()
 	var rim := PackedVector2Array([
 		Vector2(-0.24, -0.12), Vector2(-0.17, 0.012), Vector2(-0.06, 0.064),
@@ -101,8 +92,8 @@ static func _stone_tool(id: String, view_basis := Basis.IDENTITY) -> ArrayMesh:
 			var inner_b := b.lerp(ridge, 0.19)
 			inner_a.z += sign_z * 0.009
 			inner_b.z += sign_z * 0.009
-			var face := Color("#998b8b")
-			var edge := Color("#bbada4") if i%3 != 1 else Color("#ac9c97")
+			var face := Color("#807c7a")
+			var edge := Color("#a39d96") if i%3 != 1 else Color("#928d89")
 			if sign_z > 0:
 				FacetedMesh.triangle(surface, tilt*a, tilt*inner_b, tilt*b, edge)
 				FacetedMesh.triangle(surface, tilt*a, tilt*inner_a, tilt*inner_b, edge)
@@ -115,82 +106,26 @@ static func _stone_tool(id: String, view_basis := Basis.IDENTITY) -> ArrayMesh:
 
 ## Flat, wide blade across the handle: the silhouette that reads as a hoe.
 static func _hoe_blade(surface: SurfaceTool, tilt: Basis) -> void:
-	var face := Color("#9c9090")
-	var shadow := Color("#7d7378")
-	var edge := Color("#c8bab0")
+	var face := Color("#716d6d")
+	var shadow := Color("#555157")
+	var edge := Color("#9e9892")
+	# The socket sits on the shaft; a wider blade projects sideways and
+	# slopes down to a broad working edge, like the reference silhouette.
 	var front := [
-		Vector3(-0.07, 0.35, 0.024), Vector3(0.27, 0.35, 0.024),
-		Vector3(0.27, 0.46, 0.024), Vector3(-0.07, 0.46, 0.024),
+		Vector3(-0.055, 0.39, 0.035), Vector3(0.245, 0.325, 0.035),
+		Vector3(0.225, 0.425, 0.035), Vector3(-0.055, 0.475, 0.035),
 	]
 	var back := [
-		Vector3(-0.07, 0.35, -0.024), Vector3(0.27, 0.35, -0.024),
-		Vector3(0.27, 0.46, -0.024), Vector3(-0.07, 0.46, -0.024),
+		Vector3(-0.055, 0.39, -0.035), Vector3(0.245, 0.325, -0.035),
+		Vector3(0.225, 0.425, -0.035), Vector3(-0.055, 0.475, -0.035),
 	]
 	for i in range(4):
 		var next := (i + 1) % 4
-		FacetedMesh.triangle(surface, tilt * front[i], tilt * front[next], tilt * back[i], edge)
+		FacetedMesh.triangle(surface, tilt * front[i], tilt * front[next], tilt * back[i], edge if i == 1 else shadow)
 		FacetedMesh.triangle(surface, tilt * front[next], tilt * back[next], tilt * back[i], shadow)
 	for triangle: Array in [[0, 1, 2], [0, 2, 3]]:
-		FacetedMesh.triangle(surface, tilt * front[triangle[0]], tilt * front[triangle[1]], tilt * front[triangle[2]], face)
+		FacetedMesh.triangle(surface, tilt * front[triangle[0]], tilt * front[triangle[1]], tilt * front[triangle[2]], face if triangle[1] == 1 else face.lightened(0.08))
 		FacetedMesh.triangle(surface, tilt * back[triangle[2]], tilt * back[triangle[1]], tilt * back[triangle[0]], face)
-
-## Viewmodel hoe: a faceted plate seated on the end of the shaft. Directions are
-## authored in camera space and converted back to the handle frame, so the blade
-## tips toward the player instead of hiding edge-on or drifting away from the
-## grip. A short socket keeps the plate visually part of the tool.
-static func _hoe_blade_forward(surface: SurfaceTool, tilt: Basis, view: Basis) -> void:
-	var to_author := (view * tilt).inverse()
-	var ahead := to_author * Vector3.FORWARD
-	var up := to_author * Vector3.UP
-	var side := to_author * Vector3.RIGHT
-	var neck := Vector3(0.0, 0.42, 0.0)
-	var root := neck + ahead * 0.035
-	# Rise up and slightly away: the plate stays compact while its steep face
-	# still catches the eye instead of collapsing to a foreshortened line.
-	var rise := (up * 0.75 + ahead * 0.66).normalized()
-	var normal := side.cross(rise).normalized()
-	var thick := normal * 0.012
-	var near_half := 0.045
-	var far_half := 0.100
-	var depth := 0.16
-	var p0 := root - side * near_half
-	var p1 := root + side * near_half
-	var p2 := root + side * far_half + rise * depth
-	var p3 := root - side * far_half + rise * depth
-	var top := [p0 + thick, p1 + thick, p2 + thick, p3 + thick]
-	var bottom := [p0 - thick, p1 - thick, p2 - thick, p3 - thick]
-	var face := Color("#8c807f")
-	var light := Color("#a89b96")
-	var shadow := Color("#655e64")
-	var edge := Color("#b9aca2")
-	# Face and back of the plate.
-	FacetedMesh.triangle(surface, tilt * top[0], tilt * top[1], tilt * top[2], light)
-	FacetedMesh.triangle(surface, tilt * top[0], tilt * top[2], tilt * top[3], light)
-	FacetedMesh.triangle(surface, tilt * bottom[2], tilt * bottom[1], tilt * bottom[0], shadow)
-	FacetedMesh.triangle(surface, tilt * bottom[3], tilt * bottom[2], tilt * bottom[0], face)
-	# A bright bevel on the working edge and a dark collar where it meets the neck.
-	var bevel := [
-		top[2] - rise * 0.030, top[3] - rise * 0.030,
-		bottom[2] + rise * 0.006, bottom[3] + rise * 0.006,
-	]
-	FacetedMesh.triangle(surface, tilt * bevel[0], tilt * top[2], tilt * bevel[1], edge)
-	FacetedMesh.triangle(surface, tilt * top[2], tilt * top[3], tilt * bevel[1], edge)
-	FacetedMesh.triangle(surface, tilt * bevel[2], tilt * bottom[3], tilt * bottom[2], shadow)
-	FacetedMesh.triangle(surface, tilt * bevel[2], tilt * bevel[3], tilt * bottom[3], shadow)
-	for i in range(4):
-		var j := (i + 1) % 4
-		FacetedMesh.triangle(surface, tilt * top[i], tilt * bottom[i], tilt * top[j], face)
-		FacetedMesh.triangle(surface, tilt * top[j], tilt * bottom[i], tilt * bottom[j], face)
-	# Socket: a tapered collar joining the plate root to the wooden shaft.
-	var collar := [
-		neck - side * 0.045 - up * 0.045, neck + side * 0.045 - up * 0.045,
-		neck + side * 0.045 + up * 0.045, neck - side * 0.045 + up * 0.045,
-	]
-	var socket := [p0 - up * 0.038, p1 - up * 0.038, p1 + up * 0.038, p0 + up * 0.038]
-	for i in range(4):
-		var j := (i + 1) % 4
-		FacetedMesh.triangle(surface, tilt * collar[i], tilt * socket[i], tilt * collar[j], Color("#7c6c68"))
-		FacetedMesh.triangle(surface, tilt * collar[j], tilt * socket[i], tilt * socket[j], Color("#998b86"))
 
 static func _add_wrap(surface: SurfaceTool, tilt: Basis, y: float, height: float, radius: float, color: Color, angle := 0.0) -> void:
 	var ring := CylinderMesh.new()
@@ -239,11 +174,11 @@ static func _bucket(filled: bool) -> ArrayMesh:
 	s.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rim := Vector3(-0.10, 0.12, 0)
 	var base := rim - Vector3.UP * 0.235
-	var wood := Color("#ac784a")
+	var wood := Color("#806044")
 	var iron := Color("#817976")
 	FacetedMesh.ring(s, base, rim, 0.13, 0.165, wood, 10)
 	FacetedMesh.ring(s, base, base, 0, 0.13, wood.darkened(0.2), 10)
-	FacetedMesh.ring(s, rim, rim, 0.165, 0.143, Color("#c69761"), 10)
+	FacetedMesh.ring(s, rim, rim, 0.165, 0.143, Color("#9c7953"), 10)
 	FacetedMesh.ring(s, rim, base + Vector3.UP*0.016, 0.143, 0.114, wood.darkened(0.35), 10)
 	FacetedMesh.ring(s, base + Vector3.UP*0.016, base + Vector3.UP*0.016, 0.114, 0, wood.darkened(0.4), 10)
 	for h: float in [0.04, 0.183]:
@@ -255,9 +190,9 @@ static func _bucket(filled: bool) -> ArrayMesh:
 		var grip := rim + Vector3(side*0.054, 0.164, 0)
 		FacetedMesh.ring(s, lug, shoulder, 0.014, 0.014, iron, 6)
 		FacetedMesh.ring(s, shoulder, grip, 0.014, 0.016, iron, 6)
-	FacetedMesh.fruit(s, rim + Vector3.UP*0.165, 0.055, 0.033, Color("#805738"))
+	FacetedMesh.fruit(s, rim + Vector3.UP*0.165, 0.055, 0.033, Color("#624934"))
 	if filled:
 		var level := rim - Vector3.UP * 0.025
-		FacetedMesh.ring(s, level, level, 0.141, 0, Color("#488fa3"), 10)
-		FacetedMesh.triangle(s, level+Vector3(-0.096,0.002,0.042), level+Vector3(-0.015,0.002,0.025), level+Vector3(-0.074,0.002,0.055), Color("#9ccbc5"))
+		FacetedMesh.ring(s, level, level, 0.141, 0, Color("#397d80"), 10)
+		FacetedMesh.triangle(s, level+Vector3(-0.096,0.002,0.042), level+Vector3(-0.015,0.002,0.025), level+Vector3(-0.074,0.002,0.055), Color("#9bbeb2"))
 	return s.commit()

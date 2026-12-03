@@ -7,10 +7,12 @@ extends RefCounted
 
 const GenSettings = preload("res://scripts/world/generation_settings.gd")
 
-const TREE_IDS := [Blocks.NATURAL_OAK, Blocks.NATURAL_CONIFER, Blocks.NATURAL_PALM]
-const TREE_MARKER_IDS := [
-	Blocks.NATURAL_OAK, Blocks.NATURAL_CONIFER, Blocks.NATURAL_PALM, Blocks.NATURAL_TRUNK,
+const SOLID_ROOT_IDS := [
+	Blocks.NATURAL_OAK, Blocks.NATURAL_CONIFER, Blocks.NATURAL_PALM,
+	Blocks.NATURAL_BIRCH, Blocks.NATURAL_WILLOW, Blocks.NATURAL_DEAD_TREE, Blocks.NATURAL_CACTUS,
 ]
+const TREE_IDS := SOLID_ROOT_IDS + [Blocks.NATURAL_REED, Blocks.NATURAL_FERN]
+const TREE_MARKER_IDS := SOLID_ROOT_IDS + [Blocks.NATURAL_TRUNK]
 
 func run(tf: TestFramework) -> void:
 	_streamed_water_is_worker_built(tf)
@@ -217,7 +219,7 @@ func _tree_harvest_survives_residency(tf: TestFramework) -> void:
 	var world := _world()
 	var pos := Vector2i(-1, -1)
 	for chunk_pos: Vector2i in world.chunks.keys():
-		if _count_ids(world.chunks[chunk_pos], TREE_IDS) > 0:
+		if _count_ids(world.chunks[chunk_pos], SOLID_ROOT_IDS) > 0:
 			pos = chunk_pos
 			break
 	tf.check(pos.x >= 0, "the world has a natural tree")
@@ -229,7 +231,7 @@ func _tree_harvest_survives_residency(tf: TestFramework) -> void:
 		for z in range(WorldConfig.CHUNK_SIZE):
 			for x in range(WorldConfig.CHUNK_SIZE):
 				var cell := WorldConfig.chunk_origin(pos) + Vector3i(x, y, z)
-				if world.get_block(cell) in TREE_IDS:
+				if world.get_block(cell) in SOLID_ROOT_IDS:
 					root = cell
 					break
 			if root.x >= 0:

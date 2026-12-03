@@ -14,7 +14,8 @@ extends RefCounted
 ## fields for the Custom island mode. Version 3 settings (every save written
 ## before Round 7) are still accepted and normalise to the same values, so an
 ## existing world regenerates byte-identically.
-const FORMAT_VERSION := 4
+## Version 5 stores the local wetland cover choice.
+const FORMAT_VERSION := 5
 const MIN_FORMAT_VERSION := 3
 
 ## The base environments a Custom island can start from. Each is an immutable
@@ -66,6 +67,8 @@ const BIOME_LABELS := {
 	"desert": "Desert",
 	"snowy_highlands": "Snowy highlands",
 }
+const WETLAND_LEVELS := ["off", "occasional", "common"]
+
 const WATER_FEATURES := ["none", "river", "lake", "mixed"]
 const WATER_LABELS := {
 	"none": "None (ocean only)",
@@ -87,12 +90,14 @@ const DEFAULTS := {
 	# pre-Round-7 save produces exactly the original resource scatter.
 	"resources": 0.5,
 	"custom_base": "",
+	"wetlands": "occasional",
 }
 
 ## Coherent island types shown by the normal creation menu. The individual
 ## values stay serializable for developer tooling and future advanced controls.
 const PRESETS := {
 	"temperate": {
+		"wetlands": "occasional",
 		"label": "Temperate — Default",
 		"allowed_biomes": [],
 		"land_coverage": 0.62,
@@ -103,6 +108,7 @@ const PRESETS := {
 		"water": "river",
 	},
 	"highland": {
+		"wetlands": "off",
 		"label": "Highland",
 		"allowed_biomes": ["plains", "temperate_forest", "snowy_highlands"],
 		"land_coverage": 0.66,
@@ -113,6 +119,7 @@ const PRESETS := {
 		"water": "mixed",
 	},
 	"tropical": {
+		"wetlands": "common",
 		"label": "Tropical",
 		"allowed_biomes": ["plains", "temperate_forest"],
 		"land_coverage": 0.68,
@@ -123,6 +130,7 @@ const PRESETS := {
 		"water": "mixed",
 	},
 	"arid": {
+		"wetlands": "off",
 		"label": "Arid",
 		"allowed_biomes": ["desert"],
 		"land_coverage": 0.68,
@@ -153,6 +161,10 @@ static func normalized(raw: Variant) -> Dictionary:
 	if typeof(raw) != TYPE_DICTIONARY:
 		return result
 	var source: Dictionary = raw
+	if int(source.get("format_version", FORMAT_VERSION)) < 5:
+		result["wetlands"] = "off"
+	if source.get("wetlands", "") in WETLAND_LEVELS:
+		result["wetlands"] = source["wetlands"]
 	if source.has("allowed_biomes"):
 		result["allowed_biomes"] = _normalize_biomes(source["allowed_biomes"])
 	for key: String in ["land_coverage", "relief", "mountains", "forest", "vegetation", "resources"]:
@@ -200,6 +212,8 @@ static func validate(raw: Variant) -> String:
 	var source: Dictionary = raw
 	if not Items.whole(source.get("format_version", -1), MIN_FORMAT_VERSION, FORMAT_VERSION):
 		return "generation settings come from an incompatible terrain version"
+	if int(source["format_version"]) >= 5 and source.get("wetlands", "") not in WETLAND_LEVELS:
+		return "generation settings have an invalid wetlands level"
 	var allowed: Variant = source.get("allowed_biomes", [])
 	if not allowed is Array or (allowed as Array).size() > BIOME_IDS.size():
 		return "generation settings have an invalid biome list"

@@ -4,10 +4,10 @@ extends SceneTree
 ##   godot --path . --resolution 1280x720 --windowed \
 ##     --script res://tests/tool_view_capture.gd -- [label]
 ##
-## Writes `res://.godot/tool_view/<label>.png`. The scene uses the real menu and
+## Writes `res://.godot/round4_visual/<label>.png`. The scene uses the real menu and
 ## a real equipped item, so the captured mesh is the same one players see.
 
-const OUTPUT_DIR := "res://.godot/tool_view"
+const OUTPUT_DIR := "res://.godot/round4_visual"
 
 func _initialize() -> void:
 	call_deferred("_capture")
@@ -21,6 +21,8 @@ func _capture() -> void:
 	var args := OS.get_cmdline_user_args()
 	if not args.is_empty():
 		label = String(args[0])
+	var item := String(args[1]) if args.size() > 1 else "stone_hoe"
+	var pose := String(args[2]) if args.size() > 2 else "idle"
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUTPUT_DIR))
 	var main = load("res://scenes/main.tscn").instantiate()
 	main.save_path = "user://saves/tool_view_capture.json"
@@ -37,7 +39,7 @@ func _capture() -> void:
 	await process_frame
 	main.menu._on_new_world()
 	var waited := 0
-	while (main.world == null or main.world.is_preparing() or main.player == null) and waited < 900:
+	while (main.world == null or main.world.is_preparing() or main.player == null or not main.player.controls_active) and waited < 900:
 		await process_frame
 		waited += 1
 	if main.player == null:
@@ -45,13 +47,26 @@ func _capture() -> void:
 		quit(1)
 		return
 	var bag = main.player.survival.inventory
-	bag.add("stone_hoe", 1)
+	bag.add(item, 1)
 	for index in range(bag.capacity):
-		if bag.slot_at(index).get("item", "") == "stone_hoe":
+		if bag.slot_at(index).get("item", "") == item:
 			bag.select_hotbar(index)
 			break
+	if main.npc_manager != null:
+		for npc in main.npc_manager.npcs:
+			npc.visible = false
+	if pose == "night":
+		main.world.clock.set_time(22, 0)
+		main.world.update_daylight()
+	elif pose == "crouch":
+		main.player.crouched = true
+		main.player.set_body_height(Player.CROUCH_HEIGHT)
 	for _settle in range(30):
 		await process_frame
+	if pose == "swing":
+		main.player.viewmodel.play_swing()
+		for _frame in range(3):
+			await process_frame
 	await RenderingServer.frame_post_draw
 	var image: Image = root.get_texture().get_image()
 	var path := "%s/%s.png" % [OUTPUT_DIR, label]

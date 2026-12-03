@@ -15,6 +15,8 @@ var _status: Label
 var _display: OptionButton
 var _internal_resolution: OptionButton
 var _graphics: OptionButton
+var _texture_quality: OptionButton
+var _vegetation_quality: OptionButton
 var _draw_distance: OptionButton
 var _shadows: CheckButton
 var _effect_buttons := {}
@@ -81,6 +83,35 @@ func _ready() -> void:
 	for preset: String in GameSettings.GRAPHICS_PRESETS:
 		_graphics.add_item("Medium (Recommended)" if preset == "medium" else preset.capitalize())
 	_row(_preferences, "Graphics preset", _graphics)
+	_texture_quality = OptionButton.new()
+	var tex_labels := {
+		"auto": "Auto (Follow preset)",
+		"legacy": "Legacy (16 px)",
+		"standard": "Standard (64 px)",
+		"high": "High (128 px)",
+		"ultra": "Ultra (256 px)",
+	}
+	for tkey: String in GameSettings.TEXTURE_QUALITIES:
+		_texture_quality.add_item(String(tex_labels.get(tkey, tkey.capitalize())))
+		_texture_quality.set_item_metadata(_texture_quality.item_count - 1, tkey)
+	_row(_preferences, "Texture quality", _texture_quality)
+	_texture_quality.item_selected.connect(func(index: int) -> void:
+		preference_changed.emit("texture_quality", _texture_quality.get_item_metadata(index)))
+	_vegetation_quality = OptionButton.new()
+	var veg_labels := {
+		"auto": "Auto (Follow preset)",
+		"off": "Off",
+		"low": "Low",
+		"medium": "Medium",
+		"high": "High",
+		"ultra": "Ultra",
+	}
+	for vkey: String in GameSettings.VEGETATION_QUALITIES:
+		_vegetation_quality.add_item(String(veg_labels.get(vkey, vkey.capitalize())))
+		_vegetation_quality.set_item_metadata(_vegetation_quality.item_count - 1, vkey)
+	_row(_preferences, "Grass detail", _vegetation_quality)
+	_vegetation_quality.item_selected.connect(func(index: int) -> void:
+		preference_changed.emit("vegetation_quality", _vegetation_quality.get_item_metadata(index)))
 	_draw_distance = OptionButton.new()
 	for key: String in DrawDistance.ORDER:
 		_draw_distance.add_item(DrawDistance.label(key))
@@ -92,11 +123,12 @@ func _ready() -> void:
 	_shadows = _toggle(_preferences, "Directional shadows", "shadows_enabled")
 	for key: String in GameSettings.EFFECTS:
 		_effect_buttons[key] = _toggle(_preferences, GameSettings.EFFECTS[key], key)
-	_shadows.tooltip_text = "Available on Medium and High."
+	_shadows.tooltip_text = "Available on Medium, High and Ultra."
 	_graphics.item_selected.connect(func(index: int) -> void:
+		var unlit: bool = GameSettings.GRAPHICS_PRESETS[index] in ["minimum", "low"]
 		for button: CheckButton in _effect_buttons.values():
-			button.disabled = GameSettings.GRAPHICS_PRESETS[index] == "low"
-		_shadows.disabled = GameSettings.GRAPHICS_PRESETS[index] == "low"
+			button.disabled = unlit
+		_shadows.disabled = unlit
 		preference_changed.emit("graphics_preset", GameSettings.GRAPHICS_PRESETS[index]))
 	_vsync = _toggle(_preferences, "V-Sync", "vsync")
 	_fps = SpinBox.new()
@@ -181,12 +213,15 @@ func _build_ai_page(column: VBoxContainer) -> void:
 func open(settings: GameSettings, ai := {}) -> void:
 	_display.select(DisplaySettings.MODES.keys().find(settings.display_mode))
 	_internal_resolution.select(maxi(0, DisplaySettings.INTERNAL_RESOLUTION_ORDER.find(settings.internal_resolution)))
-	_graphics.select(GameSettings.GRAPHICS_PRESETS.find(settings.graphics_preset))
+	_graphics.select(maxi(0, GameSettings.GRAPHICS_PRESETS.find(settings.graphics_preset)))
+	_texture_quality.select(maxi(0, GameSettings.TEXTURE_QUALITIES.find(settings.texture_quality)))
+	_vegetation_quality.select(maxi(0, GameSettings.VEGETATION_QUALITIES.find(settings.vegetation_quality)))
 	_draw_distance.select(maxi(0, DrawDistance.ORDER.find(settings.draw_distance)))
-	_shadows.disabled = settings.graphics_preset == "low"
+	var unlit := settings.graphics_preset in ["minimum", "low"]
+	_shadows.disabled = unlit
 	_shadows.set_pressed_no_signal(settings.shadows_enabled)
 	for key: String in _effect_buttons:
-		_effect_buttons[key].disabled = settings.graphics_preset == "low"
+		_effect_buttons[key].disabled = unlit
 		_effect_buttons[key].set_pressed_no_signal(settings.effects.get(key, true))
 	_vsync.set_pressed_no_signal(settings.vsync_enabled)
 	_fps.set_value_no_signal(settings.fps_limit)

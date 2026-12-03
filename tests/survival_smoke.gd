@@ -157,6 +157,13 @@ func _canopy() -> void:
 	await _frames(15)
 	tf.check(is_equal_approx(player.get_body_size().y, Player.CROUCH_HEIGHT), "Ctrl resizes the real collision shape")
 	tf.check(absf(player.get_body_aabb().position.y - player.position.y) < 0.001, "shrinking keeps the feet anchored")
+	var crouch_min_y := player.global_position.y
+	var crouch_max_y := crouch_min_y
+	for _frame in range(24):
+		await tree.physics_frame
+		crouch_min_y = minf(crouch_min_y, player.global_position.y)
+		crouch_max_y = maxf(crouch_max_y, player.global_position.y)
+	tf.check(crouch_max_y - crouch_min_y < 0.002 and player.is_on_floor(), "stationary crouch stays grounded without vertical oscillation")
 	Input.action_press("move_right")
 	Input.action_press("sprint")
 	Input.action_press("jump")
@@ -179,6 +186,13 @@ func _canopy() -> void:
 	await _frames(12)
 	tf.check(not player.crouched and is_equal_approx(player.get_body_size().y, 1.7), "exit from edited canopy restores standing clearance")
 	tf.check(is_equal_approx(player.camera.position.y, Player.EYE_HEIGHT), "standing camera returns to eye height")
+	var standing_y := player.global_position.y
+	for _cycle in range(3):
+		Input.action_press("crouch")
+		await _frames(15)
+		Input.action_release("crouch")
+		await _frames(15)
+	tf.check(absf(player.global_position.y - standing_y) < 0.002 and is_equal_approx(player.get_body_size().y, Player.BODY_SIZE.y), "repeated posture changes preserve standing height and foot position")
 
 func _generated_canopy() -> void:
 	# Natural trees now render from marker columns and a shared mesh, so there is
