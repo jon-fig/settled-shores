@@ -64,6 +64,45 @@ The `fly [on|off]` developer command enables collision-preserving free flight. W
 | `godot --headless --path . --script res://tests/world_diagnostics.gd` | Read-only terrain and reachability JSON |
 | `godot --path . --resolution 1280x720 --script res://tests/bench_survival.gd` | Windowed gameplay frame sample |
 | `godot --path . --resolution 1280x720 --script res://tests/communication_capture.gd` | Windowed sleep, Zzz, speech-bubble and chat captures plus frame timing |
+| `godot --path . --resolution 1366x768 --windowed --script res://tests/round5_bench.gd -- PLAN.json` | Windowed frame-time benchmark (static/walk/sprint/fly, any preset, world size and draw distance) |
+| `godot --path . --resolution 1366x768 --windowed --script res://tests/round5_capture.gd -- PLAN.json` | Reproducible before/after screenshots from fixed seeds, cameras, times and presets |
+
+### Round 5 benchmark and capture harness
+
+Both harnesses take a JSON plan after `--` and write their results under the
+ignored `.godot/` tree. A benchmark plan:
+
+```json
+{"seed": 4242, "size": "large", "preset": "medium",
+ "draw_distance": "medium", "scenario": "walk", "seconds": 20,
+ "warmup": 6, "fps_limit": 0,
+ "out": "res://.godot/round5_benchmarks/walk.json"}
+```
+
+`scenario` is `static`, `walk`, `sprint` or `fly`. Movement is a straight,
+terrain-following traverse along +X at a fixed speed, so every run covers the
+same ground. `warmup` seconds are discarded before recording. The JSON output
+contains per-frame milliseconds plus average/median/p95/p99/max, frames over
+33.3 ms and 50 ms, draw calls, primitives, peak video memory and object count.
+GPU utilization, VRAM temperature and system CPU are not visible to Godot; the
+local driver `.godot/round5_bench.py` samples them with `nvidia-smi` and
+`/proc/stat` for the duration of a run (it is a temporary local tool and is not
+committed). Record the actual adapter name printed in every result: headless
+timings never establish graphical performance.
+
+A capture plan lists shots with a fixed seed, size, preset, clock time and
+camera:
+
+```json
+{"seed": 1111, "size": "medium", "preset": "medium",
+ "shots": [{"label": "grass-midday", "time": "12:00", "x": 72, "z": 60,
+            "yaw": 0, "pitch": -8, "hide_tools": true}]}
+```
+
+Optional shot keys: `height` (metres above the surface), `item`, `hide_npcs`,
+`hide_tools`, `draw_distance`, `pose` (`crouch`) and `stream_frames`. Every
+capture also writes `capture_log.json` with the exact camera transform, clock
+label, preset and world size, so a comparison can be repeated.
 
 `tests/run_llm.gd` runs the focused LLM suite: provider parsing/redaction, observation restrictions, personalities, decision validation, scheduling, controller switching, stale responses, speech gating, save/load, offline fallback and mock gather/chat integration. It uses no network. `tests/world_diagnostics.gd` accepts `-- SEED PRESET VERSION` for one case. Other manual helpers include `bench_terrain_variety.gd`, `polish_capture.gd`, `terrain_capture.gd` and `communication_capture.gd`. The capture scripts write images under `.godot/`. Benchmarks are measurements, not pass/fail gates. See [performance notes](PERFORMANCE.md) for recorded hardware and results.
 
