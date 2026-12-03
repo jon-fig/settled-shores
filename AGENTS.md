@@ -48,6 +48,21 @@ delete assertions to make a change pass. Add focused regression coverage for
 behaviour changes, and report graphical checks you could not run as unverified
 rather than as passing.
 
+## Python tooling environment
+
+Python is used exclusively for auxiliary development tooling. Use the
+repository-local `.venv-tools` environment for Python scripts and package
+installation. Create it if it does not exist:
+
+```text
+python3 -m venv .venv-tools
+```
+
+Run tools with `.venv-tools/bin/python` (or activate the environment first).
+Do not modify system Python, install packages globally, or bypass externally
+managed-environment restrictions. The environment is local-only and must never
+be committed.
+
 ## Repository rules
 
 - Keep changes focused; no unrelated refactors, new survival mechanics or asset
