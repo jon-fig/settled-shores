@@ -91,6 +91,10 @@ static func create_material() -> ShaderMaterial:
 	material.shader = preload("res://scripts/world/grass_cover.gdshader")
 	material.set_shader_parameter("max_distance", visibility_distance(QUALITY_MEDIUM))
 	material.set_shader_parameter("wind_strength", GraphicsConfig.WIND_GRASS)
+	material.set_shader_parameter("root_shade", GraphicsConfig.GRASS_ROOT_SHADE)
+	material.set_shader_parameter("facing_floor", GraphicsConfig.GRASS_FACING_FLOOR)
+	material.set_shader_parameter("saturation", GraphicsConfig.GRASS_SATURATION)
+	material.set_shader_parameter("brightness", GraphicsConfig.GRASS_BRIGHTNESS)
 	return material
 
 ## Shared opaque tuft mesh (24 triangles, zero alpha-scissor overdraw).
@@ -125,7 +129,10 @@ static func _add_blade(surface: SurfaceTool, root: Vector3, mid: Vector3, tip: V
 	var r1 := root + half_base
 	var m0 := mid - half_mid
 	var m1 := mid + half_mid
-	var normal := Vector3.UP
+	# Horizontal blade normal, perpendicular to the blade plane. Grass is drawn
+	# unshaded, so the normal is free to carry the blade's facing: the shader
+	# lights blades turned toward the sun and leaves edge-on blades in the fill.
+	var normal := Vector3(-sin(yaw), 0.0, cos(yaw))
 	# Lower quad (2 triangles)
 	_vertex(surface, r0, normal, 0.0)
 	_vertex(surface, r1, normal, 0.0)

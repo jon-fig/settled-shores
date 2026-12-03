@@ -369,10 +369,14 @@ func _ensure_environment() -> void:
 		_sun = DirectionalLight3D.new()
 		_sun.name = "Sun"
 		_sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
-		_sun.directional_shadow_split_1 = 0.42
-		_sun.directional_shadow_fade_start = 0.65
-		_sun.shadow_bias = 0.25
-		_sun.shadow_normal_bias = 1.8
+		_sun.directional_shadow_split_1 = 0.5
+		_sun.directional_shadow_fade_start = 0.7
+		# Round 4 carried a very large bias (0.25) and normal bias (1.8). They
+		# removed acne at the cost of every contact shadow: tree and terrain
+		# shadows were pushed off their casters and effectively invisible. Values
+		# this size only need to cover the 34-64 m directional range.
+		_sun.shadow_bias = 0.04
+		_sun.shadow_normal_bias = 0.7
 		add_child(_sun)
 		# ProceduralSkyMaterial uses light energy for the disk. Keep the disk
 		# independent so dim twilight lighting cannot darken it below the sky.
@@ -389,6 +393,9 @@ func _ensure_environment() -> void:
 var _cloud_texture: NoiseTexture2D
 var _ao := true
 var _ao_revision := 0
+## Current solar elevation in [-1, 1]; unshaded surfaces use it to stay
+## consistent with the lit terrain without sampling the sun again.
+var _sun_elevation := 0.0
 var effect_preferences := {}
 
 func apply_graphics(
@@ -502,9 +509,15 @@ func update_daylight() -> void:
 	if bucket == _sky_minute or _environment_node == null:
 		return
 	_sky_minute = bucket
-	var angle := TAU * (bucket / 1440.0 - 0.25)
-	var elevation := sin(angle)
-	var light := smoothstep(-0.22, 0.45, elevation)
+	var phase := TAU * (bucket / 1440.0 - 0.25)
+	# Capped solar arc (see SUN_PEAK_ELEVATION_DEGREES). The lighting scalar and
+	# the light direction both come from this pitch, so the visible sun, the sky
+	# disk and the shaded faces never disagree about where the sun is.
+	var peak := deg_to_rad(GraphicsConfig.SUN_PEAK_ELEVATION_DEGREES)
+	var elevation := clampf(sin(phase), -1.0, 1.0) * sin(peak)
+	var pitch := asin(elevation)
+	_sun_elevation = elevation
+	var light := smoothstep(-0.20, 0.44, elevation)
 	var direct := smoothstep(0.0, 0.52, elevation)
 	var twilight := light * (1.0 - direct)
 	var lit := not (_graphics_preset in ["minimum", "low"])
@@ -551,7 +564,7 @@ func update_daylight() -> void:
 			atmosphere.set_shader_parameter("zenith", Color("#17233d").lerp(Color("#3f86c4"), light))
 			atmosphere.set_shader_parameter("cloud_cover", 0.38 if effect_preferences.get("clouds", true) else -1.0)
 			atmosphere.set_shader_parameter("daylight", light)
-			atmosphere.set_shader_parameter("sun_direction", Basis.from_euler(Vector3(-angle, deg_to_rad(38.0), 0.0)).z)
+			atmosphere.set_shader_parameter("sun_direction", Basis.from_euler(Vector3(-pitch, deg_to_rad(38.0), 0.0)).z)
 		else:
 			var sky := env.sky.sky_material as ProceduralSkyMaterial
 			if sky == null:
@@ -579,7 +592,7 @@ func update_daylight() -> void:
 	env.fog_depth_curve = 1.0
 	env.fog_light_color = horizon.lerp(GraphicsConfig.FOG_DAY_COLOR, light * 0.35)
 	env.fog_sky_affect = 0.0
-	_sky_disk.rotation = Vector3(-angle, deg_to_rad(38.0), 0.0)
+	_sky_disk.rotation = Vector3(-pitch, deg_to_rad(38.0), 0.0)
 	_sky_disk.visible = _enhanced_visuals and elevation > -0.04
 	_sky_disk.light_color = Color("#ffc382").lerp(Color("#fff2ce"), light)
 	_sun.rotation = _sky_disk.rotation
@@ -595,23 +608,30 @@ func update_daylight() -> void:
 	_sun.shadow_opacity = GraphicsConfig.SUN_SHADOW_OPACITY * smoothstep(0.10, 0.32, elevation)
 
 	_material.albedo_color = Color.WHITE if lit else Color(0.52, 0.56, 0.68).lerp(Color.WHITE, light)
+	# Sun and ambient contributions, shared by every unshaded surface below.
+	# Lit presets take the scene values; unlit presets (minimum/low) keep the
+	# original single-pass albedo modulation.
+	var sun_contrib := Color.BLACK
+	if lit and _sun.visible:
+		sun_contrib = _sun.light_color * (_sun.light_energy * maxf(elevation, 0.0))
+	var ambient_contrib: Color = env.ambient_light_color * env.ambient_light_energy if lit else _material.albedo_color
 	_plant_material.set_shader_parameter("wind_strength", GraphicsConfig.WIND_GRASS if lit and effect_preferences.get("wind", true) else 0.0)
-	_plant_material.set_shader_parameter("tint", Color("#65718a").lerp(Color.WHITE, light) if lit else Color.WHITE)
+	# Plants are vertical cards, so they read like a shaded terrain face: about
+	# two thirds of the direct term, never fully black at night.
+	_plant_material.set_shader_parameter("tint", (ambient_contrib + sun_contrib * 0.62).clamp(
+		Color(0.20, 0.22, 0.28), Color.WHITE))
 	if _grass_material != null:
 		var grass_wind := 0.0
 		if _graphics_preset != "minimum" and effect_preferences.get("wind", true):
 			grass_wind = GraphicsConfig.WIND_GRASS if lit else GraphicsConfig.WIND_GRASS * 0.65
-		var grass_light: Color
-		var grass_sun := Color.BLACK
-		if lit:
-			var sun_contrib := _sun.light_color * (_sun.light_energy * maxf(elevation, 0.0)) if _sun.visible else Color.BLACK
-			grass_light = env.ambient_light_color * env.ambient_light_energy + sun_contrib
-			grass_sun = sun_contrib * 0.22
-		else:
-			grass_light = _material.albedo_color
 		_grass_material.set_shader_parameter("wind_strength", grass_wind)
-		_grass_material.set_shader_parameter("light_tint", grass_light)
-		_grass_material.set_shader_parameter("sun_tint", grass_sun)
+		_grass_material.set_shader_parameter("ambient_light", ambient_contrib)
+		_grass_material.set_shader_parameter("sun_light", sun_contrib)
+		# Local basis, not global: tests and generators create worlds outside the
+		# tree, where global transforms are unavailable. The sun has no parent
+		# transform, so its local basis is its world basis.
+		_grass_material.set_shader_parameter("sun_direction",
+			_sun.transform.basis.z.normalized() if _sun.visible else Vector3.UP)
 		_grass_material.set_shader_parameter("max_distance", GrassCover.visibility_distance(_effective_grass_quality()))
 	var water_fog := env.fog_light_color
 	for node: ChunkNode in chunk_nodes.values():
@@ -626,6 +646,22 @@ func update_daylight() -> void:
 		_ocean_material.set_shader_parameter("horizon_color", water_fog.lerp(GraphicsConfig.OCEAN_HORIZON, 0.55))
 		_ocean_material.set_shader_parameter("animation", 1.0 if effect_preferences.get("water", true) else 0.0)
 		_ocean_material.set_shader_parameter("daylight", light)
+
+## Light multiplier for unshaded first-person props. The viewmodel shares the
+## world's ambient fill and most of the direct sun, so a tool is bright in
+## daylight, dimmer in shade, and readable but never glowing at night.
+func held_item_light() -> Color:
+	if _environment_node == null or _environment_node.environment == null or _material == null:
+		return Color.WHITE
+	if _graphics_preset in ["minimum", "low"]:
+		return _material.albedo_color
+	var environment := _environment_node.environment
+	var direct := Color.BLACK
+	if _sun != null and _sun.visible:
+		direct = _sun.light_color * (_sun.light_energy * maxf(_sun_elevation, 0.0) * GraphicsConfig.HELD_LIGHT_SUN)
+	var floor_value := GraphicsConfig.HELD_LIGHT_FLOOR
+	var fill: Color = environment.ambient_light_color * environment.ambient_light_energy + direct
+	return fill.clamp(Color(floor_value, floor_value, floor_value * 1.12), Color.WHITE)
 
 func spring_cell() -> Vector3i:
 	return Vector3i(chunks_x * CHUNK_SIZE / 2 + 4, WorldGenerator.SPAWN_LEVEL, chunks_z * CHUNK_SIZE / 2 - 4)

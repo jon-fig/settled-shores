@@ -113,7 +113,27 @@ func play_consumption(item: String, slot: int, action: String) -> void:
 func _overlay_material() -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = preload("res://scripts/player/viewmodel.gdshader")
+	material.set_shader_parameter("light", _world_light())
 	return material
+
+## The viewmodel shader is unshaded, so the world's hand-computed light is
+## pushed in every frame. Tools and the bare fist then dim with shade and night
+## instead of glowing at full albedo.
+func _apply_world_light() -> void:
+	var light := _world_light()
+	if _held != null:
+		var tool_material := _held.material_override as ShaderMaterial
+		if tool_material != null:
+			tool_material.set_shader_parameter("light", light)
+	if _arm != null:
+		var skin := _arm.material_override as ShaderMaterial
+		if skin != null:
+			skin.set_shader_parameter("light", light)
+
+func _world_light() -> Color:
+	if player != null and player.world != null and player.world.has_method("held_item_light"):
+		return player.world.held_item_light()
+	return Color.WHITE
 
 ## Only one of the hand and the tool exists on screen at a time. The fist keeps
 ## its closed grip pose for bare-handed punching.
@@ -183,6 +203,7 @@ func _swing_basis(arc: Vector2) -> Basis:
 func _process(delta: float) -> void:
 	if player == null:
 		return
+	_apply_world_light()
 	var tool: String = player.survival.inventory.equipped if player.survival_mode else ""
 	var shown := tool
 	if player.survival_mode:

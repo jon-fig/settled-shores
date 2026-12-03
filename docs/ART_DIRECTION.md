@@ -83,6 +83,27 @@ Rules:
 - One warm directional sun from the upper right, cool ambient fill in shade, and
   an amber shift at sunrise and sunset. The sun and the sky disk rotate
   together with `SimulationClock`, so lighting never contradicts the time.
+- **Direct light is the dominant daytime term.** Round 5 lowered the midday
+  ambient fill from 0.34 to 0.20 and raised the sun from 0.70 to 0.94
+  (`GraphicsConfig.AMBIENT_MIDDAY_ENERGY`, `SUN_MIDDAY_ENERGY`). The earlier
+  near-equal split made sunlit and shaded faces read alike.
+- **The sun's arc is capped at 62° elevation**, not the zenith
+  (`SUN_PEAK_ELEVATION_DEGREES`). At a true 90° noon every shadow falls directly
+  under its caster; the capped arc keeps tree and terrain shadows visible
+  through the middle of the day.
+- **Shadow bias stays small.** `shadow_bias = 0.04` and
+  `shadow_normal_bias = 0.7` keep contact shadows attached to their casters.
+  Larger values removed acne by pushing shadows off tree bases entirely.
+- **Unshaded vegetation and viewmodels compute their own light.** Grass blades,
+  plant cards and the first-person viewmodel never pay for a lit MultiMesh.
+  Grass uses each blade's horizontal normal against the sun direction
+  (`sun_direction`), a root-to-tip shade ramp and a slight desaturation; plants
+  use the same idea with a fixed base gradient; the viewmodel receives
+  `VoxelWorld.held_item_light()`. All three therefore dim with shade and night
+  instead of glowing at full albedo. Tune them in `GraphicsConfig`:
+  `GRASS_ROOT_SHADE`, `GRASS_FACING_FLOOR`, `GRASS_SATURATION`,
+  `GRASS_BRIGHTNESS`, `PLANT_ROOT_SHADE`, `HELD_LIGHT_SUN`,
+  `HELD_LIGHT_FLOOR`.
 - Daylight carries the contrast; ambient fill stays weaker than the sun so
   voxel faces keep their own light/dark structure.
 - Night is recognizably dark, with a cool moonlit floor that keeps terrain
@@ -95,6 +116,10 @@ Rules:
   the sky at the horizon instead of flattening the whole scene.
 - Held tools receive the same world lighting as the world around them; they must
   not look like a separately lit overlay.
+- **Presets keep their lighting roles.** Minimum and Low stay unshaded (no sun,
+  no shadows, no voxel AO) for accessibility; Medium and above are per-pixel
+  lit. High and Ultra add two shadow cascades and longer shadow distance
+  (52 m and 64 m) and switch the terrain atlas to 128 px and 256 px tiles.
 
 ## Shading rules for voxel terrain
 

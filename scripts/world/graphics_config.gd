@@ -8,24 +8,34 @@ extends RefCounted
 ## through world edits and per-prop shaders.
 
 # --- Lighting ---------------------------------------------------------------
-const SUN_MIDDAY_ENERGY := 0.70
-const SUN_SUNSET_ENERGY := 0.32
-const SUN_SHADOW_OPACITY := 0.82
-const AMBIENT_MIDDAY_ENERGY := 0.34
-const AMBIENT_TWILIGHT_ENERGY := 0.35
-const AMBIENT_NIGHT_ENERGY := 0.32
+## Direct light is the dominant daytime term; the ambient fill is deliberately
+## weak and cool so a shaded face is clearly dimmer than a sunlit one. Round 5
+## lowered the fill from 0.34 and raised the sun from 0.70, because an almost
+## equal split made every face look uniformly lit.
+const SUN_MIDDAY_ENERGY := 0.94
+const SUN_SUNSET_ENERGY := 0.36
+const SUN_SHADOW_OPACITY := 0.86
+const AMBIENT_MIDDAY_ENERGY := 0.20
+const AMBIENT_TWILIGHT_ENERGY := 0.28
+const AMBIENT_NIGHT_ENERGY := 0.24
+## The simulated sun climbs to this elevation instead of passing through the
+## zenith. At a true 90 degree noon every shadow falls directly under its
+## caster and the landscape reads flat; a capped arc keeps tree and terrain
+## shadows visible through the middle of the day.
+const SUN_PEAK_ELEVATION_DEGREES := 62.0
 const SHADOW_DISTANCE_MEDIUM := 34.0
 const SHADOW_DISTANCE_HIGH := 52.0
 const SHADOW_DISTANCE_ULTRA := 64.0
-const TONEMAP_EXPOSURE := 0.86
+const SHADOW_BLEND_SPLITS := 0.18
+const TONEMAP_EXPOSURE := 0.84
 
 ## Ambient fill for the three lighting moods. Shade stays cool so sunlit faces
 ## keep their warmth, twilight shifts amber for sunset and night keeps a cool
 ## moonlit fill above the old floor so silhouettes stay readable.
-const AMBIENT_SHADE_COLOR := Color("7f8fae")
-const AMBIENT_DAY_COLOR := Color("d5dde5")
+const AMBIENT_SHADE_COLOR := Color("7488a8")
+const AMBIENT_DAY_COLOR := Color("c2cfdf")
 const AMBIENT_TWILIGHT_COLOR := Color("e0a884")
-const AMBIENT_NIGHT_COLOR := Color("5f6f92")
+const AMBIENT_NIGHT_COLOR := Color("5c6f96")
 
 # --- Atmospheric fog --------------------------------------------------------
 ## Godot's Compatibility fog is exponential; these two distances drive the
@@ -94,6 +104,24 @@ const OCEAN_SHALLOW := Color("#378a92")
 const OCEAN_DEEP := Color("#1d5d72")
 const OCEAN_HORIZON := Color("#8fb4c4")
 const OCEAN_FOAM := Color("#c6dfd8")
+
+# --- Unshaded vegetation and held items --------------------------------------
+## Grass blades, plant cards and the first-person viewmodel are drawn unshaded:
+## they never pay for a second lit MultiMesh. Their light is computed by hand so
+## they still respond to sun, shade and time of day. Blades facing the sun catch
+## direct light, edge-on blades keep only the ambient fill, and roots sit darker
+## than tips so a meadow has internal depth instead of one flat green.
+const GRASS_ROOT_SHADE := 0.62
+const GRASS_FACING_FLOOR := 0.42
+const GRASS_SATURATION := 0.62
+## Grass sits slightly below the terrain it grows from: same light, calmer
+## colour, so a meadow reads as ground cover rather than a glowing carpet.
+const GRASS_BRIGHTNESS := 0.88
+const PLANT_ROOT_SHADE := 0.78
+## The held item keeps a little of the sun so it reads as part of the world, and
+## never drops below this floor so it stays usable at night.
+const HELD_LIGHT_SUN := 0.75
+const HELD_LIGHT_FLOOR := 0.28
 
 # --- Movement ---------------------------------------------------------------
 const WIND_GRASS := 0.070
