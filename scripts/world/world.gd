@@ -377,8 +377,11 @@ func _ensure_environment() -> void:
 		# removed acne at the cost of every contact shadow: tree and terrain
 		# shadows were pushed off their casters and effectively invisible. Values
 		# this size only need to cover the 34-64 m directional range.
-		_sun.shadow_bias = 0.04
-		_sun.shadow_normal_bias = 0.7
+		# Compatibility shadow maps show horizontal acne bands on bright vertical
+		# sand faces at the close camera distance. A modest increase removes the
+		# self-shadow pattern while retaining attached tree contact shadows.
+		_sun.shadow_bias = 0.06
+		_sun.shadow_normal_bias = 0.9
 		add_child(_sun)
 		# ProceduralSkyMaterial uses light energy for the disk. Keep the disk
 		# independent so dim twilight lighting cannot darken it below the sky.
@@ -2200,7 +2203,10 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 		if not Items.whole(quantity, 1, Items.DEFINITIONS[row[3]].stack):
 			return "invalid ground item count"
 		var terrain: PackedByteArray = loaded.get(WorldConfig.world_to_chunk(location), PackedByteArray())
-		if terrain.is_empty() or terrain[WorldConfig.chunk_index(WorldConfig.local_from_world(location))] != Blocks.AIR:
+		var terrain_id := int(terrain[WorldConfig.chunk_index(WorldConfig.local_from_world(location))]) if not terrain.is_empty() else Blocks.AIR
+		# Ground items may share a cell with water: runtime flow explicitly keeps
+		# those pickups from damming the simulation. Solid terrain is still invalid.
+		if terrain.is_empty() or (terrain_id != Blocks.AIR and not Blocks.is_water(terrain_id)):
 			return "ground item intersects terrain"
 		saved_drops[location] = [row[3], int(quantity)]
 	var protected_cells := {}

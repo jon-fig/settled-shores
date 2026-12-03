@@ -213,6 +213,13 @@ func _ground_items(tf: TestFramework) -> void:
 	var payload := world.to_save_data(world.spawn_position, Vector2.ZERO)
 	tf.equal(world.apply_save_data(payload), "", "ground pile reloads")
 	tf.equal(world.apply_save_data(payload), "", "reloading the same pile replaces the old session")
+	# Water is allowed to share a cell with a pickup so saved drops do not
+	# become invalid after the flow simulation reaches them.
+	world.set_block(cell, Blocks.FLOW_FIRST)
+	var submerged_payload := world.to_save_data(world.spawn_position, Vector2.ZERO)
+	tf.equal(world.apply_save_data(submerged_payload), "", "ground pile submerged by water reloads")
+	tf.check(world.drops.has(cell), "submerged ground pile is preserved")
+	tf.equal(world.get_block(cell), Blocks.FLOW_FIRST, "water remains under a submerged ground pile")
 	bag.remove("log", 2)
 	world.collect_near(Vector3(cell), bag)
 	tf.check(world.drops.is_empty() and bag.count("log") == 16, "remaining items collected exactly once")
