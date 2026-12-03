@@ -334,7 +334,9 @@ func _ensure_environment() -> void:
 		_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		_material.vertex_color_use_as_albedo = true
 		_material.albedo_texture = Blocks.TERRAIN_ATLAS
-		_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+		# Trilinear sampling stabilizes the detailed atlas on oblique ground views.
+		# Nearest mip levels produced moving rows even with shadows disabled.
+		_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		_material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 		# Double-sided: internal faces are already culled by the mesher, and
 		# disabling back-face culling removes hairline sky slivers where a top

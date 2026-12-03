@@ -14,8 +14,8 @@ extends RefCounted
 ## equal split made every face look uniformly lit.
 const SUN_MIDDAY_ENERGY := 0.94
 const SUN_SUNSET_ENERGY := 0.36
-const SUN_SHADOW_OPACITY := 0.86
-const AMBIENT_MIDDAY_ENERGY := 0.20
+const SUN_SHADOW_OPACITY := 0.70
+const AMBIENT_MIDDAY_ENERGY := 0.25
 const AMBIENT_TWILIGHT_ENERGY := 0.28
 const AMBIENT_NIGHT_ENERGY := 0.24
 ## The simulated sun climbs to this elevation instead of passing through the

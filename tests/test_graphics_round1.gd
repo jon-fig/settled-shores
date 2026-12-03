@@ -164,6 +164,7 @@ func _material(tf: TestFramework) -> void:
 		tf.check(material != null, "terrain renders with the shared standard material")
 		if material != null:
 			tf.equal(material.albedo_texture, Blocks.TERRAIN_ATLAS, "the terrain material samples the active atlas")
+			tf.equal(material.texture_filter, BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, "terrain mip filtering stabilizes oblique ground views")
 			tf.check(material.vertex_color_use_as_albedo, "vertex colours carry face shading and AO")
 			var shared := true
 			for other: ChunkNode in nodes:

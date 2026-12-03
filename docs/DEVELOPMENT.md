@@ -196,9 +196,10 @@ Preset balance and resource reachability:
 ## Terrain textures and graphics presets
 
 Terrain materials come from one tiered atlas (`scripts/world/terrain_atlas.gd`).
-Medium and High render the 64 px tier; Low keeps the original 16 px sheet as the
-lightweight fallback. `user://settings.cfg` stores `texture_quality` (`auto`,
-`legacy`, `standard`); `auto` follows the graphics preset. Either way it is one
+Minimum renders the 16 px legacy tier; Low and Medium use 64 px, High uses
+128 px, and Ultra uses experimental 256 px tiles. `user://settings.cfg` stores
+`texture_quality` (`auto`, `legacy`, `standard`, `high`, `ultra`); `auto` follows
+the graphics preset. Either way it is one
 texture, one material and one surface per chunk, and normalised UVs are
 identical at every tier, so a quality change rebinds one texture and rebuilds no
 chunk mesh. Material rules and tiers are in [art direction](ART_DIRECTION.md);

@@ -22,17 +22,17 @@ stay inside them.
 | Grass | `#3f5827` base, `#293e1d` shade, `#547034` light, `#6e7338` dry blades | Tops, fringe on sides, dry tufts |
 | Soil | `#523a27` base, `#35251a` shade, `#6b5037` light, `#7d6c55` pebbles | Dirt, farm soil, shores |
 | Stone | `#65636b` base, `#4a484f` shade, `#807e86` light, `#35333a` cracks | Stone, cobble mortar, cliffs |
-| Sand | `#c9b47a` base, `#a89463` shade, `#ded0a0` light | Shores, lake beds |
-| Snow | `#f2f7fc` base, `#d8e4f2` shade | Snow fields, peaks |
+| Sand | `#c2b493` base, `#9f9274` shade, `#d8ccb0` light | Shores, lake beds |
+| Snow | `#e9f0f7` base, `#b9c9db` shade | Snow fields, peaks |
 | Wood | `#b78b52` boards, `#6b4a28` seams, `#543a21` bark, `#85653f` end grain | Planks, logs, furniture |
 | Foliage | `#305632` base, `#223d26` shade, `#42683e` light | Leaves, bushes |
-| Water | `#1f7fae` base, `#15597f` deep, `#62bcd4` glints | Springs, lakes, ocean |
+| Water | muted blue-green freshwater and deeper teal ocean; voxel atlas anchors `#1f7fae`, `#15597f`, `#62bcd4` | Springs, lakes, ocean |
 
 The natural-world tone pass keeps grass, soil, stone and foliage in this darker
 olive/earth range. Atlas tiles are painted as direct albedo values and then lit
 by a strong sun, so they render noticeably brighter than the hex codes alone
-suggest; tune with captures, not by reading the constants. Sand, snow and water
-keep their previous anchors.
+suggest; tune with captures, not by reading the constants. Sand is a warmer
+neutral beige; snow remains the brightest terrain material.
 | Firelight | clay `#a85c44`, gold `#d8a95f`, chartreuse `#b9c463` | Lamps, embers, trim |
 
 Keep large surfaces inside a narrow value range; let small accents carry the
@@ -81,18 +81,18 @@ Rules:
   the item atlas and faceted primitives.
 - Terrain is double-sided because internal faces are already culled by the
   mesher and back-face culling leaves hairline sky slivers at block corners.
-- Texture filtering is nearest with mipmaps: crisp voxel faces up close, no
-  shimmer at distance.
+- Terrain uses linear filtering with mipmaps: the padded atlas keeps material
+  boundaries distinct while oblique ground views remain stable in motion.
 
 ## Lighting principles
 
 - One warm directional sun from the upper right, cool ambient fill in shade, and
   an amber shift at sunrise and sunset. The sun and the sky disk rotate
   together with `SimulationClock`, so lighting never contradicts the time.
-- **Direct light is the dominant daytime term.** Round 5 lowered the midday
-  ambient fill from 0.34 to 0.20 and raised the sun from 0.70 to 0.94
-  (`GraphicsConfig.AMBIENT_MIDDAY_ENERGY`, `SUN_MIDDAY_ENERGY`). The earlier
-  near-equal split made sunlit and shaded faces read alike.
+- **Direct light is the dominant daytime term.** The midday ambient fill is
+  0.25 and sun energy is 0.94 (`GraphicsConfig.AMBIENT_MIDDAY_ENERGY`,
+  `SUN_MIDDAY_ENERGY`). Shadow opacity is 0.70, leaving detail visible on the
+  darker terrain atlas.
 - **The sun's arc is capped at 62° elevation**, not the zenith
   (`SUN_PEAK_ELEVATION_DEGREES`). At a true 90° noon every shadow falls directly
   under its caster; the capped arc keeps tree and terrain shadows visible

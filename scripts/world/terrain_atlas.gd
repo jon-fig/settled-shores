@@ -17,7 +17,7 @@ extends RefCounted
 enum Tier { LEGACY, DETAILED, HIGH, ULTRA }
 
 ## Bump whenever painter output changes so disk-cached atlases invalidate cleanly.
-const PAINTER_VERSION := 5
+const PAINTER_VERSION := 6
 
 ## Tile order, which must match Blocks.Tile. Values are atlas indices, not
 ## block ids, so this file never depends on the block registry.
@@ -60,7 +60,7 @@ const TIER_PIXELS := {
 ## These are painted as direct albedo values, so they read brighter in the
 ## rendered world than the hex codes suggest. The natural-world tone pass keeps
 ## them close to the documented muted anchors: olive grass, dark earth and
-## warm grey stone. Sand, snow and water palettes are intentionally untouched.
+## warm grey stone. Sand stays brighter than soil without becoming yellow.
 const GRASS_DARK := Color("293e1d")
 const GRASS_BASE := Color("3f5827")
 const GRASS_LIGHT := Color("547034")
@@ -75,9 +75,9 @@ const STONE_DARK := Color("4a484f")
 const STONE_BASE := Color("65636b")
 const STONE_LIGHT := Color("807e86")
 const STONE_CRACK := Color("35333a")
-const SAND_DARK := Color("a89463")
-const SAND_BASE := Color("c9b47a")
-const SAND_LIGHT := Color("ded0a0")
+const SAND_DARK := Color("9f9274")
+const SAND_BASE := Color("c2b493")
+const SAND_LIGHT := Color("d8ccb0")
 const SNOW_SHADE := Color("b9c9db")
 const SNOW_BASE := Color("e9f0f7")
 const SNOW_SPARK := Color("ffffff")
@@ -194,7 +194,7 @@ static func _save_cached(path: String, image: Image) -> void:
 
 ## The original 16 px sheet, normalised once to the same natural-world tones as
 ## the procedural tiers. Grass, soil and stone follow the current palette while
-## snow and sand keep their stable hand-painted grain. The layout and UVs stay
+## snow and sand keep their stable grain. The layout and UVs stay
 ## exactly where the previous lightweight renderer put them.
 static func _legacy_image() -> Image:
 	var atlas := preload("res://assets/blocks/terrain.png").get_image()
@@ -242,7 +242,7 @@ static func _legacy_image() -> Image:
 			var px := clampi(x - 8, 0, 15)
 			var py := clampi(y - 8, 0, 15)
 			var grain := float((px * 19 + py * 31 + px * py * 7) % 17) / 17.0
-			atlas.set_pixel(96 + x, 96 + y, Color(0.73 + grain * 0.05, 0.65 + grain * 0.05, 0.47 + grain * 0.05))
+			atlas.set_pixel(96 + x, 96 + y, Color(0.68 + grain * 0.06, 0.63 + grain * 0.06, 0.52 + grain * 0.06))
 	atlas.generate_mipmaps()
 	return atlas
 
