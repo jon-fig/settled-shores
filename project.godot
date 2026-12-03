@@ -1,12 +1,13 @@
 ; Engine configuration file.
-; Good Blocks — Milestone 1 (playable voxel sandbox).
+; Settled Shores — Milestone 1 (playable voxel sandbox).
 ; Targets Godot 4.7.x with the Compatibility (OpenGL) renderer.
 
 config_version=5
 
 [application]
 
-config/name="Good Blocks"
+config/name="Settled Shores"
+config/description="A voxel survival and settlement simulation"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://icon.svg"

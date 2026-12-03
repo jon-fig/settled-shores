@@ -2,7 +2,7 @@ class_name WorldConfig
 extends RefCounted
 ## Shared world constants and coordinate conversion helpers.
 ##
-## Coordinate systems used by Good Blocks:
+## Coordinate systems used by Settled Shores:
 ##   - World space: integer block cells, origin at (0, 0, 0), +Y is up.
 ##   - Chunk space: 2D integer chunk grid over X/Z only; the world is a single
 ##     vertical stack of blocks, so chunks are columns (no vertical chunks yet).

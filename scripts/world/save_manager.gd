@@ -29,7 +29,7 @@ static func build_payload(
 		entries["%d,%d" % [chunk_pos.x, chunk_pos.y]] = Marshalls.raw_to_base64(chunk.blocks)
 
 	return {
-		"game": "Good Blocks",
+		"game": "Settled Shores",
 		"format_version": FORMAT_VERSION,
 		"generation_version": generation_version,
 		"saved_at": Time.get_datetime_string_from_system(true),

@@ -8,7 +8,7 @@ extends RefCounted
 const MAX_PROMPT_TOKENS := LlmConfig.TARGET_INPUT_TOKENS
 
 static func system_prompt(max_output_tokens := LlmConfig.MAX_OUTPUT_TOKENS) -> String:
-	return """You are the decision layer for one villager in Good Blocks, a survival voxel game.
+	return """You are the decision layer for one villager in Settled Shores, a survival voxel game.
 Return exactly one JSON object and nothing else. Do not use markdown or code fences.
 Choose one high-level action. The game engine handles pathfinding, movement, harvesting, crafting and animation; never provide step-by-step movement or terrain edits.
 

@@ -11,7 +11,7 @@ var _tf: TestFramework
 var _main: Node
 
 func _initialize() -> void:
-	print("=== Good Blocks LLM suite ===")
+	print("=== Settled Shores LLM suite ===")
 	InputActions.setup()
 	_tf = TestFramework.new()
 	UNIT.new().run(_tf)

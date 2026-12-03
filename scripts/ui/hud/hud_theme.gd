@@ -3,7 +3,7 @@ extends RefCounted
 ## Shared colours, styleboxes and theme defaults for the in-game interface.
 ##
 ## Everything is generated in code so the project stays asset-free. The palette
-## keeps Good Blocks' earthy voxel look: warm brass highlights over dark, slightly
+## keeps Settled Shores' earthy voxel look: warm brass highlights over dark, slightly
 ## green-tinted panels, with muted text that stays readable on bright terrain.
 
 const BG := Color(0.045, 0.060, 0.062, 0.90)
