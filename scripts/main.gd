@@ -50,6 +50,12 @@ func _ready() -> void:
 	randomize()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
+	# Preserve player data across the Good Blocks -> Settled Shores rebranding.
+	# The default migration is skipped in test/automation runs so disposable
+	# test data and the owner's real saves are not touched by the suite.
+	if _should_migrate_user_data():
+		UserDataMigration.migrate_default()
+
 	settings = GameSettings.new(settings_path)
 	_settings_error = settings.load_settings()
 	settings.apply_engine_preferences()
@@ -892,6 +898,14 @@ func advance_calendar(minutes: float) -> String:
 	return ""
 
 ## True while a world and player are active (used by the developer console).
+## Avoids touching real application data while the automated suite runs.
+func _should_migrate_user_data() -> bool:
+	for raw: Variant in OS.get_cmdline_args() + OS.get_cmdline_user_args():
+		var argument := String(raw).to_lower()
+		if argument.contains("test") or argument.contains("smoke") or argument.contains("bench"):
+			return false
+	return true
+
 func is_playing() -> bool:
 	return world != null and player != null
 
