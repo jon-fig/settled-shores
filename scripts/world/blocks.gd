@@ -49,6 +49,13 @@ const NATURAL_OAK := 39
 const NATURAL_CONIFER := 40
 const NATURAL_PALM := 41
 const NATURAL_TRUNK := 42
+## Round 5 vegetation variety (gated behind v12 generation).
+const NATURAL_DEAD_TREE := 43
+const NATURAL_CACTUS := 44
+const NATURAL_BIRCH := 45
+const NATURAL_WILLOW := 46
+const NATURAL_REED := 47
+const NATURAL_FERN := 48
 
 ## Block ids the player can select in the hotbar, in hotbar order.
 const PLACEABLE := [GRASS, DIRT, STONE, WOOD, LEAVES, PLANKS, COBBLESTONE, SAND, GRAVEL]
@@ -268,6 +275,12 @@ const BASE_DEFINITIONS := {
 	NATURAL_CONIFER: {"id": NATURAL_CONIFER, "name": "Conifer", "solid": true, "opaque": false, "placeable": false, "tree": true, "color": Color("#68462d")},
 	NATURAL_PALM: {"id": NATURAL_PALM, "name": "Coconut Palm", "solid": true, "opaque": false, "placeable": false, "tree": true, "color": Color("#8b6034")},
 	NATURAL_TRUNK: {"id": NATURAL_TRUNK, "name": "Tree Trunk", "solid": true, "opaque": false, "placeable": false, "tree": true, "color": Color("#76502e")},
+	NATURAL_DEAD_TREE: {"id": NATURAL_DEAD_TREE, "name": "Dead Tree", "solid": true, "opaque": false, "placeable": false, "tree": true, "color": Color("#6b5a44")},
+	NATURAL_CACTUS: {"id": NATURAL_CACTUS, "name": "Cactus", "solid": true, "opaque": false, "placeable": false, "tree": true, "color": Color("#4f7a45")},
+	NATURAL_BIRCH: {"id": NATURAL_BIRCH, "name": "Birch", "solid": true, "opaque": false, "placeable": false, "tree": true, "color": Color("#d8c7a0")},
+	NATURAL_WILLOW: {"id": NATURAL_WILLOW, "name": "Willow", "solid": true, "opaque": false, "placeable": false, "tree": true, "color": Color("#6f8a4a")},
+	NATURAL_REED: {"id": NATURAL_REED, "name": "Reed", "solid": false, "opaque": false, "placeable": false, "tree": true, "color": Color("#7a9a55")},
+	NATURAL_FERN: {"id": NATURAL_FERN, "name": "Fern", "solid": false, "opaque": false, "placeable": false, "tree": true, "color": Color("#4f7a40")},
 }
 
 ## id-indexed property tables. Generation and navigation ask for solid/opaque/

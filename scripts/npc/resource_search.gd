@@ -173,7 +173,7 @@ func _matches(material: int, wanted: int) -> bool:
 	if wanted == Blocks.BERRY_BUSH:
 		return material in [Blocks.BERRY_BUSH, Blocks.BUSH]
 	if wanted == Blocks.WOOD:
-		return material == Blocks.WOOD or Blocks.is_tree(material)
+		return Items.yields_logs(material)
 	return Blocks.is_water(material) if wanted == Blocks.SPRING else material == wanted
 
 static func _interaction_directions(block: int) -> Array[Vector2i]:

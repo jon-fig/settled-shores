@@ -962,7 +962,7 @@ func tree_root(cell: Vector3i) -> Vector3i:
 func fell_tree(cell: Vector3i) -> bool:
 	var root := tree_root(cell)
 	var species := get_block(root)
-	if species not in [Blocks.NATURAL_OAK, Blocks.NATURAL_CONIFER, Blocks.NATURAL_PALM]:
+	if not Blocks.is_tree(species) or species == Blocks.NATURAL_TRUNK:
 		return false
 	var height := 1
 	while get_block(root + Vector3i.UP * height) == Blocks.NATURAL_TRUNK:
@@ -972,11 +972,11 @@ func fell_tree(cell: Vector3i) -> bool:
 		edits.append({"position": root + Vector3i.UP * offset, "block": Blocks.AIR})
 	if not set_blocks(edits):
 		return false
-	if is_inside_tree():
+	if is_inside_tree() and Blocks.is_solid(species):
 		var pivot := Node3D.new()
 		pivot.position = Vector3(root) + Vector3(0.5, 0.0, 0.5)
 		var visual := MeshInstance3D.new()
-		visual.mesh = Trees.mesh_for(species, clampi(height, 4, 8))
+		visual.mesh = Trees.mesh_for(species, clampi(height, 1 if species == Blocks.NATURAL_CACTUS else 4, 8), posmod(root.x * 5 + root.z * 11, 3))
 		pivot.add_child(visual)
 		add_child(pivot)
 		var direction := -1.0 if Vegetation._hash01(root.x, root.z, world_seed + 503) < 0.5 else 1.0
@@ -1224,7 +1224,7 @@ func _collapse_unsupported_trees(changed: Array[Dictionary], changed_positions: 
 	for change: Dictionary in changed:
 		var root := Vector3i(change.position) + Vector3i.UP
 		var species := get_block(root)
-		if species in [Blocks.NATURAL_OAK, Blocks.NATURAL_CONIFER, Blocks.NATURAL_PALM] and not Blocks.is_solid(get_block(root + Vector3i.DOWN)):
+		if Blocks.is_tree(species) and species != Blocks.NATURAL_TRUNK and not Blocks.is_solid(get_block(root + Vector3i.DOWN)):
 			roots[root] = true
 	for root: Vector3i in roots.keys():
 		var height := 1

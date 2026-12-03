@@ -55,8 +55,11 @@ static func scan(chunks: Dictionary, chunk_pos: Vector2i) -> Markers:
 				var id := int(data[row + x])
 				if lookup[id] != 1:
 					continue
-				markers.collision_cells.append(
-					Vector3(origin.x + x + 0.5, y + 0.5, origin.z + z + 0.5))
+				# Non-solid markers (reeds, ferns) stay walk-through and need no
+				# trunk collision boxes.
+				if Blocks.is_solid(id):
+					markers.collision_cells.append(
+						Vector3(origin.x + x + 0.5, y + 0.5, origin.z + z + 0.5))
 				# A trunk cell is part of the root's mesh, never a root itself.
 				if id == Blocks.NATURAL_TRUNK:
 					continue
@@ -67,6 +70,8 @@ static func scan(chunks: Dictionary, chunk_pos: Vector2i) -> Markers:
 					height += 1
 					above += layer_stride
 				var variant := clampi(height, 4, 8)
+				if id == Blocks.NATURAL_CACTUS:
+					variant = clampi(height, 1, 8)
 				var cell := Vector3i(origin.x + x, y, origin.z + z)
 				var shape := posmod(cell.x * 5 + cell.z * 11, 3)
 				var key := "%d:%d:%d" % [id, variant, shape]
@@ -121,6 +126,18 @@ static func mesh_for(species: int, height: int, shape := 0) -> ArrayMesh:
 		_palm(surface, height, shape)
 	elif species == Blocks.NATURAL_CONIFER:
 		_conifer(surface, height, shape)
+	elif species == Blocks.NATURAL_BIRCH:
+		_birch(surface, height, shape)
+	elif species == Blocks.NATURAL_WILLOW:
+		_willow(surface, height, shape)
+	elif species == Blocks.NATURAL_DEAD_TREE:
+		_dead(surface, height, shape)
+	elif species == Blocks.NATURAL_CACTUS:
+		_cactus(surface, height, shape)
+	elif species == Blocks.NATURAL_REED:
+		_reed(surface, height, shape)
+	elif species == Blocks.NATURAL_FERN:
+		_fern(surface, height, shape)
 	else:
 		_broadleaf(surface, height, shape)
 	var mesh := surface.commit()
@@ -250,6 +267,79 @@ static func _frond_segment(surface: SurfaceTool, a: Vector3, b: Vector3,
 	var right_b := b + side * wb
 	FacetedMesh.triangle(surface, left_a, right_a, left_b, tint)
 	FacetedMesh.triangle(surface, right_a, right_b, left_b, tint.lightened(0.06))
+
+static func _birch(surface: SurfaceTool, height: int, shape := 0) -> void:
+	var top := _trunk(surface, height, shape)
+	var leaf := Color("#7fb86b")
+	var light_leaf := Color("#95c97a")
+	var dark_leaf := Color("#6aa05a")
+	var spread := 0.92 + float(shape) * 0.06
+	var crown_y := top.y + 0.05
+	var cx := top.x
+	var cz := top.z
+	_blob(surface, Vector3(cx, crown_y + 0.35, cz), 0.95 * spread, 1.6, light_leaf)
+	_blob(surface, Vector3(cx - 0.62 * spread, crown_y, cz + 0.20), 0.72, 1.32, leaf)
+	_blob(surface, Vector3(cx + 0.62 * spread, crown_y + 0.10, cz - 0.20), 0.72, 1.32, leaf)
+	_blob(surface, Vector3(cx, crown_y + 0.82, cz), 0.62, 1.12, dark_leaf)
+
+static func _willow(surface: SurfaceTool, height: int, shape := 0) -> void:
+	var top := _trunk(surface, height, shape)
+	var leaf := Color("#6fa35a")
+	var dark_leaf := Color("#5a8a4a")
+	var crown_y := top.y + 0.10
+	var cx := top.x
+	var cz := top.z
+	_blob(surface, Vector3(cx, crown_y + 0.35, cz), 0.78, 1.2, leaf)
+	for index in range(6):
+		var angle := TAU * float(index) / 6.0 + float(shape) * 0.2
+		var dir := Vector3(cos(angle), 0.0, sin(angle))
+		var tip := Vector3(cx, crown_y - 0.85, cz) + dir * 1.35
+		_branch(surface, Vector3(cx, crown_y, cz), tip, 0.07)
+		_blob(surface, tip, 0.30, 0.62, dark_leaf)
+
+static func _dead(surface: SurfaceTool, height: int, shape := 0) -> void:
+	var top := _trunk(surface, height, shape)
+	var cx := top.x
+	var cz := top.z
+	var limb_y := float(height) - 1.0
+	if shape != 1:
+		_branch(surface, Vector3(cx, limb_y, cz), Vector3(cx - 0.7, limb_y + 0.4, cz + 0.2), 0.09)
+	if shape != 2:
+		_branch(surface, Vector3(cx, limb_y + 0.3, cz), Vector3(cx + 0.6, limb_y + 0.8, cz - 0.25), 0.08)
+
+static func _cactus(surface: SurfaceTool, height: int, shape := 0) -> void:
+	var levels := clampi(height, 1, 3)
+	var green := Color("#4f7a45")
+	var light := Color("#6a9a5a")
+	for i in range(levels):
+		FacetedMesh.ring(surface, Vector3(0, i, 0), Vector3(0, i + 1, 0), 0.22, 0.20, green if i % 2 == 0 else light, 6)
+	if levels >= 2 and shape != 1:
+		FacetedMesh.ring(surface, Vector3(0.22, 1.1, 0), Vector3(0.72, 1.7, 0), 0.15, 0.13, light, 5)
+		FacetedMesh.ring(surface, Vector3(0.72, 1.7, 0), Vector3(0.72, 2.3, 0), 0.13, 0.0, green, 5)
+	if levels >= 2 and shape == 2:
+		FacetedMesh.ring(surface, Vector3(-0.22, 0.8, 0), Vector3(-0.62, 1.4, 0), 0.14, 0.12, light, 5)
+		FacetedMesh.ring(surface, Vector3(-0.62, 1.4, 0), Vector3(-0.62, 2.0, 0), 0.12, 0.0, green, 5)
+
+static func _reed(surface: SurfaceTool, height: int, shape := 0) -> void:
+	var green := Color("#7a9a55")
+	var dark := Color("#627a45")
+	for index in range(3):
+		var angle := TAU * float(index) / 3.0 + float(shape) * 0.4
+		var offset := Vector3(cos(angle) * 0.12, 0.0, sin(angle) * 0.12)
+		FacetedMesh.ring(surface, offset, offset + Vector3.UP * (1.3 + float(index) * 0.1), 0.025, 0.018, green if index % 2 == 0 else dark, 4)
+
+static func _fern(surface: SurfaceTool, height: int, shape := 0) -> void:
+	var green := Color("#4f7a40")
+	var light := Color("#6a9a55")
+	for index in range(5):
+		var angle := TAU * float(index) / 5.0 + float(shape) * 0.3
+		var dir := Vector3(cos(angle), 0.0, sin(angle))
+		var a := Vector3.ZERO
+		var b := dir * 0.7 + Vector3.UP * 0.15
+		var mid := dir * 0.32 + Vector3.UP * 0.24
+		var side := dir.cross(Vector3.UP) * 0.11
+		FacetedMesh.triangle(surface, a, mid + side, b, green)
+		FacetedMesh.triangle(surface, a, b, mid - side, light)
 
 static func collision_faces(chunks: Dictionary, chunk_pos: Vector2i) -> PackedVector3Array:
 	return collision_faces_from(scan(chunks, chunk_pos))

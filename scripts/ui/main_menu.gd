@@ -38,6 +38,8 @@ var _preset_option: OptionButton
 ## always shows that preset's fixed values and can never inherit a Custom edit.
 var _custom_group: VBoxContainer
 var _base_option: OptionButton
+var _wetland_option: OptionButton
+var _wetland_hint: Label
 var _water_option: OptionButton
 var _reset_button: Button
 var _sliders: Dictionary = {}
@@ -247,6 +249,19 @@ func _build_custom_panel(parent: VBoxContainer) -> void:
 		_water_option.set_item_metadata(_water_option.item_count - 1, key)
 	_water_option.item_selected.connect(func(_index: int) -> void: _on_control_edited())
 	water_row.add_child(_water_option)
+	var wetland_row := HBoxContainer.new()
+	_custom_group.add_child(wetland_row)
+	var wetland_label := _make_label("Wetlands", 13)
+	wetland_label.custom_minimum_size = Vector2(150, 0)
+	wetland_row.add_child(wetland_label)
+	_wetland_option = OptionButton.new()
+	_wetland_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for level: String in GenerationSettings.WETLAND_LEVELS:
+		_wetland_option.add_item(level.capitalize())
+	_wetland_option.item_selected.connect(func(_index: int) -> void: _on_control_edited())
+	wetland_row.add_child(_wetland_option)
+	_wetland_hint = _make_label("Wetlands need inland rivers or lakes.", 12)
+	_custom_group.add_child(_wetland_hint)
 
 	var actions := HBoxContainer.new()
 	_custom_group.add_child(actions)
@@ -365,6 +380,10 @@ func _sync_controls(settings: Dictionary) -> void:
 	if _water_option != null:
 		var water_index := GenerationSettings.WATER_FEATURES.find(String(settings.get("water", "river")))
 		_water_option.select(maxi(0, water_index))
+	if _wetland_option != null:
+		_wetland_option.select(maxi(0, GenerationSettings.WETLAND_LEVELS.find(settings.get("wetlands", "off"))))
+		_wetland_option.disabled = settings.get("water", "none") == "none"
+		_wetland_hint.visible = _wetland_option.disabled
 	if _base_option != null:
 		var base := String(settings.get("custom_base", ""))
 		_base_option.select(maxi(0, GenerationSettings.CUSTOM_BASES.find(base)))
@@ -375,6 +394,8 @@ func _on_control_edited() -> void:
 	# Editing any advanced control switches the island to Custom while keeping
 	# the values currently shown.
 	_custom_settings = _read_controls()
+	_wetland_option.disabled = _custom_settings.water == "none"
+	_wetland_hint.visible = _wetland_option.disabled
 	var custom_index := GenerationSettings.PRESET_ORDER.size()
 	_syncing = true
 	if _preset_option.selected != custom_index:
@@ -399,6 +420,8 @@ func _read_controls() -> Dictionary:
 		settings[key] = slider.value / 100.0
 	if _water_option != null and _water_option.selected >= 0:
 		settings["water"] = String(_water_option.get_item_metadata(_water_option.selected))
+	if _wetland_option != null:
+		settings["wetlands"] = GenerationSettings.WETLAND_LEVELS[_wetland_option.selected]
 	return GenerationSettings.clamp_custom(settings)
 
 func get_generation_settings() -> Dictionary:

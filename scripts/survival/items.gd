@@ -53,6 +53,12 @@ const HARVEST := {
 	Blocks.NATURAL_CONIFER: {"item": "log", "quantity": 6, "seconds": 1.9, "tool": "axe"},
 	Blocks.NATURAL_PALM: {"item": "log", "quantity": 5, "bonus_item": "coconut", "bonus_quantity": 3, "bonus_chance": 1.0, "seconds": 1.9, "tool": "axe"},
 	Blocks.NATURAL_TRUNK: {"item": "log", "seconds": 1.8, "tool": "axe"},
+	Blocks.NATURAL_DEAD_TREE: {"item": "log", "quantity": 3, "seconds": 1.6, "tool": "axe"},
+	Blocks.NATURAL_CACTUS: {"seconds": 0.6, "tool": "axe"},
+	Blocks.NATURAL_BIRCH: {"item": "log", "quantity": 5, "seconds": 1.8, "tool": "axe"},
+	Blocks.NATURAL_WILLOW: {"item": "log", "quantity": 6, "seconds": 1.9, "tool": "axe"},
+	Blocks.NATURAL_REED: {"item": "stick", "quantity": 2, "seconds": 0.4},
+	Blocks.NATURAL_FERN: {"seconds": 0.2},
 	Blocks.LEAVES: {"item": "leaves", "seconds": 0.25},
 	Blocks.DIRT: {"item": "dirt", "seconds": 0.45},
 	Blocks.GRASS: {"item": "dirt", "seconds": 0.45},
@@ -69,6 +75,9 @@ const HARVEST := {
 
 ## Stable position-based yield rolls prevent save/reload or cancelled work from
 ## rerolling a plant. Both player and NPC harvesting call this helper.
+static func yields_logs(block: int) -> bool:
+	return block != Blocks.NATURAL_TRUNK and HARVEST.get(block, {}).get("item", "") == "log"
+
 static func harvest_yields(block: int, cell: Vector3i, world_seed: int) -> Dictionary:
 	var rule: Dictionary = HARVEST.get(block, {})
 	var result := {}
