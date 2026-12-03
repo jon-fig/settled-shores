@@ -1,7 +1,7 @@
 # Agent guide
 
-Repository instructions for coding agents and contributors working on Good
-Blocks. Read this before changing anything, then read the guide for the system
+Repository instructions for coding agents and contributors working on Settled
+Shores. Read this before changing anything, then read the guide for the system
 you are touching in `docs/`.
 
 ## Visual assets: consult the art references first

@@ -1,6 +1,6 @@
 # Development
 
-Good Blocks uses the standard Godot 4.7.x build, GDScript and the Compatibility renderer. Open the repository root as a Godot project or launch it with `godot --path .`. On Windows, use the installed Godot executable path if `godot` is absent from PATH. Linux installations may expose `godot4`. No external service is needed for the deterministic simulation.
+Settled Shores uses the standard Godot 4.7.x build, GDScript and the Compatibility renderer. Open the repository root as a Godot project or launch it with `godot --path .`. On Windows, use the installed Godot executable path if `godot` is absent from PATH. Linux installations may expose `godot4`. No external service is needed for the deterministic simulation.
 
 ## Run and verify
 

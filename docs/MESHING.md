@@ -5,7 +5,7 @@ This records the Milestone 3.1 measurements and decision. See [architecture](ARC
 ## Question
 
 Would greedy meshing meaningfully reduce triangle counts, mesh generation time,
-collision complexity, memory use and rendering overhead in Good Blocks?
+collision complexity, memory use and rendering overhead in Settled Shores?
 
 The current mesher emits one quad for each visible block face, skips buried
 blocks and decorations, bakes face brightness and a deterministic per-block tint
@@ -77,7 +77,7 @@ Milestone 3.1 did not modify `ChunkMesher`'s output or algorithm.
   triangles would help here. Rendering would also gain from fewer vertices, but
   the target GTX 750 Ti is already achieving 413–457 FPS at 1280×720 with three
   villagers and the current mesher, so rendering is not the current bottleneck.
-- Per-block tint is part of Good Blocks' visual identity. Merging with tint
+- Per-block tint is part of Settled Shores' visual identity. Merging with tint
   buckets introduces visible banding on large surfaces. Merging without
   quantisation would only combine blocks whose tint hashes match exactly, which
   is rare in practice.
