@@ -55,3 +55,6 @@ tests/*.png.import
 
 # Python bytecode from the local CLI
 __pycache__/
+
+# Repository-local Python tooling environment
+.venv-tools/

@@ -1,4 +1,4 @@
-# Contributing to Good Blocks
+# Contributing to Settled Shores
 
 ## Workflow
 

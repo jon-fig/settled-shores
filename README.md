@@ -1,8 +1,8 @@
-# Good Blocks
+# Settled Shores
 
-[![CI](https://github.com/jon-fig/good-blocks/actions/workflows/headless-tests.yml/badge.svg?branch=main)](https://github.com/jon-fig/good-blocks/actions/workflows/headless-tests.yml)
+[![CI](https://github.com/jon-fig/settled-shores/actions/workflows/headless-tests.yml/badge.svg?branch=main)](https://github.com/jon-fig/settled-shores/actions/workflows/headless-tests.yml)
 
-Good Blocks is an original 3D voxel sandbox built with Godot 4.7. Explore deterministic terrain, gather resources, craft equipment, build with blocks, and manage food, water and energy. Three autonomous villagers work, navigate, meet their needs, sleep through simulated nights and speak in world-space bubbles. Their default behavior is deterministic. External OpenAI-compatible models can optionally control individual villagers through the same task and communication interfaces.
+Settled Shores is a lightweight voxel survival and settlement simulation built with Godot 4.7. Explore deterministic terrain, gather resources, craft equipment, build with blocks, and manage food, water and energy. Three autonomous villagers work, navigate, meet their needs, sleep through simulated nights and speak in world-space bubbles. Their default behavior is deterministic. External OpenAI-compatible models can optionally control individual villagers through the same task and communication interfaces.
 
 ## Play
 
@@ -38,7 +38,7 @@ The HUD shows the three survival reserves, selected item and world time. The inv
 
 ## Technology
 
-Good Blocks uses the standard Godot **4.7.x** build, GDScript and the **Compatibility / OpenGL 3.3** renderer. Terrain is stored in 16×16×64 voxel chunks and rendered with a custom visible face mesher. World generation is deterministic and versioned. Villagers use a custom bounded grid pathfinder and validated task executor. The deterministic game needs no external service; external models are optional, explicitly enabled and never required to play.
+Settled Shores uses the standard Godot **4.7.x** build, GDScript and the **Compatibility / OpenGL 3.3** renderer. Terrain is stored in 16×16×64 voxel chunks and rendered with a custom visible face mesher. World generation is deterministic and versioned. Villagers use a custom bounded grid pathfinder and validated task executor. The deterministic game needs no external service; external models are optional, explicitly enabled and never required to play.
 
 ## Install and run
 
@@ -79,7 +79,7 @@ The suite includes data tests and scene smoke tests. A focused LLM suite with mo
 
 ## AI-assisted development
 
-Good Blocks is developed with assistance from AI coding tools. Work is directed
+Settled Shores is developed with assistance from AI coding tools. Work is directed
 by human-written specifications and reviewed by the maintainer, and gameplay
 changes are checked in the running game. The repository ships an automated suite
 of data tests and scene smoke tests (`godot --headless --path . --script res://tests/run_tests.gd`)

@@ -1,6 +1,6 @@
 # Art direction
 
-Good Blocks is **70% stylized low-poly fantasy and 30% cozy voxel**. Every new
+Settled Shores is **70% stylized low-poly fantasy and 30% cozy voxel**. Every new
 material, model, prop, crop or character should read as one world: chunky carved
 forms living in a block-built landscape, not two art styles glued together.
 

@@ -1,6 +1,6 @@
 # Gameplay
 
-Good Blocks is a first-person voxel sandbox. See the [README](../README.md) for installation and the [developer guide](DEVELOPMENT.md) for test commands.
+Settled Shores is a first-person voxel sandbox. See the [README](../README.md) for installation and the [developer guide](DEVELOPMENT.md) for test commands.
 
 ## Starting a world
 

@@ -22,6 +22,7 @@ const SUITES := [
 	preload("res://tests/test_save.gd"),
 	preload("res://tests/test_console.gd"),
 	preload("res://tests/test_settings.gd"),
+	preload("res://tests/test_user_data_migration.gd"),
 	preload("res://tests/test_social.gd"),
 	preload("res://tests/test_communication.gd"),
 	preload("res://tests/test_milestone12.gd"),
@@ -44,7 +45,7 @@ const SUITES := [
 const SMOKE_TEST := preload("res://tests/smoke_test.gd")
 
 func _initialize() -> void:
-	print("=== Good Blocks test suite ===")
+	print("=== Settled Shores test suite ===")
 	InputActions.setup()
 
 	var tf := TestFramework.new()

@@ -1,6 +1,37 @@
 # Development
 
-Good Blocks uses the standard Godot 4.7.x build, GDScript and the Compatibility renderer. Open the repository root as a Godot project or launch it with `godot --path .`. On Windows, use the installed Godot executable path if `godot` is absent from PATH. Linux installations may expose `godot4`. No external service is needed for the deterministic simulation.
+Settled Shores uses the standard Godot 4.7.x build, GDScript and the Compatibility renderer. Open the repository root as a Godot project or launch it with `godot --path .`. On Windows, use the installed Godot executable path if `godot` is absent from PATH. Linux installations may expose `godot4`. No external service is needed for the deterministic simulation.
+
+## Python tooling environment
+
+Python is only used for auxiliary development tools, such as the developer
+bridge client in `cli/`. Keep those tools isolated from the operating system's
+Python installation with the repository-local `.venv-tools` environment. The
+environment is ignored by Git and must not be committed.
+
+Create it once from the repository root if it does not exist:
+
+```text
+python3 -m venv .venv-tools
+```
+
+Use the environment explicitly when running a Python tool:
+
+```text
+.venv-tools/bin/python cli/gb_dev.py ping
+```
+
+Alternatively, activate it for the current shell:
+
+```text
+source .venv-tools/bin/activate
+python cli/gb_dev.py ping
+```
+
+Install any recurring Python dependencies into this environment only. Do not
+install packages globally or bypass an externally managed Python environment.
+If dependencies become recurring, record them in `requirements-tools.txt` and
+install them with `.venv-tools/bin/python -m pip install -r requirements-tools.txt`.
 
 ## Run and verify
 

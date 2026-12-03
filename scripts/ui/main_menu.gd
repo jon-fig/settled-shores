@@ -95,11 +95,11 @@ func _build() -> void:
 	column.add_theme_constant_override("separation", 8)
 	center.add_child(column)
 
-	var title := _make_label("GOOD BLOCKS", 40)
+	var title := _make_label("Settled Shores", 40)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	column.add_child(title)
 
-	var subtitle := _make_label("A lightweight voxel sandbox", 16)
+	var subtitle := _make_label("A voxel survival and settlement simulation", 16)
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	subtitle.modulate = Color(0.75, 0.8, 0.85)
 	column.add_child(subtitle)
@@ -170,7 +170,7 @@ func _build() -> void:
 	_confirm = ConfirmationDialog.new()
 	_confirm.title = "Replace saved world?"
 	_confirm.dialog_text = (
-		"A saved world already exists, and Good Blocks has a single save slot.\n"
+		"A saved world already exists, and Settled Shores has a single save slot.\n"
 		+ "Creating a new world will replace that save the next time you press F5."
 	)
 	_confirm.ok_button_text = "Create New World"

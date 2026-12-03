@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dependency-free client for the Good Blocks developer bridge.
+"""Dependency-free client for the Settled Shores developer bridge.
 
 The game listens on 127.0.0.1 only, and only after a developer explicitly starts
 the bridge. Every request carries the session token minted at start-up, which is
@@ -181,7 +181,7 @@ def wait_for_task(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="gb_dev.py",
-        description="Query and drive a running Good Blocks instance through its local bridge.",
+        description="Query and drive a running Settled Shores instance through its local bridge.",
     )
     parser.add_argument("--host", default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
