@@ -392,7 +392,18 @@ func _resource_search(tf: TestFramework) -> void:
 	tf.equal(result.get("cell"), stone, "exposed stone beyond the standing-cell flood has a work site")
 	tf.equal(_search_result(world, origin, Blocks.STONE), result, "repeated searches select the same work site")
 	world.remove_block(stone)
-	tf.equal(_search_result(world, origin, Blocks.STONE).get("code"), "SEARCH_BUDGET_EXHAUSTED", "terrain edit invalidates previous target and reports truncated flood")
+	# Round 5 correction: removing the only stone leaves a complete 65x65 area
+	# scan with zero candidates. The walkable flood still truncates at its cell
+	# limit, but that says nothing about whether stone exists, so the result must
+	# be a conclusive RESOURCE_NOT_FOUND rather than a misleading budget report.
+	var removed := _search_result(world, origin, Blocks.STONE)
+	tf.equal(removed.get("code"), "RESOURCE_NOT_FOUND", "removing the only resource reports it is absent, not an exhausted budget")
+	tf.check(bool(removed.get("area_complete", false)), "the search area scan completed before reporting absence")
+	tf.check(not bool(removed.get("budget_exhausted", true)), "a complete scan is not reported as a budget exhaustion")
+	tf.check(String(removed.get("reason", "")).contains("No matching resource"), "the failure reason states the resource is absent")
+	var absent := _search_result(world, origin, Blocks.SNOW)
+	tf.equal(absent.get("code"), "RESOURCE_NOT_FOUND", "a resource that never existed is reported absent")
+	tf.check(not bool(absent.get("budget_exhausted", true)), "absence of an unregistered resource is not a budget report")
 	world.set_block(origin + Vector3i.UP * 4, Blocks.WOOD)
 	var perch := origin + Vector3i.UP * 5
 	for dir in VoxelNavigation.DIRS_4:

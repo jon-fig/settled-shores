@@ -426,6 +426,7 @@ func info_report(npc_id: String) -> String:
 	var info := villager.get_debug_info()
 	var destination: Vector3i = info["destination"]
 	var position: Vector3 = info["position"]
+	var search := search_diagnostics(villager)
 	return (
 		"ID: %s   Name: %s   State: %s   Controller: %s\n"
 		+ "Position: %.2f, %.2f, %.2f   Destination: %d, %d, %d\n"
@@ -442,6 +443,24 @@ func info_report(npc_id: String) -> String:
 		JSON.stringify(villager.tasks.last_need_result),
 		JSON.stringify(villager.survival.needs), JSON.stringify(villager.survival.inventory.stacks()),
 		JSON.stringify(info.rest),
+	] + search
+
+## Compact one-line summary of the most recent resource search, appended to
+## npc_info. The full diagnostics (area completion, truncation flags, rejection)
+## stay in Last result; this line makes the budget that was hit obvious.
+func search_diagnostics(villager: Villager) -> String:
+	if villager == null or villager.tasks == null:
+		return ""
+	var last: Dictionary = villager.tasks.last_result
+	var diagnostics: Dictionary = last.get("diagnostics", {})
+	if diagnostics.is_empty() or not diagnostics.has("code"):
+		return ""
+	return "\nLast search: %s · resource=%s candidates=%d valid_stands=%d path_probes=%d/%d cells=%d area_complete=%s budget_exhausted=%s" % [
+		String(diagnostics.get("code", "")), int(diagnostics.get("resource", 0)),
+		int(diagnostics.get("candidates", 0)), int(diagnostics.get("valid_stands", 0)),
+		int(diagnostics.get("path_probes", 0)), ResourceSearch.MAX_PATH_PROBES,
+		int(diagnostics.get("cells", 0)),
+		str(diagnostics.get("area_complete", false)), str(diagnostics.get("budget_exhausted", false)),
 	]
 
 func _process(delta: float) -> void:
