@@ -1,16 +1,16 @@
 class_name HarvestAction
-extends RefCounted
+extends TimedAction
 ## Both actors validate the same timed action. Players leave a ground pile
 ## while villagers receive their gathered unit in their own inventory.
+##
+## Timing comes from TimedAction; the reward happens once, on completion, and
+## only after the target, tool, reach and ownership are all revalidated.
 
 const REACH := 4.5
 const WORKBENCH_REACH := 3.4
 var cell: Vector3i
 var block: int
 var tool: String
-var remaining := 0.0
-var duration := 0.0
-var active := false
 var natural_only := false
 
 static func can_reach(world: VoxelWorld, eye: Vector3, target: Vector3i, reach := REACH) -> bool:
@@ -26,6 +26,7 @@ static func can_reach(world: VoxelWorld, eye: Vector3, target: Vector3i, reach :
 
 func begin(world: VoxelWorld, bag: Inventory, eye: Vector3, target: Vector3i, natural := false) -> String:
 	active = false
+	completed = false
 	cell = world.tree_root(target) if Blocks.is_tree(world.get_block(target)) else target
 	block = world.get_block(cell)
 	natural_only = natural
@@ -35,29 +36,28 @@ func begin(world: VoxelWorld, bag: Inventory, eye: Vector3, target: Vector3i, na
 	if not can_reach(world, eye, cell) or (natural and world.placed_resources.has(cell)):
 		return "Target unavailable."
 	var rule: Dictionary = Items.HARVEST[block]
-	var equipped: Dictionary = Items.DEFINITIONS.get(tool, {})
-	var matched: bool = rule.has("tool") and rule.tool == equipped.get("kind", "")
+	var matched := Items.matching_tool(block, tool)
 	if rule.get("required", false) and not matched:
 		return "Equip a %s first." % rule.tool
-	duration = float(rule.seconds) / (float(equipped.speed) if matched else 1.0)
-	remaining = duration
-	active = true
-	return ""
+	if not Items.harvest_seconds(block, tool) > 0.0:
+		return "This block cannot be harvested."
+	return begin_timed(Items.harvest_seconds(block, tool), "harvest", cell)
 
 ## Returns running, completed, or failed with a concise reason.
 func advance(world: VoxelWorld, bag: Inventory, eye: Vector3, seconds: float, drop := false) -> Dictionary:
 	if not active:
 		return {"status": "failed", "reason": "Action is inactive."}
 	if not is_finite(seconds) or seconds < 0.0:
-		active = false
+		cancel("Invalid action duration.")
 		return {"status": "failed", "reason": "Invalid action duration."}
 	if world.get_block(cell) != block or bag.equipped != tool or not can_reach(world, eye, cell) or (natural_only and world.placed_resources.has(cell)):
-		active = false
+		cancel("Target or tool changed.")
 		return {"status": "failed", "reason": "Target or tool changed."}
-	remaining -= maxf(0.0, seconds)
-	if remaining > 0.0:
+	var status := advance_timed(seconds)
+	if status == "running":
 		return {"status": "running"}
-	active = false
+	if status == "failed":
+		return {"status": "failed", "reason": failure}
 	var yields := Items.harvest_yields(block, cell, world.world_seed)
 	if world.placed_resources.get(cell, false):
 		yields.clear()
