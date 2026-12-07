@@ -845,6 +845,12 @@ func _on_rest_requested() -> void:
 func _physics_process(delta: float) -> void:
 	if world == null or player == null or npc_manager == null or world.simulation_paused or world.is_preparing():
 		return
+	# Gradual nutrition drips in real time for every actor. The accelerated
+	# observation mode scales it with the simulation so pacing stays consistent.
+	var frame_seconds := delta * float(maxi(1, world.sim_speed))
+	player.survival.tick_restoration(frame_seconds)
+	for npc: Villager in npc_manager.npcs:
+		npc.survival.tick_restoration(frame_seconds)
 	var observing: bool = world.sim_speed > 1
 	var started := Time.get_ticks_usec() if observing or world.profiler.enabled else 0
 	var steps := 0
