@@ -152,6 +152,18 @@ and prefers planting material already carried. LLM controllers expose the same
 actions with compact farm observations (nearby plots, maturity, moisture,
 irrigation, tillable cells, materials and tools). See [Agriculture](AGRICULTURE.md).
 
+## Furnace tending
+
+`VillagerTasks` accepts `tend_furnace` with an optional `station` cell. The
+villager finds the nearest station within 24 blocks, walks to a valid
+interaction cell, then tops up the station input (wood logs), adds fuel from
+its own carried fuel items and collects finished charcoal when the output has
+room. NPC service uses the same validated station transfers as the player
+interface, so an NPC can never fill a slot the player already filled and can
+never award output that has no room. LLM controllers expose the same action
+with furnace observations (nearby stations, station state and carried
+materials). See [ARCHITECTURE](ARCHITECTURE.md).
+
 ## Limits
 
 Wandering candidates are accepted only when bounded navigation finds routes both to the candidate and back to the villager's origin. This filters one-way ledges and drops during ordinary wandering. Resource and bed searches use fixed budgets, so distant, disconnected or enclosed sites may fail. A physically enclosed villager may need a terrain edit. Swimming is surface-only: there is no diving, underwater gathering, oxygen or drowning, and villagers do not operate boats. A swimmer that cannot find a shoreline exit reports a blocked route instead of circling indefinitely. Bed preference grants no ownership. Hearing and bubble visibility use distance without wall occlusion. Speech bubbles are presentation only: they are capped, nearby-only and not an off-screen conversation indicator. Social history, inboxes, conversations and bubbles reset on reload. LLM controller assignment and model memory are session state; AI provider/model/budget preferences are machine settings. Live Groq/NVIDIA compatibility is not covered by automated tests, which use the mock provider. External decisions use structured observations while Godot remains responsible for execution and validation.

@@ -21,6 +21,7 @@ const ACTIONS := [
 	{"action": "eat", "arguments": "", "description": "Eat carried food, gathering berries first if needed."},
 	{"action": "drink", "arguments": "", "description": "Drink carried water, refilling a flask at water if needed."},
 	{"action": "rest", "arguments": "", "description": "Rest on the ground or in a reserved bed."},
+	{"action": "tend_furnace", "arguments": "", "description": "Load a nearby furnace and collect its finished output."},
 ]
 
 ## Default screenshot directory. Ignored by Git, so agent captures never land in
@@ -287,7 +288,7 @@ func build_request(action_name: String, args: PackedStringArray) -> Dictionary:
 				if not String(args[1]).is_valid_int():
 					return {"ok": false, "error": "quantity must be a whole number."}
 				request["quantity"] = String(args[1]).to_int()
-		"eat", "drink", "rest", "fill_bucket":
+		"eat", "drink", "rest", "fill_bucket", "tend_furnace":
 			if not args.is_empty():
 				return {"ok": false, "error": "%s takes no arguments." % action}
 		_:

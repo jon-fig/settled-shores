@@ -240,13 +240,29 @@ func _farm() -> Dictionary:
 
 func _features() -> Dictionary:
 	var beds: Array = []
+	var furnaces: Array = []
 	var origin := npc.get_world_position()
 	for cell: Vector3i in npc.world.beds.entries:
 		var center := VoxelNavigation.center_of(cell)
 		var distance := origin.distance_to(center)
 		if distance <= BED_RADIUS:
 			beds.append({"position": _coords(cell), "distance": snappedf(distance, 0.1)})
-	return {"beds_nearby": beds.slice(0, 3)}
+	# Furnace status is enough to decide whether a walk is worthwhile; the
+	# authoritative check still happens in the task executor.
+	for cell: Vector3i in npc.world.stations.entries:
+		var station: ProcessingStation = npc.world.stations.entries[cell]
+		var distance := origin.distance_to(VoxelNavigation.center_of(cell))
+		if distance > BED_RADIUS:
+			continue
+		furnaces.append({
+			"position": _coords(cell),
+			"distance": snappedf(distance, 0.1),
+			"state": String(station.status().state),
+			"logs": station.input.count("log"),
+			"fuel": station.fuel.stacks(),
+			"charcoal": station.output.count("charcoal"),
+		})
+	return {"beds_nearby": beds.slice(0, 3), "furnaces_nearby": furnaces.slice(0, 2)}
 
 func _scan_resources() -> Array:
 	var origin := npc.get_cell()

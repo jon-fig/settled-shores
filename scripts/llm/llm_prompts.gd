@@ -26,6 +26,7 @@ Actions:
 - {"action":"till|water|harvest","soil":[x,y,z]} / {"action":"fill_bucket"}
 - {"action":"plant","crop":"wheat|carrot|potato|tomato","soil":[x,y,z]}
 - {"action":"eat"} / {"action":"drink"} / {"action":"rest"}
+- {"action":"tend_furnace","station":"optional [x,y,z]"} — load fuel/wood at a nearby furnace and collect charcoal
 - {"action":"speak","text":"short line","target":"optional villager id or player"}
 - {"action":"inspect","target":"optional resource or villager id"}
 - {"action":"wait"} / {"action":"continue"}
@@ -48,6 +49,7 @@ static func action_catalog() -> Array:
 		{"action": "eat", "arguments": {}},
 		{"action": "drink", "arguments": {}},
 		{"action": "rest", "arguments": {}},
+		{"action": "tend_furnace", "arguments": {"station": "optional furnace cell [x,y,z]"}},
 		{"action": "speak", "arguments": {"text": "plain text", "target": "optional actor id"}},
 		{"action": "inspect", "arguments": {"target": "optional resource or actor id"}},
 		{"action": "wait", "arguments": {}},

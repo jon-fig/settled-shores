@@ -14,6 +14,8 @@ const RESOURCES := {"wood": Blocks.WOOD, "stone": Blocks.STONE, "food": Blocks.B
 	"potato": Blocks.WILD_POTATO, "tomato_seed": Blocks.WILD_TOMATO}
 const TIMEOUT := 90.0
 const MAX_RETRIES := 2
+## A villager only walks to a furnace it can actually see in its local world.
+const STATION_SEARCH_RADIUS := 24.0
 const NEED_COOLDOWN := 30.0
 var low_threshold := 35.0
 var critical_threshold := SurvivalState.CRITICAL_RESERVE
@@ -36,6 +38,8 @@ var _work := HarvestAction.new()
 var _craft := CraftAction.new()
 var _target := Vector3i.ZERO
 var _skip := {}
+var _station_cell := ProcessingStations.NO_CELL
+var _station_phase := ""
 var _diagnostics := {}
 var _need_latched := {}
 var _cooldowns := {}
@@ -117,6 +121,15 @@ static func validate_request(raw: Variant) -> String:
 				allowed.append("crop")
 				if not Crops.TYPES.has(raw.get("crop")):
 					return "Unknown crop."
+		"tend_furnace":
+			allowed.append("station")
+			if raw.has("station"):
+				var coords: Variant = raw.station
+				if not coords is Array or coords.size() != 3:
+					return "Expected three coordinates for station."
+				for axis: Variant in coords:
+					if not Items.whole(axis, 0, 65535):
+						return "Invalid station coordinate."
 		"eat", "drink", "rest", "fill_bucket":
 			pass
 		_:
@@ -175,6 +188,8 @@ static func farming_work_sound(action: String) -> String:
 func _reset_execution() -> void:
 	farming.release()
 	_phase = ""
+	_station_phase = ""
+	_station_cell = ProcessingStations.NO_CELL
 	_work.active = false
 	_craft.active = false
 	_search = null
@@ -386,7 +401,76 @@ func tick(npc: Villager, delta: float) -> void:
 		"gather":
 			_work_at_resource(npc, RESOURCES[request.resource], delta)
 			return
+		"tend_furnace":
+			_tend_furnace(npc, request, delta)
+			return
 	_finish(npc, "completed" if error == "" else "failed", error)
+
+## Foundational station work: walk to a reachable side of a furnace, then use
+## the same validated deposit/collect paths the player interface uses. This is
+## one intention, not autonomous technology planning.
+func _tend_furnace(npc: Villager, request: Dictionary, _delta: float) -> void:
+	var bag := npc.survival.inventory
+	if _station_phase == "":
+		var cell := ProcessingStations.NO_CELL
+		if request.has("station"):
+			var coords: Array = request.station
+			cell = Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
+			if not npc.world.stations.has_station(cell):
+				_diagnostics = {"code": "STATION_NOT_FOUND"}
+				_finish(npc, "failed", "There is no furnace at that position.")
+				return
+		else:
+			var nearest := npc.world.stations.nearest(npc.get_world_position(), STATION_SEARCH_RADIUS)
+			if nearest == null:
+				_diagnostics = {"code": "STATION_NOT_FOUND", "radius": STATION_SEARCH_RADIUS}
+				_finish(npc, "failed", "No furnace nearby.")
+				return
+			cell = nearest.cell
+		_station_cell = cell
+		_station_phase = "approach"
+	var station := npc.world.stations.get_station(_station_cell)
+	if station == null:
+		_diagnostics = {"code": "STATION_REMOVED"}
+		_finish(npc, "failed", "The furnace is gone.")
+		return
+	if _station_phase == "approach":
+		var stands := npc.world.stations.interaction_cells(npc.world, _station_cell)
+		if stands.is_empty():
+			_diagnostics = {"code": "NO_INTERACTION_POSITION", "station": _station_cell}
+			_finish(npc, "failed", "There is no clear space beside the furnace.")
+			return
+		if stands.has(npc.get_cell()):
+			_station_phase = "working"
+		else:
+			var walking := false
+			for stand: Vector3i in stands:
+				if npc.move_to_cell(stand):
+					walking = true
+					break
+			if not walking:
+				_diagnostics = {"code": "NO_ROUTE", "station": _station_cell, "stands": stands}
+				_finish(npc, "failed", "No way to reach the furnace.")
+				return
+			_station_phase = "walking"
+			return
+	if _station_phase == "walking":
+		if npc.is_walking():
+			return
+		var stands := npc.world.stations.interaction_cells(npc.world, _station_cell)
+		if not stands.has(npc.get_cell()):
+			# The route stopped short; ask again from the new position rather
+			# than treating a dodged obstacle as a failed job.
+			_station_phase = "approach"
+			return
+		_station_phase = "working"
+	var serviced := station.auto_service(bag)
+	_diagnostics = {"station": _station_cell, "actions": serviced.actions.duplicate(true)}
+	if bool(serviced.ok):
+		_emit_work_sound("impact", npc, 0.55)
+		_finish(npc, "completed")
+	else:
+		_finish(npc, "failed", String(serviced.message))
 
 func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 	var bag := npc.survival.inventory
