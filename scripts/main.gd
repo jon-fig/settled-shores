@@ -17,6 +17,8 @@ var dev_console: DevConsole = null
 var inventory_ui: InventoryPanel
 ## Furnace interaction window. It reads live station state and never owns it.
 var furnace_ui: FurnacePanel
+## Campfire cooking window. Same panel, bound to a campfire's shared FireState.
+var campfire_ui: FurnacePanel
 var _fire_action_cell := FireSources.NO_CELL
 var _fire_action_elapsed := 0.0
 var _torch_ignite_cell := FireSources.NO_CELL
@@ -110,6 +112,10 @@ func _ready() -> void:
 	furnace_ui.name = "FurnaceUi"
 	ui_layer.add_child(furnace_ui)
 	furnace_ui.closed.connect(_on_furnace_closed)
+	campfire_ui = FurnacePanel.new()
+	campfire_ui.name = "CampfireUi"
+	ui_layer.add_child(campfire_ui)
+	campfire_ui.closed.connect(_on_furnace_closed)
 
 	pause_menu = PauseMenu.new()
 	ui_layer.add_child(pause_menu)
@@ -616,6 +622,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			npc_exchange.close()
 			get_viewport().set_input_as_handled()
 		return
+	if campfire_ui != null and campfire_ui.is_open:
+		if event.is_action_pressed("inventory") or event.is_action_pressed("release_mouse") or event.is_action_pressed("ui_cancel") or event.is_action_pressed("cook"):
+			campfire_ui.close()
+			get_viewport().set_input_as_handled()
+		return
 	if furnace_ui != null and furnace_ui.is_open:
 		if event.is_action_pressed("inventory") or event.is_action_pressed("release_mouse") or event.is_action_pressed("ui_cancel"):
 			furnace_ui.close()
@@ -664,6 +675,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("interact"):
 		_try_interact()
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("cook"):
+		_try_cook()
 		get_viewport().set_input_as_handled()
 		return
 
@@ -748,6 +763,8 @@ func _restore_actors(data: Dictionary) -> void:
 		inventory_ui.close()
 	if furnace_ui != null and furnace_ui.is_open:
 		furnace_ui.close()
+	if campfire_ui != null and campfire_ui.is_open:
+		campfire_ui.close()
 	player.survival = SurvivalState.new(Inventory.PLAYER_CAPACITY)
 	if modern:
 		player.survival.restore(entry.survival, entry.get("hotbar", []))
@@ -868,6 +885,37 @@ func _on_furnace_closed() -> void:
 		player.set_controls_enabled(true)
 		player.set_mouse_captured(true)
 
+## F on an aimed campfire opens cooking without disturbing E (light/extinguish)
+## or right-click (refuel). The same key closes the window again.
+func _try_cook() -> void:
+	if world == null or player == null or not player.is_controlling() or player.is_sleeping():
+		return
+	if world.sim_speed > 1:
+		return
+	var camera := player.get_camera()
+	var campfire := world.aimed_campfire(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
+	if campfire == FireSources.NO_CELL:
+		return
+	_open_campfire_cooking(campfire)
+
+func _open_campfire_cooking(cell: Vector3i) -> void:
+	if campfire_ui == null or world == null or player == null:
+		return
+	var station := world.campfire_station(cell)
+	if station == null:
+		return
+	player.building_tool.cancel_harvest()
+	player.building_tool.hide_target()
+	hud.set_interaction_prompt("")
+	player.set_controls_enabled(false)
+	player.set_mouse_captured(false)
+	hud.set_paused(false)
+	hud.hide()
+	var error := campfire_ui.open(player, world, station)
+	if error != "":
+		hud.show_notification(error, 3.0, "warning")
+		_on_furnace_closed()
+
 ## Applies and persists V-Sync. Shared by the console and future settings UI.
 func apply_vsync(enabled: bool) -> void:
 	if settings != null:
@@ -906,6 +954,9 @@ func _physics_process(delta: float) -> void:
 	# Placed stations keep working while the interface is closed, while the
 	# player walks away and while their chunk has no visual node at all.
 	world.stations.advance(frame_seconds)
+	# Campfire cooking reads the fire state before the fire burns this frame's
+	# seconds, so the last sliver of a flame can still finish a cycle.
+	world.campfire_cooking.advance(frame_seconds, world.fire_sources)
 	world.fire_sources.advance(frame_seconds)
 	_advance_inventory_torch(frame_seconds)
 	var observing: bool = world.sim_speed > 1
@@ -1196,7 +1247,8 @@ func _process(delta: float) -> void:
 		return
 	var campfire := world.aimed_campfire(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
 	if campfire != FireSources.NO_CELL:
-		hud.set_interaction_prompt("E — Light campfire (hold)" if not world.fire_sources.is_burning(campfire) else "E — Extinguish campfire")
+		var fire := "E — Light campfire (hold)" if not world.fire_sources.is_burning(campfire) else "E — Extinguish campfire"
+		hud.set_interaction_prompt("%s · F — Cook" % fire)
 		return
 	var fire_cell := world.aimed_fire_source(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
 	if fire_cell != FireSources.NO_CELL and world.fire_sources.kind_at(fire_cell) == "torch" and world.fire_sources.is_burning(fire_cell):

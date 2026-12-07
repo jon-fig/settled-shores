@@ -25,6 +25,7 @@ const BINDINGS := {
 	"rotate_structure": [KEY_R],
 	"toggle_viewmodel": [KEY_V],
 	"interact": [KEY_E],
+	"cook": [KEY_F],
 	"chat": [KEY_T],
 }
 
