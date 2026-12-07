@@ -31,6 +31,11 @@ const DEFINITIONS := {
 	"stone_hoe": {"name": "Stone hoe", "category": "tool", "kind": "hoe", "speed": 1.0, "stack": 1},
 	"wheat_seed": {"name": "Wheat seeds", "category": "seed", "stack": 32},
 	"wheat": {"name": "Wheat", "category": "food", "stack": 24},
+	# Round 2 processing: charcoal is both a furnace fuel and a material.
+	"charcoal": {"name": "Charcoal", "category": "material", "stack": 32},
+	# A placeable processing station, not a voxel block: the world registry owns
+	# its cell, contents and orientation.
+	"furnace": {"name": "Stone furnace", "category": "station", "stack": 4},
 	"carrot": {"name": "Carrot", "category": "food", "stack": 16},
 	"potato": {"name": "Potato", "category": "food", "stack": 16},
 	"tomato_seed": {"name": "Tomato seeds", "category": "seed", "stack": 32},
@@ -124,11 +129,15 @@ static func description(id: String) -> String:
 	var item: Dictionary = DEFINITIONS.get(id, {})
 	if id == "stone_hoe":
 		return "Right-click clear grass or dirt to till a plot."
+	if id == "charcoal":
+		return "Burns for %d seconds in a furnace." % roundi(Fuel.burn_seconds("charcoal"))
 	if Crops.from_seed(id) != "":
 		return "Right-click tilled soil to plant." + (" Use from the bag to eat." if item.category == "food" else "")
 	match item.get("category", ""):
 		"furniture":
 			return "Right-click a clear floor with the bed selected. Aim at a placed bed and press E to sleep."
+		"station":
+			return "Right-click clear, solid ground to place. Aim at it and press E to load wood and fuel."
 		"tool":
 			return "Select its hotbar slot to equip. Speeds up %s harvests." % String(item.kind)
 		"food":

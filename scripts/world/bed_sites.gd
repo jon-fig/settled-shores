@@ -25,6 +25,8 @@ func can_place(world: Node, cell: Vector3i, facing: int) -> bool:
 			return false
 		if footprint.has(part) or world.drops.has(part) or world.get_block(part) != Blocks.AIR:
 			return false
+		if world.stations != null and world.stations.footprint.has(part):
+			return false
 		if world.get_block(part + Vector3i.UP) != Blocks.AIR or not Blocks.is_solid(world.get_block(part + Vector3i.DOWN)):
 			return false
 	return true

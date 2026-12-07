@@ -47,6 +47,9 @@ var villager_material := StandardMaterial3D.new()
 var edit_profiler := EditProfiler.new()
 var clock := SimulationClock.new()
 var beds := BedSites.new()
+## Placed processing stations (furnaces). Data is authoritative here; visuals
+## follow chunk residency and never hold simulation state.
+var stations := ProcessingStations.new()
 ## Placed player boats. Boats move, so they are a small list rather than cells.
 var boats: Array[Boat] = []
 var _next_boat_id := 1
@@ -826,6 +829,7 @@ func clear() -> void:
 	_ao_revision += 1
 	_clear_boats()
 	beds.clear()
+	stations.clear()
 	for node: Node in drops.values():
 		_destroy_node(node)
 	drops.clear()
@@ -898,6 +902,8 @@ func is_walkable(world_pos: Vector3i) -> bool:
 		return false
 	if beds.footprint.has(world_pos) or beds.footprint.has(world_pos + Vector3i.UP):
 		return false
+	if stations.footprint.has(world_pos):
+		return false
 	# Decorations (grass, flowers, bushes) are walk-through.
 	if not Blocks.is_passable(get_block(world_pos)) or not Blocks.is_passable(get_block(world_pos + Vector3i.UP)):
 		return false
@@ -944,6 +950,8 @@ func get_world_state() -> Dictionary:
 		"draw_blocks": int(DrawDistance.blocks(draw_distance)),
 		"chunks_visible": _resident.size(),
 		"chunks_collision": _collision_held.size(),
+		"stations": stations.count(),
+		"stations_rendered": stations.rendered_count(),
 	}
 
 # ---------------------------------------------------------------------------
@@ -995,6 +1003,9 @@ func fell_tree(cell: Vector3i) -> bool:
 	return true
 
 func place_bed(cell: Vector3i, facing: int) -> bool:
+	for part: Vector3i in [cell, cell + BedSites.DIRECTIONS[posmod(facing, 4)]]:
+		if stations.footprint.has(part):
+			return false
 	if not beds.place(self, cell, facing):
 		return false
 	_refresh_bed_grass(cell, facing)
@@ -1016,6 +1027,22 @@ func aimed_bed(origin: Vector3, direction: Vector3, reach: float) -> Vector3i:
 		return BedSites.NONE
 	return raycast_blocks(origin, direction, reach, true).get("bed", BedSites.NONE)
 
+## Cell of the placed processing station under the aim ray, or NO_CELL.
+func aimed_station(origin: Vector3, direction: Vector3, reach: float) -> Vector3i:
+	if stations.entries.is_empty():
+		return ProcessingStations.NO_CELL
+	return raycast_blocks(origin, direction, reach, false, true).get("station", ProcessingStations.NO_CELL)
+
+## Places a Stone Furnace from its item. Facing follows the player's view when
+## supplied; the registry validates the cell before anything is written.
+func place_furnace(cell: Vector3i, facing: int) -> bool:
+	return stations.place(self, cell, facing) != null
+
+## Removes a station and recovers it plus its contents as ground items. The
+## result is {ok, error, recovered} and nothing changes on failure.
+func remove_furnace(cell: Vector3i) -> Dictionary:
+	return stations.remove(self, cell)
+
 ## Applies a batch of {"position": Vector3i, "block": int} edits atomically.
 ## All edits are validated first; if any is invalid nothing is written.
 ## Built resources are reserved from NPC harvests. Paid blocks can be recovered by the player.
@@ -1036,6 +1063,10 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 		var world_pos: Vector3i = edit.get("position", Vector3i.ZERO)
 		var block_id := int(edit.get("block", Blocks.AIR))
 		if (block_id != Blocks.AIR and (beds.footprint.has(world_pos) or beds.footprint.has(world_pos - Vector3i.UP))) or (not Blocks.is_solid(block_id) and beds.footprint.has(world_pos + Vector3i.UP)):
+			return false
+		# A station owns its cell. Digging out the support beneath it is also
+		# refused, so a furnace can never be left floating or half-detached.
+		if stations.footprint.has(world_pos) or (not Blocks.is_solid(block_id) and stations.footprint.has(world_pos + Vector3i.UP)):
 			return false
 		# Water may share a cell with a ground item so flow cannot be dammed by
 		# a pickup; other block placement still leaves drops alone.
@@ -1895,9 +1926,13 @@ func _build_stream_chunk(chunk_pos: Vector2i) -> void:
 		if profiler.enabled:
 			profiler.add_count("stream_water_requests", 1)
 	node.visible = true
+	stations.on_chunk_resident(self, chunk_pos)
 	_stream_built += 1
 
 func _release_chunk_visual(chunk_pos: Vector2i) -> void:
+	# Only the station's visual leaves with the chunk; its data and progress
+	# stay in the registry and keep ticking.
+	stations.on_chunk_released(chunk_pos)
 	terrain_jobs.invalidate(chunk_pos)
 	_terrain_collision_cache.erase(chunk_pos)
 	var node: ChunkNode = chunk_nodes.get(chunk_pos)
@@ -1982,7 +2017,7 @@ func _near_focus_point(chunk_pos: Vector2i, radius: int) -> bool:
 
 ## Amanatides & Woo voxel traversal from [param origin] along [param direction].
 ## Returns {} or {position: Vector3i, normal: Vector3i, block_id: int, distance: float}.
-func raycast_blocks(origin: Vector3, direction: Vector3, max_distance: float, include_beds := false) -> Dictionary:
+func raycast_blocks(origin: Vector3, direction: Vector3, max_distance: float, include_beds := false, include_stations := false) -> Dictionary:
 	if direction.length_squared() < 0.000001:
 		return {}
 
@@ -2016,6 +2051,8 @@ func raycast_blocks(origin: Vector3, direction: Vector3, max_distance: float, in
 			var hit: Variant = BedSites.bounds(bed, beds.entries[bed].facing).intersects_segment(origin, origin + dir * max_distance)
 			if hit is Vector3:
 				return {"bed": bed, "distance": origin.distance_to(hit)}
+		if include_stations and stations.footprint.has(cell):
+			return {"station": cell, "distance": distance}
 		var block_id := get_block(cell)
 		if block_id != Blocks.AIR:
 			return {
@@ -2056,7 +2093,7 @@ func can_place_structure(template_id: String, origin: Vector3i, rotation := 0, a
 		var world_pos: Vector3i = origin + entry["offset"]
 		if not is_inside(world_pos):
 			return {"ok": false, "error": "structure does not fit inside the world here"}
-		if beds.footprint.has(world_pos) or beds.footprint.has(world_pos - Vector3i.UP):
+		if beds.footprint.has(world_pos) or beds.footprint.has(world_pos - Vector3i.UP) or stations.footprint.has(world_pos):
 			return {"ok": false, "error": "structure would overlap a bed"}
 		if avoid.has_volume() and block_intersects_aabb(world_pos, avoid):
 			return {"ok": false, "error": "structure would overlap the player"}
@@ -2136,6 +2173,18 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 			var key := "%d,%d" % [chunk_pos.x, chunk_pos.y]
 			if not payload.chunks.has(key):
 				payload.chunks[key] = Marshalls.raw_to_base64(chunks[chunk_pos].blocks)
+	payload.stations = stations.save_data()
+	# A station's own chunk and its supporting chunk are stored even when they
+	# are otherwise untouched, so a load can validate the placement before the
+	# current session is replaced.
+	for row: Dictionary in payload.stations:
+		var coords: Array = row.cell
+		var station_cell := Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
+		for part: Vector3i in [station_cell, station_cell + Vector3i.DOWN]:
+			var chunk_pos := WorldConfig.world_to_chunk(part)
+			var key := "%d,%d" % [chunk_pos.x, chunk_pos.y]
+			if not payload.chunks.has(key):
+				payload.chunks[key] = Marshalls.raw_to_base64(chunks[chunk_pos].blocks)
 	payload.ground_items = []
 	for cell: Vector3i in drops:
 		payload.ground_items.append([cell.x, cell.y, cell.z, drops[cell].get_meta("item"), drops[cell].get_meta("count")])
@@ -2190,6 +2239,9 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 	var bed_error := BedSites.validate_saved(payload, loaded)
 	if bed_error != "":
 		return bed_error
+	var station_error := ProcessingStations.validate_saved(payload, loaded)
+	if station_error != "":
+		return station_error
 	var saved_drops := {}
 	var rows: Variant = payload.get("ground_items", [])
 	if not rows is Array or rows.size() > DROP_LIMIT:
@@ -2265,6 +2317,9 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 		spawn_boat_at(origin, float(entry.get("heading", 0.0)), String(entry.get("id", "")))
 	for row: Array in payload.get("beds", []):
 		beds.place(self, Vector3i(row[0], row[1], row[2]), int(row[3]))
+	var station_restore := stations.restore(self, payload.get("stations", []))
+	if station_restore != "":
+		return station_restore
 	placed_resources = protected_cells
 	clock = SimulationClock.new()
 	if int(payload.format_version) >= 3:

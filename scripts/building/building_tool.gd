@@ -12,6 +12,7 @@ signal feedback(message: String)
 const REACH := 6.0
 const BED_HARVEST_SECONDS := SurvivalBalance.BED_HARVEST_SECONDS
 const BOAT_RECOVER_SECONDS := SurvivalBalance.BOAT_RECOVER_SECONDS
+const STATION_REMOVE_SECONDS := SurvivalBalance.STATION_REMOVE_SECONDS
 const HIGHLIGHT_COLOR := Color(0.05, 0.05, 0.05, 0.85)
 const WIREFRAME_VALID_COLOR := Color(0.35, 1.0, 0.45, 0.9)
 const WIREFRAME_INVALID_COLOR := Color(1.0, 0.35, 0.35, 0.9)
@@ -61,6 +62,8 @@ var _bed_body: StaticBody3D
 var _bed_remaining := 0.0
 var _boat_target: Boat = null
 var _boat_remaining := 0.0
+var _station_target := ProcessingStations.NO_CELL
+var _station_remaining := 0.0
 
 func setup(p_world: VoxelWorld, p_player: Node3D, p_hud: Node = null) -> void:
 	world = p_world
@@ -107,6 +110,16 @@ func _process(_delta: float) -> void:
 
 	var hit := _current_target()
 	if hit.is_empty():
+		# A station stands in an otherwise empty cell, so it needs its own aim
+		# check to receive the block highlight.
+		var station := _aimed_station()
+		if station != ProcessingStations.NO_CELL:
+			_preview.visible = false
+			_highlight.visible = true
+			_highlight.scale = Vector3.ONE
+			_highlight.global_position = Vector3(station)
+			_fracture.hide()
+			return
 		_set_visuals_visible(false)
 		return
 	if hit.has("bed"):
@@ -233,6 +246,14 @@ func _unhandled_input(event: InputEvent) -> void:
 					_boat_target = aimed
 					_boat_remaining = BOAT_RECOVER_SECONDS
 					_action_label = "Recovering boat"
+					get_viewport().set_input_as_handled()
+					return
+				var aimed_station := _aimed_station()
+				if aimed_station != ProcessingStations.NO_CELL:
+					cancel_harvest()
+					_station_target = aimed_station
+					_station_remaining = STATION_REMOVE_SECONDS
+					_action_label = "Dismantling furnace"
 					get_viewport().set_input_as_handled()
 					return
 				var hit := _current_target()
@@ -387,6 +408,9 @@ func _use_active_item() -> void:
 	if item == "boat":
 		_place_boat(bag)
 		return
+	if item == "furnace":
+		_place_furnace(bag)
+		return
 	var category: String = Items.DEFINITIONS.get(item, {}).get("category", "")
 	match category:
 		"furniture":
@@ -431,6 +455,41 @@ func _place_bed(bag: Inventory) -> void:
 		return
 	cancel_harvest()
 	player.viewmodel.play_swing("place")
+
+## Places a Stone Furnace on the aimed floor. The item is consumed only after
+## the station registry accepts the cell, so a refused placement loses nothing.
+func _place_furnace(bag: Inventory) -> void:
+	var hit := _current_target()
+	if hit.is_empty() or hit.get("normal") != Vector3i.UP:
+		feedback.emit("Aim at clear, solid ground to place the furnace.")
+		return
+	var cell: Vector3i = hit.position + Vector3i.UP
+	var forward: Vector3 = -player.global_basis.z
+	var facing := posmod(roundi(atan2(forward.x, forward.z) / (PI * 0.5)), 4)
+	var check := world.stations.can_place(world, cell, facing)
+	if not bool(check.ok):
+		feedback.emit(String(check.error))
+		return
+	if world.block_intersects_aabb(cell, _player_avoid_box()) or _villager_in_bounds(AABB(Vector3(cell), Vector3.ONE)):
+		feedback.emit("Something is in the way.")
+		return
+	var error := bag.exchange_with_edit({"furnace": 1}, {}, world.place_furnace.bind(cell, facing), bag.selected_slot)
+	if error != "":
+		feedback.emit(error)
+		return
+	cancel_harvest()
+	player.viewmodel.play_swing("place")
+	player.play_sfx("block_place", 0.65)
+	feedback.emit("Stone furnace placed.")
+
+## Cell of the placed station under the crosshair, or NO_CELL.
+func _aimed_station() -> Vector3i:
+	if world == null or player == null or not is_instance_valid(player):
+		return ProcessingStations.NO_CELL
+	var camera: Camera3D = player.get_camera()
+	if camera == null:
+		return ProcessingStations.NO_CELL
+	return world.aimed_station(camera.global_position, -camera.global_basis.z, REACH)
 
 ## Places a boat on the aimed water surface. The item is only consumed when the
 ## world accepts the placement, so a failed validation cannot lose it.
@@ -520,9 +579,11 @@ func _harvest_label(cell: Vector3i) -> String:
 # ---------------------------------------------------------------------------
 
 func action_active() -> bool:
-	return work.active or farm.active or _bed_target != BedSites.NONE or _boat_target != null
+	return work.active or farm.active or _bed_target != BedSites.NONE or _boat_target != null or _station_target != ProcessingStations.NO_CELL
 
 func action_progress() -> float:
+	if _station_target != ProcessingStations.NO_CELL:
+		return clampf(1.0 - _station_remaining / STATION_REMOVE_SECONDS, 0.0, 1.0)
 	if _bed_target != BedSites.NONE:
 		return clampf(1.0 - _bed_remaining / BED_HARVEST_SECONDS, 0.0, 1.0)
 	if _boat_target != null:
@@ -540,12 +601,15 @@ func action_label() -> String:
 		return "Removing bed"
 	if _boat_target != null:
 		return "Recovering boat"
+	if _station_target != ProcessingStations.NO_CELL:
+		return "Dismantling furnace"
 	return ""
 
 func cancel_harvest() -> void:
 	_bed_target = BedSites.NONE
 	_bed_body = null
 	_boat_target = null
+	_station_target = ProcessingStations.NO_CELL
 	work.active = false
 	farm.active = false
 	_action_label = ""
@@ -573,6 +637,17 @@ func _physics_process(delta: float) -> void:
 			pickup_delay = 0.15
 			if world.collect_near(player.global_position, player.survival.inventory) > 0:
 				player.play_sfx("pickup", 0.85)
+	if _station_target != ProcessingStations.NO_CELL:
+		var camera: Camera3D = player.get_camera()
+		if not _is_active() or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or not world.stations.has_station(_station_target) or world.aimed_station(camera.global_position, -camera.global_basis.z, REACH) != _station_target:
+			cancel_harvest()
+			return
+		_station_remaining -= delta
+		if _station_remaining <= 0.0:
+			var result := world.remove_furnace(_station_target)
+			cancel_harvest()
+			feedback.emit("Recovered furnace." if bool(result.ok) else String(result.error))
+		return
 	if _bed_target != BedSites.NONE:
 		var camera: Camera3D = player.get_camera()
 		if not _is_active() or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or world.beds.entries.get(_bed_target, {}).get("body") != _bed_body or world.aimed_bed(camera.global_position, -camera.global_basis.z, HarvestAction.REACH) != _bed_target:

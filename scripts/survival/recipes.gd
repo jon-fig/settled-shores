@@ -6,8 +6,14 @@ enum Access { PERSONAL, WORKBENCH, NPC_FIELD }
 ## Each recipe is named for its output.
 const DEFINITIONS := {
 	"bed": {"cost": {"plank": 4, "stick": 2}, "yield": 1},
+	# Eight cobblestones and a long craft make the furnace an early milestone.
+	"furnace": {"cost": {"cobblestone": 8}, "yield": 1},
 	"plank": {"cost": {"log": 1}, "yield": 4},
 	"stick": {"cost": {"plank": 2}, "yield": 4},
+	# Two ordinary stone items become one cobblestone. Loose-stone deposits yield
+	# three stone per harvest, so a single deposit already covers one furnace
+	# stone's worth of cobble; natural deposits remain the faster route.
+	"cobblestone": {"cost": {"stone": 2}, "yield": 1},
 	"stone_hoe": {"cost": {"stone": 2, "stick": 2}, "yield": 1},
 	"stone_axe": {"cost": {"stone": 3, "stick": 2}, "yield": 1},
 	"stone_pickaxe": {"cost": {"stone": 3, "stick": 2}, "yield": 1},

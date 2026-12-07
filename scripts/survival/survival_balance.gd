@@ -25,10 +25,14 @@ const TILL_SECONDS := 1.2
 const FARM_STROKE_SECONDS := 0.8
 const BED_HARVEST_SECONDS := 0.6
 const BOAT_RECOVER_SECONDS := 0.6
+## Dismantling a furnace returns the item and its contents as ground items.
+const STATION_REMOVE_SECONDS := 1.0
 
 # --- Crafting ---------------------------------------------------------------
 ## Simple recipes take about a second; tools and equipment take 2.5-5 seconds.
 const CRAFT_SECONDS := {
+	"cobblestone": 1.0,
+	"furnace": 5.0,
 	"plank": 1.2,
 	"stick": 1.0,
 	"bucket_empty": 2.5,
