@@ -444,7 +444,7 @@ func deposit_target(item: String) -> String:
 	return ""
 
 ## Moves items from the player bag into ingredients or fuel. Returns an error.
-func deposit(bag: Inventory, player_slot: int, quantity: Variant) -> String:
+func deposit(bag: Inventory, player_slot: int, quantity: Variant, destination := "") -> String:
 	if bag == null:
 		return "No inventory."
 	var stack := bag.slot_at(player_slot)
@@ -453,7 +453,7 @@ func deposit(bag: Inventory, player_slot: int, quantity: Variant) -> String:
 		return "That slot is empty."
 	if not Items.whole(quantity, 1, 32768):
 		return "Choose a positive quantity."
-	var target := deposit_target(item)
+	var target := destination if destination != "" else deposit_target(item)
 	if target == "":
 		return "%s does not accept that item." % _station_label()
 	var error := can_accept(target, item)

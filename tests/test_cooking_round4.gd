@@ -13,6 +13,7 @@ func run(tf: TestFramework) -> void:
 	_eating(tf)
 	_meal_selection(tf)
 	_registry(tf)
+	_explicit_transfer_destinations(tf)
 	_furnace_cooking(tf)
 	_recipe_switch(tf)
 	_paused_progress(tf)
@@ -21,6 +22,7 @@ func run(tf: TestFramework) -> void:
 	_campfire_interruption(tf)
 	_streaming_independence(tf)
 	_campfire_persistence(tf)
+	_structure_vegetation(tf)
 	_legacy_and_validation(tf)
 	_removal(tf)
 	_npc_cooking(tf)
@@ -209,6 +211,29 @@ func _registry(tf: TestFramework) -> void:
 	var campfire := ProcessingStation.new()
 	campfire.setup("recipe_check", ProcessingRecipes.STATION_CAMPFIRE, Vector3i.ZERO)
 	tf.not_equal(campfire.select_recipe("bread"), "", "a campfire rejects a furnace-only recipe")
+
+func _explicit_transfer_destinations(tf: TestFramework) -> void:
+	tf.begin_suite("Explicit furnace ingredient and fuel destinations")
+	var station := _furnace_station()
+	var bag := Inventory.new(Inventory.PLAYER_CAPACITY)
+	bag.add("log", 2)
+	var log_slot := _slot_of(bag, "log")
+	tf.equal(station.select_recipe("baked_potato"), "", "food recipe remains selected while routing furnace fuel")
+	tf.equal(station.deposit(bag, log_slot, 1, ProcessingStation.SLOT_FUEL), "", "a log can be explicitly inserted as fuel")
+	tf.equal(station.fuel.count("log"), 1, "explicit fuel routing bypasses ingredient-first ambiguity")
+	tf.equal(bag.count("log"), 1, "fuel transfer debits the selected player stack once")
+	tf.equal(station.deposit(bag, log_slot, 1, ProcessingStation.SLOT_INPUT), "", "the remaining log can be explicitly inserted as a charcoal ingredient")
+	tf.equal(station.input.count("log"), 1, "ingredient routing remains independently available")
+	bag.add("log", 1)
+	log_slot = _slot_of(bag, "log")
+	var before := bag.count("log")
+	tf.check(station.deposit(bag, log_slot, 1, ProcessingStation.SLOT_OUTPUT) != "", "invalid output destination is rejected")
+	tf.equal(bag.count("log"), before, "invalid destination does not debit player inventory")
+	var fire := ProcessingStation.new()
+	fire.setup("test_campfire_destination", ProcessingRecipes.STATION_CAMPFIRE, Vector3i.ZERO)
+	tf.check(fire.deposit(bag, log_slot, 1, ProcessingStation.SLOT_FUEL).contains("burns its own fuel"),
+		"campfire cannot receive a separate fuel inventory")
+	tf.equal(bag.count("log"), before, "rejected campfire fuel transfer leaves the log untouched")
 
 # ---------------------------------------------------------------------------
 # Furnace recipes
@@ -425,6 +450,9 @@ func _campfire_persistence(tf: TestFramework) -> void:
 	tf.equal((payload.campfire_cooking as Array).size(), 1, "campfire cooking is written to the save")
 	var loaded := VoxelWorld.new()
 	tf.equal(loaded.apply_save_data(payload, true), "", "the campfire cooking save loads")
+	var loaded_exclusions: Dictionary = loaded._vegetation_exclusions()
+	tf.check(loaded_exclusions.has(cell) and loaded_exclusions.has(cell + Vector3i.UP),
+		"loaded campfires restore their decorative vegetation footprint")
 	var restored := loaded.campfire_cooking.station_at(cell)
 	tf.check(restored != null, "the cooking station returns at its saved campfire")
 	if restored != null:
@@ -438,9 +466,64 @@ func _campfire_persistence(tf: TestFramework) -> void:
 	var empty := VoxelWorld.new()
 	tf.equal(empty.apply_save_data(payload.duplicate(true), true), "", "the same save can be loaded again")
 	loaded.clear()
+	tf.check(not loaded._vegetation_exclusions().has(cell),
+		"clearing a loaded world clears its structure vegetation footprint")
 	empty.clear()
 	loaded.free()
 	empty.free()
+	world.free()
+
+func _structure_vegetation(tf: TestFramework) -> void:
+	tf.begin_suite("Structure footprints suppress decorative vegetation")
+	var world := _campfire_world()
+	var cell := Vector3i(8, 11, 8)
+	var initial_exclusions: Dictionary = world._vegetation_exclusions()
+	var baseline := GrassCover.build_chunk_data(
+		world.chunks, Vector2i.ZERO, GrassCover.QUALITY_MEDIUM, {}, initial_exclusions
+	)
+	tf.check(int(baseline.count) > 0, "the baseline terrain has decorative grass")
+
+	tf.check(world.place_campfire(cell), "a campfire can be placed over decorative grass")
+	var campfire_exclusions: Dictionary = world._vegetation_exclusions()
+	tf.check(campfire_exclusions.has(cell) and campfire_exclusions.has(cell + Vector3i.UP),
+		"campfire footprints include their occupied vertical cells")
+	var campfire_grass := GrassCover.build_chunk_data(
+		world.chunks, Vector2i.ZERO, GrassCover.QUALITY_MEDIUM, {}, campfire_exclusions
+	)
+	tf.check(int(campfire_grass.count) < int(baseline.count),
+		"decorative grass is suppressed inside the campfire footprint")
+	tf.check(world.remove_campfire(cell), "the placed campfire can be removed")
+	var restored_campfire_grass := GrassCover.build_chunk_data(
+		world.chunks, Vector2i.ZERO, GrassCover.QUALITY_MEDIUM, {}, world._vegetation_exclusions()
+	)
+	tf.equal(int(restored_campfire_grass.count), int(baseline.count),
+		"decorative grass returns after campfire removal")
+	_free_drops(world)
+
+	tf.check(world.place_furnace(cell, 0), "a furnace can be placed over decorative grass")
+	var furnace_exclusions: Dictionary = world._vegetation_exclusions()
+	var furnace_grass := GrassCover.build_chunk_data(
+		world.chunks, Vector2i.ZERO, GrassCover.QUALITY_MEDIUM, {}, furnace_exclusions
+	)
+	tf.check(int(furnace_grass.count) < int(baseline.count),
+		"decorative grass is suppressed inside the furnace footprint")
+	tf.check(bool(world.remove_furnace(cell).get("ok", false)), "the placed furnace can be removed")
+	var restored_furnace_grass := GrassCover.build_chunk_data(
+		world.chunks, Vector2i.ZERO, GrassCover.QUALITY_MEDIUM, {}, world._vegetation_exclusions()
+	)
+	tf.equal(int(restored_furnace_grass.count), int(baseline.count),
+		"decorative grass returns after furnace removal")
+	_free_drops(world)
+
+	var plant_cell := Vector3i(5, 11, 5)
+	world.chunks[Vector2i.ZERO].set_block(WorldConfig.local_from_world(plant_cell), Blocks.TALL_GRASS)
+	var plant_map: Dictionary = Vegetation.build_chunk_vegetation(world.chunks, Vector2i.ZERO)
+	tf.check(plant_map.has(Blocks.TALL_GRASS), "cell-based plant decorations are built normally")
+	var excluded_plants: Dictionary = Vegetation.build_chunk_vegetation(
+		world.chunks, Vector2i.ZERO, {plant_cell: true}
+	)
+	tf.check(not excluded_plants.has(Blocks.TALL_GRASS),
+		"cell-based plant decorations respect footprint exclusions")
 	world.free()
 
 # ---------------------------------------------------------------------------

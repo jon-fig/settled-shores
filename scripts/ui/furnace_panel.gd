@@ -15,6 +15,7 @@ signal closed
 
 const PLAYER_COLUMNS := 8
 const INPUT_COLUMNS := 4
+const INTERACT_RANGE := 3.4
 
 var player: Player = null
 var world: VoxelWorld = null
@@ -31,6 +32,7 @@ var _recipe_label: Label
 var _recipe_select: OptionButton
 var _feedback: Label
 var _quantity: SpinBox
+var _destination_select: OptionButton
 var _insert_button: Button
 var _take_button: Button
 var _slot_caption: Label
@@ -67,6 +69,7 @@ func open(actor: Player, terrain: VoxelWorld, target: ProcessingStation) -> Stri
 	is_open = true
 	_title.text = "Campfire Cooking" if station.uses_shared_heat() else "Stone Furnace"
 	_slot_caption.text = "CAMPFIRE" if station.uses_shared_heat() else "FURNACE"
+	_configure_destinations()
 	_selection_side = ""
 	_selection_slot = ""
 	_selection_index = 0
@@ -180,7 +183,7 @@ func _build() -> void:
 		slot.interactive = true
 		slot.setup(index)
 		grid.add_child(slot)
-		slot.activated.connect(_on_player_slot_activated.bind(index))
+		slot.activated.connect(_on_player_slot_activated)
 		_player_slots.append(slot)
 
 	var status := PanelContainer.new()
@@ -205,6 +208,11 @@ func _build() -> void:
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 8)
 	layout.add_child(actions)
+	_label(actions, "Send to", 12, HudTheme.MUTED)
+	_destination_select = OptionButton.new()
+	_destination_select.custom_minimum_size = Vector2(130, 0)
+	_destination_select.item_selected.connect(_on_destination_selected)
+	actions.add_child(_destination_select)
 	_label(actions, "Amount", 12, HudTheme.MUTED)
 	_quantity = SpinBox.new()
 	_quantity.min_value = 1
@@ -214,11 +222,21 @@ func _build() -> void:
 	actions.add_child(_quantity)
 	_insert_button = _button(actions, "Insert →", _insert_selected)
 	_take_button = _button(actions, "← Take", _take_selected)
-	_feedback = _label(actions, "", 13, HudTheme.MUTED)
+	_feedback = _label(layout, "", 13, HudTheme.MUTED)
 	_feedback.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_feedback.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 	_label(layout, "Click a slot to select it · Insert moves ingredients in · Take moves them back · Esc closes", 11, HudTheme.MUTED)
+
+func _configure_destinations() -> void:
+	_destination_select.clear()
+	_destination_select.add_item("Ingredients")
+	if station != null and not station.uses_shared_heat():
+		_destination_select.add_item("Furnace fuel")
+	_destination_select.select(0)
+
+func _selected_destination() -> String:
+	return ProcessingStation.SLOT_FUEL if _destination_select.selected == 1 else ProcessingStation.SLOT_INPUT
 
 ## Recreates the station slot grids for the current station kind. Input stacks
 ## are shown individually so a soup can hold vegetables, water and a bowl at
@@ -268,6 +286,16 @@ func _rebuild_recipe_select() -> void:
 func _refresh() -> void:
 	if not is_open or station == null:
 		return
+	if _selection_side == "player" and (_bag == null or _selection_player < 0
+		or _bag.slot_at(_selection_player).is_empty()):
+		_selection_side = ""
+		_selection_player = -1
+	elif _selection_side == "station":
+		var selected_inventory := station.slot(_selection_slot)
+		if selected_inventory == null or selected_inventory.slot_at(_selection_index).is_empty():
+			_selection_side = ""
+			_selection_slot = ""
+			_selection_index = 0
 	if _station_slots.is_empty():
 		_rebuild_station_slots()
 	for name: String in _station_slots:
@@ -296,18 +324,54 @@ func _refresh_status() -> void:
 	if station == null:
 		return
 	var status := station.status()
-	var label := String(status.label)
 	_recipe_label.text = "%s  →  %s" % [ProcessingRecipes.ingredient_text(String(status.recipe)), ProcessingRecipes.output_text(String(status.recipe))] if String(status.recipe) != "" else "No recipe selected."
 	_progress.value = float(status.ratio) * 100.0
 	if String(status.state) == ProcessingStation.STATE_PROCESSING:
-		_progress_label.text = "Cooking — %d%% (%s left)" % [
+		_progress_label.text = "%s — %d%% (%s left)" % [
+			_recipe_verb(String(status.recipe)),
 			roundi(float(status.ratio) * 100.0), _duration(float(status.remaining)),
 		]
-		_status_label.text = "Cooking %s." % label if station.uses_shared_heat() else "Smelting %s." % label.to_lower()
+		_status_label.text = "%s." % _recipe_verb(String(status.recipe))
 	else:
 		_progress_label.text = _state_text(status)
-		_status_label.text = String(status.reason) if String(status.reason) != "" else _state_text(status)
+		_status_label.text = _status_reason(status)
 	_fuel_label.text = _heat_text(status)
+
+func _status_reason(status: Dictionary) -> String:
+	if station.uses_shared_heat() and String(status.state) == ProcessingStation.STATE_EXTINGUISHED:
+		if station.heat_source != null and station.heat_source.stored_fuel > FireState.EPSILON:
+			return "Close the panel and hold E to relight the campfire."
+		return "Close the panel, right-click the campfire to add fuel, then hold E to light it."
+	var reason := String(status.reason)
+	return reason if reason != "" else _state_text(status)
+
+func _recipe_verb(recipe_id: String) -> String:
+	match recipe_id:
+		"charcoal":
+			return "Producing charcoal"
+		"baked_potato":
+			return "Cooking baked potato"
+		"bread":
+			return "Baking bread"
+		"vegetable_soup":
+			return "Preparing vegetable soup"
+		"hearty_vegetable_stew":
+			return "Preparing hearty vegetable stew"
+	return "Processing %s" % ProcessingRecipes.label(recipe_id).to_lower()
+
+func _recipe_action(recipe_id: String) -> String:
+	match recipe_id:
+		"charcoal":
+			return "produce charcoal"
+		"baked_potato":
+			return "cook baked potato"
+		"bread":
+			return "bake bread"
+		"vegetable_soup":
+			return "prepare vegetable soup"
+		"hearty_vegetable_stew":
+			return "prepare hearty vegetable stew"
+	return "process %s" % ProcessingRecipes.label(recipe_id).to_lower()
 
 func _heat_text(status: Dictionary) -> String:
 	if station.uses_shared_heat():
@@ -322,9 +386,9 @@ func _heat_text(status: Dictionary) -> String:
 func _state_text(status: Dictionary) -> String:
 	match String(status.state):
 		ProcessingStation.STATE_READY:
-			return "Ready to cook" if station.uses_shared_heat() else "Ready to smelt"
+			return "Ready to %s." % _recipe_action(String(status.recipe))
 		ProcessingStation.STATE_PROCESSING:
-			return "Cooking — %d%%" % roundi(float(status.ratio) * 100.0)
+			return "%s — %d%%" % [_recipe_verb(String(status.recipe)), roundi(float(status.ratio) * 100.0)]
 		ProcessingStation.STATE_COMPLETE:
 			return "Finished output ready to take"
 		ProcessingStation.STATE_MISSING:
@@ -332,6 +396,10 @@ func _state_text(status: Dictionary) -> String:
 		ProcessingStation.STATE_OUT_OF_FUEL:
 			return "Paused — out of fuel (%d%%)" % roundi(float(status.ratio) * 100.0)
 		ProcessingStation.STATE_EXTINGUISHED:
+			if station.uses_shared_heat():
+				if station.heat_source != null and station.heat_source.stored_fuel > FireState.EPSILON:
+					return "Close the panel and hold E to relight the campfire."
+				return "Close the panel, right-click the campfire to add fuel, then hold E to light it."
 			return "Paused — light the campfire (%d%%)" % roundi(float(status.ratio) * 100.0)
 		ProcessingStation.STATE_BLOCKED:
 			return "Blocked — take the finished goods out"
@@ -345,10 +413,11 @@ func _update_buttons() -> void:
 	if _selection_side == "player" and _selection_player >= 0:
 		var stack := _bag.slot_at(_selection_player)
 		var item := String(stack.get("item", ""))
-		var target := station.deposit_target(item)
-		_insert_button.disabled = item == "" or target == "" or station.can_accept(target, item) != "" or _bag.cursor_stack().size() > 0
+		var target := _selected_destination()
+		_insert_button.disabled = item == "" or station.can_accept(target, item) != "" or _bag.cursor_stack().size() > 0
 		_quantity.max_value = maxi(1, int(stack.get("count", 1)))
-		_insert_button.text = "Insert →"
+		_insert_button.text = ("Insert fuel →" if target == ProcessingStation.SLOT_FUEL
+			else "Insert ingredients →")
 	else:
 		_insert_button.disabled = true
 	if _selection_side == "station" and _selection_slot != "":
@@ -369,11 +438,22 @@ func _process(delta: float) -> void:
 	_refresh_timer = 0.0
 	# A station removed elsewhere (dismantled, or a reload) closes the window
 	# without touching the station data it no longer owns.
-	if station == null or world == null or _live_station(world, station) != station:
-		_set_feedback("That cooking station is no longer there.", "warning")
+	var target_error := _target_error()
+	if target_error != "":
+		_set_feedback(target_error, "warning")
 		close()
 		return
 	_refresh_status()
+
+func _target_error() -> String:
+	if station == null or world == null or player == null:
+		return "That cooking station is no longer there."
+	if _live_station(world, station) != station:
+		return "That cooking station is no longer there."
+	var center := world.to_global(Vector3(station.cell) + Vector3(0.5, 0.5, 0.5))
+	if player.global_position.distance_to(center) > INTERACT_RANGE:
+		return "Move closer to the cooking station."
+	return ""
 
 # ---------------------------------------------------------------------------
 # Selection and transfers
@@ -384,20 +464,41 @@ func _on_station_slot_activated(_index: int, _split: bool, _quick: bool, slot_na
 	_selection_slot = slot_name
 	_selection_index = stack_index
 	_refresh()
+	if _split or _quick:
+		var stack := station.slot(slot_name).slot_at(stack_index)
+		_quantity.value = 1 if _split else int(stack.get("count", 1))
+		_take_selected()
 
-func _on_player_slot_activated(index: int, _split: bool, _quick: bool) -> void:
+func _on_player_slot_activated(index: int, split: bool, quick: bool) -> void:
 	_selection_side = "player"
 	_selection_player = index
 	_selection_slot = ""
 	_refresh()
+	if split or quick:
+		var stack := _bag.slot_at(index)
+		_quantity.value = 1 if split else int(stack.get("count", 1))
+		_insert_selected()
 
 func _insert_selected() -> void:
+	var target_error := _target_error()
+	if target_error != "":
+		_set_feedback(target_error, "warning")
+		close()
+		return
 	if _selection_side == "player" and station != null and _bag != null and _selection_player >= 0:
-		var error := station.deposit(_bag, _selection_player, int(_quantity.value))
+		var error := station.deposit(_bag, _selection_player, int(_quantity.value), _selected_destination())
 		_set_feedback(error if error != "" else "Added to the %s." % ("campfire" if station.uses_shared_heat() else "furnace"), "warning" if error != "" else "success")
 		_refresh()
 
+func _on_destination_selected(_index: int) -> void:
+	_update_buttons()
+
 func _take_selected() -> void:
+	var target_error := _target_error()
+	if target_error != "":
+		_set_feedback(target_error, "warning")
+		close()
+		return
 	if _selection_side == "station" and station != null and _bag != null and _selection_slot != "":
 		var error := station.withdraw(_bag, _selection_slot, int(_quantity.value), _selection_index)
 		_set_feedback(error if error != "" else "Moved to your bag.", "warning" if error != "" else "success")
