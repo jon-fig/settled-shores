@@ -58,9 +58,18 @@ do not commit screenshots, user saves or logs.
 Round 4 cooking checks can be run without the full regression suite with
 `godot --headless --path . --script res://tests/run_cooking_round4.gd`. The
 suite covers recipe transactions, meal restoration and campfire persistence.
-The windowed Round 4 walkthrough and matched static-camera sample run with
-`godot --path . --resolution 1280x720 --windowed --script res://tests/cooking_round4_capture.gd`.
-It writes diagnostic captures under ignored `.godot/round4/shots/` and leaves
+The Round 5 windowed walkthrough uses GUI mouse/key events for processing
+recipe selection, explicit fuel/ingredient routing, insertion and output
+retrieval. Run it windowed at 1280×720 and fullscreen at 1366×768:
+
+```text
+godot --path . --resolution 1280x720 --windowed --script res://tests/cooking_round4_capture.gd
+godot --path . --resolution 1366x768 --fullscreen --script res://tests/cooking_round4_capture.gd -- --capture-fullscreen
+```
+
+The harness also checks fire lighting and captures the held torch separately
+from placed fire. It writes diagnostics to distinct ignored
+`.godot/round5/windowed/` and `.godot/round5/fullscreen/` directories and leaves
 the owner's normal save file untouched.
 
 Import assets through the editor on first use or run:
@@ -100,7 +109,7 @@ The automated job covers data and scene smoke tests. Windowed renderer checks, g
 
 ## Debug and benchmark scripts
 
-The in-game console opens with backtick. `help` lists registered commands, `npc_info ID` shows task and routine context, `sleep [ID]` shows sleep phase/recovery/simulated hours, `speech` lists recent speech and active bubbles, and `say TEXT...` publishes a player test line. `npc_visit ID` moves to a villager, and `edit_stats` reports recent edit costs. The complete command reference is in [gameplay](GAMEPLAY.md#developer-console).
+The in-game console opens with backtick. `help` lists registered commands, `sim_pause` and `sim_resume` explicitly pause or resume world progression, and `sim_status` reports pause state and speed. Ordinary interfaces, including the Escape menu and console, do not pause simulation. `npc_info ID` shows task and routine context, `sleep [ID]` shows sleep phase/recovery/simulated hours, `speech` lists recent speech and active bubbles, and `say TEXT...` publishes a player test line. `npc_visit ID` moves to a villager, and `edit_stats` reports recent edit costs. The complete command reference is in [gameplay](GAMEPLAY.md#developer-console).
 
 Villager observation and scripting tools live in
 [developer testing](DEVELOPER_TESTING.md): `npc_list`, `npc_status`, `npc_actions`,

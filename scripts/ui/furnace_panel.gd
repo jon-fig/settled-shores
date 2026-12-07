@@ -152,9 +152,10 @@ func _build() -> void:
 	_recipe_select.custom_minimum_size = Vector2(210, 0)
 	_recipe_select.item_selected.connect(_on_recipe_selected)
 	recipes.add_child(_recipe_select)
-	_recipe_label = _label(recipes, "", 12, HudTheme.MUTED)
+	_recipe_label = _label(layout, "", 12, HudTheme.MUTED)
 	_recipe_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_recipe_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_recipe_label.custom_minimum_size.y = 28
+	_recipe_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 	var columns := HBoxContainer.new()
 	columns.add_theme_constant_override("separation", 18)

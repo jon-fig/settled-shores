@@ -231,6 +231,8 @@ func _furnace_interface() -> void:
 
 	tf.equal(ui.open(player, world, station), "", "the furnace interface opens")
 	tf.check(ui.is_open and ui.visible, "the interface is visible while open")
+	ui.select_recipe("charcoal")
+	tf.equal(ui._recipe_label.text, "1 × Wood log  →  1 × Charcoal", "furnace recipe details show the full ingredient and output")
 	ui.select_player_slot(_bag_slot(bag, "log"))
 	ui.insert_selected(1)
 	tf.equal(station.input.count("log"), 1, "the interface inserts wood into the input slot")
@@ -266,6 +268,29 @@ func _furnace_interface() -> void:
 	bag.remove("cobblestone", bag.count("cobblestone"))
 	bag.remove("log", bag.count("log"))
 	tf.equal(bag.count("log"), 0, "furnace test leftovers are removed")
+
+	var campfire_cell := _free_station_cell()
+	tf.check(campfire_cell != ProcessingStations.NO_CELL, "a clear campfire cell exists near the player")
+	if campfire_cell == ProcessingStations.NO_CELL:
+		return
+	tf.check(world.place_campfire(campfire_cell), "the campfire places beside the player")
+	var campfire_ui: FurnacePanel = main.campfire_ui
+	var campfire_station: ProcessingStation = world.campfire_station(campfire_cell)
+	tf.equal(campfire_ui.open(player, world, campfire_station), "", "the campfire interface opens")
+	campfire_ui.select_recipe("vegetable_soup")
+	tf.check(campfire_ui._recipe_label.text.contains("1 × Carrot")
+		and campfire_ui._recipe_label.text.contains("1 × Tomato")
+		and campfire_ui._recipe_label.text.contains("1 × Water bucket")
+		and campfire_ui._recipe_label.text.contains("1 × Wooden bowl")
+		and campfire_ui._recipe_label.text.contains("1 × Vegetable soup")
+		and campfire_ui._recipe_label.text.contains("1 × Empty bucket"),
+		"wrapped campfire details show every ingredient and returned container")
+	tf.equal(campfire_ui._recipe_label.autowrap_mode, TextServer.AUTOWRAP_WORD_SMART,
+		"long recipe details wrap instead of hiding quantities")
+	campfire_ui.close()
+	tf.check(world.remove_campfire(campfire_cell), "the campfire interface test removes its temporary fire")
+	if world.drops.has(campfire_cell):
+		world._take_drop(campfire_cell, 0)
 
 func _bag_slot(bag: Inventory, item: String) -> int:
 	for index in range(bag.capacity):

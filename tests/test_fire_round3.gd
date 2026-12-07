@@ -1,6 +1,8 @@
 extends RefCounted
 ## Focused deterministic checks for persistent fire state and torch instances.
 
+const ToolModelScript := preload("res://scripts/player/tool_model.gd")
+
 func run(tf: TestFramework) -> void:
 	tf.begin_suite("Round 3 fire state and individual torch inventory")
 	_fire_state(tf)
@@ -21,6 +23,15 @@ func _fire_state(tf: TestFramework) -> void:
 	tf.equal(FireState.validate({"ignited": true, "burn_remaining": 0.0, "stored_fuel": 0.0}, 360.0), "ignited fire has no burn time", "malformed fire state is rejected")
 
 func _torch_instances(tf: TestFramework) -> void:
+	var held_model := ToolModelScript.new() as MeshInstance3D
+	held_model.equip("lit_torch")
+	var held_flame := held_model.get_node_or_null("TorchFlame") as MeshInstance3D
+	tf.check(held_flame != null and held_flame.visible, "a held lit torch has a visible flame")
+	if held_flame != null and held_model.mesh != null:
+		var held_flame_mesh := held_flame.mesh as PrismMesh
+		tf.check(held_flame.position.y - held_flame_mesh.size.y * 0.5 < held_model.mesh.get_aabb().end.y,
+			"the held torch flame base overlaps the wrapped torch head")
+	held_model.free()
 	var bag := Inventory.new(Inventory.PLAYER_CAPACITY)
 	bag.add("torch", 3)
 	tf.equal(bag.ignite_torch(0), "", "fresh torch can be lit")
