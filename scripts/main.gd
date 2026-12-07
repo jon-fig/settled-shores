@@ -20,6 +20,8 @@ var display := DisplaySettings.new()
 ## Machine-level preferences. Tests point this at an isolated file.
 var settings_path := GameSettings.PATH
 var settings: GameSettings = null
+## Session audio owner: buses, music schedule, ambience and gameplay effects.
+var audio: AudioDirector = null
 
 var _console_was_captured := false
 var _settings_error := ""
@@ -59,6 +61,11 @@ func _ready() -> void:
 	settings = GameSettings.new(settings_path)
 	_settings_error = settings.load_settings()
 	settings.apply_engine_preferences()
+
+	audio = AudioDirector.new()
+	audio.name = "Audio"
+	add_child(audio)
+	audio.apply_settings(settings)
 
 	hud = Hud.new()
 	hud.visible = false
@@ -267,6 +274,7 @@ func _create_session() -> bool:
 	player = PLAYER_SCENE.instantiate()
 	add_child(player)
 	player.setup(world, hud)
+	audio.attach_world(world, player)
 
 	# Loading progress needs a visible overlay even if the HUD preference is off.
 	hud.visible = true
@@ -280,6 +288,7 @@ func _create_session() -> bool:
 	world.add_child(npc_manager)
 	npc_manager.setup(world, player)
 	npc_manager.apply_ai_settings(settings)
+	audio.bind_npcs(npc_manager)
 	npc_spectator = NpcSpectator.new()
 	npc_spectator.name = "NpcSpectator"
 	add_child(npc_spectator)
@@ -354,6 +363,9 @@ func _fail_start(message: String) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _teardown_session() -> void:
+	# Stop music, loops and effects before the scene they read disappears.
+	if audio != null:
+		audio.detach_world()
 	# Spectating and manual control are session state; let go of both before the
 	# player and villagers are freed, or a stale camera target survives the load.
 	if npc_spectator != null and is_instance_valid(npc_spectator):
@@ -565,6 +577,10 @@ func _change_pause_preference(key: String, value: Variant) -> void:
 		"debug_overlay_visible":
 			error = settings.set_debug_overlay_visible(bool(value))
 			hud.set_debug_visible(settings.debug_overlay_visible)
+		"audio_master", "audio_music", "audio_ambience", "audio_sfx":
+			error = settings.set_audio_volume(String(key).trim_prefix("audio_"), float(value))
+			if error == "" and audio != null:
+				audio.apply_settings(settings)
 	pause_menu.show_status(error if error != "" else status)
 
 func _unhandled_input(event: InputEvent) -> void:
