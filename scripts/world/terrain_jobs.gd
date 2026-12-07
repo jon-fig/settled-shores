@@ -32,7 +32,8 @@ func dispatch(
 	grass_quality := GrassCover.QUALITY_OFF,
 	biome_env: Dictionary = {},
 	excluded_cells: Dictionary = {},
-	bed_revision := 0
+	bed_revision := 0,
+	footprint_revision := 0
 ) -> void:
 	ChunkMesher.warm_up()
 	if grass_quality != GrassCover.QUALITY_OFF:
@@ -52,6 +53,7 @@ func dispatch(
 		job.biome_env = biome_env
 		job.excluded_cells = excluded_cells
 		job.bed_revision = bed_revision
+		job.footprint_revision = footprint_revision
 		var started := Time.get_ticks_usec()
 		job.chunks = ChunkMesher.snapshot(chunks, coord)
 		snapshot_us += Time.get_ticks_usec() - started

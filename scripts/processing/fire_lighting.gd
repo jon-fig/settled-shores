@@ -22,7 +22,7 @@ func setup(p_world: VoxelWorld, p_focus: Node3D, p_player: Player = null) -> voi
 		var light := OmniLight3D.new()
 		light.name = "FireLight%d" % index
 		light.light_color = Color("#ffb45e")
-		light.light_energy = 1.15
+		light.light_energy = 0.90
 		light.omni_range = FireBalance.CAMPFIRE_LIGHT_RANGE
 		light.shadow_enabled = false
 		light.visible = false
@@ -41,7 +41,7 @@ func _process(delta: float) -> void:
 		_assign_nearby()
 	for index in range(_lights.size()):
 		if _lights[index].visible:
-			_lights[index].light_energy = 1.10 + 0.08 * sin(_phase * 7.0 + index * 1.7)
+			_lights[index].light_energy = 0.87 + 0.06 * sin(_phase * 7.0 + index * 1.7)
 			if _assignments[index] == "held_torch":
 				_lights[index].global_position = _focus_position() - _focus_basis().z * 0.7 + _focus_basis().x * 0.24 - _focus_basis().y * 0.23
 

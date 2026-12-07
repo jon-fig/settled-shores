@@ -88,7 +88,7 @@ func _set_torch_flame(active: bool) -> void:
 		material.emission = Color("#ff7a28")
 		material.emission_energy_multiplier = 1.0
 		_torch_flame.material_override = material
-		_torch_flame.position = Vector3(0.0, 0.34, 0.0)
+		_torch_flame.position = Vector3(0.0, 0.46, 0.0)
 		_torch_flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(_torch_flame)
 	if _torch_flame != null:

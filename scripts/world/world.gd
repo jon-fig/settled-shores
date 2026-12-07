@@ -69,6 +69,7 @@ var _sky_minute := -1
 var _texture_quality := GraphicsConfig.TEXTURE_QUALITY_AUTO
 var _vegetation_quality := GameSettings.DEFAULT_VEGETATION_QUALITY
 var _grass_lod_focus := Vector2(INF, INF)
+var _structure_footprint_revision := 0
 
 ## Incremental render preparation. Geometry data is built on the main thread in
 ## bounded slices; no scene-tree or physics work leaves the main thread.
@@ -859,6 +860,7 @@ func _take_drop(cell: Vector3i, remaining: int) -> bool:
 
 func clear() -> void:
 	terrain_jobs.cancel()
+	_structure_footprint_revision += 1
 	_terrain_collision_cache.clear()
 	_collision_dirty.clear()
 	if is_instance_valid(_ocean_horizon):
@@ -1090,10 +1092,16 @@ func aimed_fire_source(origin: Vector3, direction: Vector3, reach: float) -> Vec
 	return raycast_blocks(origin, direction, reach, false, false, true).get("fire_source", FireSources.NO_CELL)
 
 func place_campfire(cell: Vector3i, facing := 0, initial_fuel := FireBalance.CAMPFIRE_INITIAL_BURN) -> bool:
-	return fire_sources.place(self, cell, facing, initial_fuel)
+	if not fire_sources.place(self, cell, facing, initial_fuel):
+		return false
+	_refresh_structure_vegetation(cell)
+	return true
 
 func place_torch(cell: Vector3i, facing: int, lit: bool, remaining: float) -> bool:
-	return fire_sources.place_torch(self, cell, facing, lit, remaining)
+	if not fire_sources.place_torch(self, cell, facing, lit, remaining):
+		return false
+	_refresh_structure_vegetation(cell)
+	return true
 
 ## Dismantles a campfire, recovering its stored cooking ingredients, processed
 ## food, returned containers and the spent campfire itself. Nothing is removed
@@ -1103,6 +1111,7 @@ func remove_campfire(cell: Vector3i) -> bool:
 	if not fire_sources.remove(self, cell, recovered):
 		return false
 	campfire_cooking.remove(cell)
+	_refresh_structure_vegetation(cell)
 	return true
 
 ## Cooking station for a campfire. Created lazily and always bound to the
@@ -1116,12 +1125,18 @@ func refuel_campfire(cell: Vector3i, bag: Inventory, slot: int) -> String:
 ## Places a Stone Furnace from its item. Facing follows the player's view when
 ## supplied; the registry validates the cell before anything is written.
 func place_furnace(cell: Vector3i, facing: int) -> bool:
-	return stations.place(self, cell, facing) != null
+	if stations.place(self, cell, facing) == null:
+		return false
+	_refresh_structure_vegetation(cell)
+	return true
 
 ## Removes a station and recovers it plus its contents as ground items. The
 ## result is {ok, error, recovered} and nothing changes on failure.
 func remove_furnace(cell: Vector3i) -> Dictionary:
-	return stations.remove(self, cell)
+	var result := stations.remove(self, cell)
+	if bool(result.get("ok", false)):
+		_refresh_structure_vegetation(cell)
+	return result
 
 ## Applies a batch of {"position": Vector3i, "block": int} edits atomically.
 ## All edits are validated first; if any is invalid nothing is written.
@@ -1636,7 +1651,7 @@ func _rebuild_vegetation(chunk_pos: Vector2i) -> int:
 	if chunk == null or node == null:
 		return 0
 	var started_us := Time.get_ticks_usec()
-	node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos), _plant_material)
+	node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos, _vegetation_exclusions()), _plant_material)
 	_apply_decorative_grass(chunk_pos, node)
 	var markers := Trees.scan(chunks, chunk_pos)
 	node.set_trees(Trees.build_chunk_from(markers), Trees.collision_faces_from(markers))
@@ -1695,7 +1710,7 @@ func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false, build_wate
 	timings["vegetation_us"] = 0
 	if rebuild_vegetation:
 		var veg_started := Time.get_ticks_usec()
-		node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos), _plant_material)
+		node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos, _vegetation_exclusions()), _plant_material)
 		timings["vegetation_us"] = Time.get_ticks_usec() - veg_started
 	var grass_started := Time.get_ticks_usec()
 	_apply_decorative_grass(chunk_pos, node)
@@ -2583,7 +2598,10 @@ func _step_async_terrain(budget_ms: float) -> int:
 	for pos: Vector2i in wanted:
 		if _terrain_collision_cache.has(pos):
 			var cached: Dictionary = _terrain_collision_cache[pos]
-			if terrain_jobs.matches(cached, _chunk_revisions) and cached.job.ao == _ao and cached.job.grass_quality == _effective_grass_quality() and cached.job.bed_revision == beds.revision:
+			if (terrain_jobs.matches(cached, _chunk_revisions) and cached.job.ao == _ao
+				and cached.job.grass_quality == _effective_grass_quality()
+				and cached.job.bed_revision == beds.revision
+				and cached.job.footprint_revision == _structure_footprint_revision):
 				cached["reuse_collision"] = true
 				terrain_jobs.ready[pos] = cached
 				terrain_jobs.pending.erase(pos)
@@ -2648,10 +2666,13 @@ func _step_async_terrain(budget_ms: float) -> int:
 			if profiler.enabled:
 				profiler.record("terrain_mesh_construct_assign", Time.get_ticks_usec() - mesh_started)
 			node.set_trees(Trees.build_chunk_from(markers), PackedVector3Array(), false)
-			node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, pos), _plant_material)
+			node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, pos, _vegetation_exclusions()), _plant_material)
 			var grass_data: Dictionary = job.grass_data
-			if job.grass_quality != _effective_grass_quality() or job.bed_revision != beds.revision:
-				grass_data = GrassCover.build_chunk_data(chunks, pos, _effective_grass_quality(), biome_environment, beds.footprint)
+			if (job.grass_quality != _effective_grass_quality() or job.bed_revision != beds.revision
+				or job.footprint_revision != _structure_footprint_revision):
+				grass_data = GrassCover.build_chunk_data(
+					chunks, pos, _effective_grass_quality(), biome_environment, _vegetation_exclusions()
+				)
 			node.set_decorative_grass(grass_data, _grass_material)
 			node.update_grass_lod(Vector2(stream_focus.x, stream_focus.z), GrassCover.visibility_distance(_effective_grass_quality()))
 			_resident[pos] = true
@@ -2683,7 +2704,8 @@ func _step_async_terrain(budget_ms: float) -> int:
 		water_reservation = maxi(water_reservation, 1)
 	terrain_jobs.dispatch(
 		chunks, _chunk_revisions, _ao, water_reservation,
-		_effective_grass_quality(), biome_environment, beds.footprint.duplicate(), beds.revision
+		_effective_grass_quality(), biome_environment, _vegetation_exclusions(),
+		beds.revision, _structure_footprint_revision
 	)
 	if terrain_jobs.limit == 1 and terrain_jobs.active.size() > active_before:
 		_single_job_terrain_turn = false
@@ -2770,12 +2792,24 @@ func _has_distant_residents(radius: int) -> bool:
 func _effective_grass_quality() -> String:
 	return GraphicsConfig.vegetation_quality(_vegetation_quality, _graphics_preset)
 
+func _vegetation_exclusions() -> Dictionary:
+	var excluded: Dictionary = beds.footprint.duplicate()
+	for footprint: Dictionary in [stations.footprint, fire_sources.footprint]:
+		for cell: Vector3i in footprint:
+			excluded[cell] = true
+			excluded[cell + Vector3i.UP] = true
+	return excluded
+
+func _refresh_structure_vegetation(cell: Vector3i) -> void:
+	_structure_footprint_revision += 1
+	queue_runtime_rebuild(WorldConfig.world_to_chunk(cell), true)
+
 func _apply_decorative_grass(chunk_pos: Vector2i, node: ChunkNode) -> void:
 	var quality := _effective_grass_quality()
 	if quality == GrassCover.QUALITY_OFF:
 		node.set_decorative_grass({}, _grass_material)
 		return
-	var data := GrassCover.build_chunk_data(chunks, chunk_pos, quality, biome_environment, beds.footprint)
+	var data := GrassCover.build_chunk_data(chunks, chunk_pos, quality, biome_environment, _vegetation_exclusions())
 	node.set_decorative_grass(data, _grass_material)
 	node.update_grass_lod(Vector2(stream_focus.x, stream_focus.z), GrassCover.visibility_distance(quality))
 
@@ -2791,7 +2825,7 @@ func _refresh_resident_grass() -> void:
 			node.set_decorative_grass({}, _grass_material)
 		else:
 			node.set_decorative_grass(
-				GrassCover.build_chunk_data(chunks, pos, quality, biome_environment, beds.footprint),
+				GrassCover.build_chunk_data(chunks, pos, quality, biome_environment, _vegetation_exclusions()),
 				_grass_material
 			)
 			node.update_grass_lod(focus_xz, max_dist)

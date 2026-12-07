@@ -32,7 +32,11 @@ static var _material: StandardMaterial3D
 
 ## Returns {block_id: MultiMesh} for every decoration in the chunk, in
 ## world-space instance transforms and with per-instance colors.
-static func build_chunk_vegetation(chunks: Dictionary, chunk_pos: Vector2i) -> Dictionary:
+static func build_chunk_vegetation(
+	chunks: Dictionary,
+	chunk_pos: Vector2i,
+	excluded_cells: Dictionary = {}
+) -> Dictionary:
 	var result := {}
 	var chunk: Chunk = chunks.get(chunk_pos)
 	if chunk == null:
@@ -56,6 +60,8 @@ static func build_chunk_vegetation(chunks: Dictionary, chunk_pos: Vector2i) -> D
 				if block_id < Blocks.TALL_GRASS or not Blocks.is_decoration(block_id) or Blocks.is_crop(block_id):
 					continue
 				var cell := Vector3i(origin.x + x, y, origin.z + z)
+				if excluded_cells.has(cell):
+					continue
 				var angle := _hash01(cell.x, cell.y * 31 + cell.z, 7) * TAU
 				var scale_value := 0.82 + _hash01(cell.z, cell.x, 11) * 0.36
 				if block_id in [Blocks.BUSH, Blocks.DECOR_SHRUB, Blocks.BERRY_BUSH]:

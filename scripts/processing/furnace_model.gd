@@ -7,12 +7,12 @@ extends Node3D
 ## vertex-colour mesh; only the coals and the inner mouth change material when
 ## the station starts or stops processing. No lights, flames or particles.
 
-const BODY_COLOR := Color("#8a7d79")
-const BODY_LIGHT := Color("#9a8c86")
-const BODY_DARK := Color("#6d615d")
-const CAP_COLOR := Color("#7c706c")
-const FEET_COLOR := Color("#5f5450")
-const MOUTH_COLOR := Color("#2a2321")
+const BODY_COLOR := Color("#665d57")
+const BODY_LIGHT := Color("#766a60")
+const BODY_DARK := Color("#4b4039")
+const CAP_COLOR := Color("#5c514b")
+const FEET_COLOR := Color("#3d3530")
+const MOUTH_COLOR := Color("#231d19")
 const COALS_COLD := Color("#3a2f2b")
 const COALS_HOT := Color("#c9702f")
 
