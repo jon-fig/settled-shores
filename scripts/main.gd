@@ -17,6 +17,14 @@ var dev_console: DevConsole = null
 var inventory_ui: InventoryPanel
 ## Furnace interaction window. It reads live station state and never owns it.
 var furnace_ui: FurnacePanel
+var _fire_action_cell := FireSources.NO_CELL
+var _fire_action_elapsed := 0.0
+var _torch_ignite_cell := FireSources.NO_CELL
+var _torch_ignite_station := false
+var _torch_ignite_elapsed := 0.0
+var _torch_ignite_slot := -1
+var _torch_inventory: Inventory
+var _last_torch_slot := -1
 var pause_menu: PauseMenu
 var display := DisplaySettings.new()
 ## Machine-level preferences. Tests point this at an isolated file.
@@ -281,6 +289,10 @@ func _create_session() -> bool:
 	player = PLAYER_SCENE.instantiate()
 	add_child(player)
 	player.setup(world, hud)
+	var fire_lighting := FireLighting.new()
+	fire_lighting.name = "FireLighting"
+	world.add_child(fire_lighting)
+	fire_lighting.setup(world, player.get_camera(), player)
 	audio.attach_world(world, player)
 
 	# Loading progress needs a visible overlay even if the HUD preference is off.
@@ -894,6 +906,8 @@ func _physics_process(delta: float) -> void:
 	# Placed stations keep working while the interface is closed, while the
 	# player walks away and while their chunk has no visual node at all.
 	world.stations.advance(frame_seconds)
+	world.fire_sources.advance(frame_seconds)
+	_advance_inventory_torch(frame_seconds)
 	var observing: bool = world.sim_speed > 1
 	var started := Time.get_ticks_usec() if observing or world.profiler.enabled else 0
 	var steps := 0
@@ -1118,6 +1132,8 @@ func _stream_extras() -> Array[Vector3]:
 	return points
 
 func _process(delta: float) -> void:
+	_advance_fire_interaction(delta)
+	_advance_torch_ignition(delta)
 	if world != null and is_instance_valid(world) and player != null and is_instance_valid(player):
 		world.set_stream_focus(player.global_position, _stream_extras())
 	if not is_playing() or hud == null:
@@ -1154,11 +1170,37 @@ func _process(delta: float) -> void:
 			hud.set_interaction_prompt("E — Stand up (stop rowing)")
 		return
 	var camera := player.get_camera()
+	var held_item := player.survival.inventory.active_item()
+	if held_item == "lit_torch":
+		var target_fire := world.aimed_fire_source(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
+		if target_fire != FireSources.NO_CELL and world.fire_sources.kind_at(target_fire) == "torch" and not world.fire_sources.is_burning(target_fire):
+			hud.set_interaction_prompt("E — Transfer flame to torch")
+		else:
+			hud.set_interaction_prompt("E — Extinguish held torch")
+		return
+	if held_item in ["torch", "used_torch"]:
+		var fire_cell := world.aimed_fire_source(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
+		if fire_cell != FireSources.NO_CELL and world.fire_sources.is_burning(fire_cell):
+			hud.set_interaction_prompt("E — Light torch (hold)")
+			return
+		var furnace_cell := world.aimed_station(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
+		var furnace := world.stations.get_station(furnace_cell)
+		if furnace != null and furnace.is_active():
+			hud.set_interaction_prompt("E — Light torch (hold)")
+			return
 	if world.aimed_boat(camera.global_position, -camera.global_basis.z, INTERACT_RANGE) != null:
 		hud.set_interaction_prompt("E — Board boat")
 		return
 	if world.aimed_station(camera.global_position, -camera.global_basis.z, INTERACT_RANGE) != ProcessingStations.NO_CELL:
 		hud.set_interaction_prompt("E — Use stone furnace")
+		return
+	var campfire := world.aimed_campfire(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
+	if campfire != FireSources.NO_CELL:
+		hud.set_interaction_prompt("E — Light campfire (hold)" if not world.fire_sources.is_burning(campfire) else "E — Extinguish campfire")
+		return
+	var fire_cell := world.aimed_fire_source(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
+	if fire_cell != FireSources.NO_CELL and world.fire_sources.kind_at(fire_cell) == "torch" and world.fire_sources.is_burning(fire_cell):
+		hud.set_interaction_prompt("E — Extinguish torch")
 		return
 	if player.aimed_sleeping_place(INTERACT_RANGE) != BedSites.NONE:
 		hud.set_interaction_prompt("E — Sleep in bed")
@@ -1212,6 +1254,70 @@ func _open_inventory() -> void:
 	inventory_ui.open(player, world)
 
 ## An aimed bed takes precedence over nearby villager dialogue.
+func _advance_inventory_torch(seconds: float) -> void:
+	var bag := player.survival.inventory
+	if _torch_inventory != bag:
+		_torch_inventory = bag
+		_last_torch_slot = -1
+	if _last_torch_slot >= 0 and (_last_torch_slot != bag.selected_slot or bag.slot_at(_last_torch_slot).get("item") != "lit_torch"):
+		bag.extinguish_torch(_last_torch_slot)
+		_last_torch_slot = -1
+	if bag.active_item() == "lit_torch":
+		var slot := bag.selected_slot
+		bag.advance_selected_torch(seconds)
+		_last_torch_slot = slot if bag.slot_at(slot).get("item") == "lit_torch" else -1
+
+func _advance_torch_ignition(delta: float) -> void:
+	if _torch_ignite_slot < 0:
+		return
+	var bag: Inventory = player.survival.inventory if player != null else null
+	if (world == null or bag == null or world.simulation_paused or not Input.is_action_pressed("interact")
+		or bag.selected_slot != _torch_ignite_slot or bag.active_item() not in ["torch", "used_torch"]):
+		_torch_ignite_slot = -1
+		_torch_ignite_elapsed = 0.0
+		return
+	var camera := player.get_camera()
+	var aimed := world.aimed_station(camera.global_position, -camera.global_basis.z, INTERACT_RANGE) if _torch_ignite_station else world.aimed_campfire(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
+	var is_active := false
+	if aimed == _torch_ignite_cell:
+		is_active = world.stations.get_station(aimed) != null and world.stations.get_station(aimed).is_active() if _torch_ignite_station else world.fire_sources.is_burning(aimed)
+	if not is_active:
+		_torch_ignite_slot = -1
+		_torch_ignite_elapsed = 0.0
+		return
+	_torch_ignite_elapsed += delta
+	if _torch_ignite_elapsed < FireBalance.TORCH_IGNITION_SECONDS:
+		return
+	var slot := _torch_ignite_slot
+	_torch_ignite_slot = -1
+	_torch_ignite_elapsed = 0.0
+	var error := bag.ignite_torch(slot)
+	hud.show_message("Torch lit." if error == "" else error)
+
+func _advance_fire_interaction(delta: float) -> void:
+	if _fire_action_cell == FireSources.NO_CELL:
+		return
+	if (world == null or player == null or world.simulation_paused or not Input.is_action_pressed("interact")
+		or not player.is_controlling() or not world.fire_sources.entries.has(_fire_action_cell)):
+		_fire_action_cell = FireSources.NO_CELL
+		_fire_action_elapsed = 0.0
+		return
+	var camera := player.get_camera()
+	if world.aimed_campfire(camera.global_position, -camera.global_basis.z, INTERACT_RANGE) != _fire_action_cell:
+		_fire_action_cell = FireSources.NO_CELL
+		_fire_action_elapsed = 0.0
+		return
+	_fire_action_elapsed += delta
+	if _fire_action_elapsed < FireBalance.CAMPFIRE_IGNITION_SECONDS:
+		return
+	var cell: Vector3i = _fire_action_cell
+	_fire_action_cell = FireSources.NO_CELL
+	_fire_action_elapsed = 0.0
+	if world.fire_sources.ignite(cell):
+		hud.show_message("Campfire lit.")
+	else:
+		hud.show_message("The campfire needs fuel.")
+
 func _try_interact() -> void:
 	if world != null and world.sim_speed > 1:
 		return
@@ -1243,6 +1349,34 @@ func _try_interact() -> void:
 			hud.show_message(exit_error)
 		return
 	var camera := player.get_camera()
+	var active_item := player.survival.inventory.active_item()
+	if active_item == "lit_torch":
+		var target_fire := world.aimed_fire_source(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
+		if target_fire != FireSources.NO_CELL and world.fire_sources.kind_at(target_fire) == "torch" and not world.fire_sources.is_burning(target_fire):
+			var transfer_error := world.fire_sources.ignite_placed_torch_from_inventory(target_fire, player.survival.inventory, player.survival.inventory.selected_slot)
+			hud.show_message("Placed torch lit." if transfer_error == "" else transfer_error)
+			return
+		player.survival.inventory.extinguish_torch(player.survival.inventory.selected_slot)
+		hud.show_message("Torch extinguished. Remaining fuel is preserved.")
+		return
+	if active_item in ["torch", "used_torch"]:
+		var fire_cell := world.aimed_fire_source(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
+		if fire_cell != FireSources.NO_CELL and world.fire_sources.is_burning(fire_cell):
+			_torch_ignite_cell = fire_cell
+			_torch_ignite_station = false
+			_torch_ignite_elapsed = 0.0
+			_torch_ignite_slot = player.survival.inventory.selected_slot
+			hud.show_message("Hold E to light the torch.")
+			return
+		var furnace_cell := world.aimed_station(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
+		var furnace := world.stations.get_station(furnace_cell)
+		if furnace != null and furnace.is_active():
+			_torch_ignite_cell = furnace_cell
+			_torch_ignite_station = true
+			_torch_ignite_elapsed = 0.0
+			_torch_ignite_slot = player.survival.inventory.selected_slot
+			hud.show_message("Hold E to light the torch.")
+			return
 	var boat := world.aimed_boat(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
 	if boat != null:
 		var board_error := player.board_boat(boat)
@@ -1252,6 +1386,21 @@ func _try_interact() -> void:
 	var station_cell := world.aimed_station(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
 	if station_cell != ProcessingStations.NO_CELL:
 		_open_furnace(station_cell)
+		return
+	var campfire := world.aimed_campfire(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
+	if campfire != FireSources.NO_CELL:
+		if world.fire_sources.is_burning(campfire):
+			world.fire_sources.extinguish(campfire)
+			hud.show_message("Campfire extinguished. Its remaining fuel is preserved.")
+		else:
+			_fire_action_cell = campfire
+			_fire_action_elapsed = 0.0
+			hud.show_message("Hold E to light the campfire.")
+		return
+	var placed_torch := world.aimed_fire_source(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
+	if placed_torch != FireSources.NO_CELL and world.fire_sources.kind_at(placed_torch) == "torch" and world.fire_sources.is_burning(placed_torch):
+		world.fire_sources.extinguish(placed_torch)
+		hud.show_message("Torch extinguished. Remaining fuel is preserved.")
 		return
 	var bed := player.aimed_sleeping_place(INTERACT_RANGE)
 	if bed != BedSites.NONE:

@@ -49,6 +49,7 @@ var _wire_valid: StandardMaterial3D = null
 var _wire_invalid: StandardMaterial3D = null
 var _preview_meshes: Dictionary = {}
 var _wireframe_meshes: Dictionary = {}
+var _fire_item_preview_meshes: Dictionary = {}
 var fragments: CPUParticles3D
 var contact_face := Vector3i.UP
 var work := HarvestAction.new()
@@ -64,6 +65,8 @@ var _boat_target: Boat = null
 var _boat_remaining := 0.0
 var _station_target := ProcessingStations.NO_CELL
 var _station_remaining := 0.0
+var _campfire_target := FireSources.NO_CELL
+var _campfire_remaining := 0.0
 
 func setup(p_world: VoxelWorld, p_player: Node3D, p_hud: Node = null) -> void:
 	world = p_world
@@ -107,6 +110,10 @@ func _process(_delta: float) -> void:
 		cancel_harvest()
 		_set_visuals_visible(false)
 		return
+	var selected_item: String = player.survival.inventory.active_item() if player.survival_mode and not player.terrain_placement_mode else ""
+	if selected_item in ["campfire", "spent_campfire", "torch", "lit_torch", "used_torch"]:
+		_update_fire_item_preview(selected_item)
+		return
 
 	var hit := _current_target()
 	if hit.is_empty():
@@ -118,6 +125,14 @@ func _process(_delta: float) -> void:
 			_highlight.visible = true
 			_highlight.scale = Vector3.ONE
 			_highlight.global_position = Vector3(station)
+			_fracture.hide()
+			return
+		var campfire := _aimed_campfire()
+		if campfire != FireSources.NO_CELL:
+			_preview.visible = false
+			_highlight.visible = true
+			_highlight.scale = Vector3.ONE
+			_highlight.global_position = Vector3(campfire)
 			_fracture.hide()
 			return
 		_set_visuals_visible(false)
@@ -203,6 +218,32 @@ func _update_preview(hit: Dictionary) -> void:
 		_preview.mesh = _get_preview_mesh(template_id, structure_rotation)
 		_preview.material_override = _material_valid if _preview_valid else _material_invalid
 
+func _update_fire_item_preview(item: String) -> void:
+	var hit := _current_target()
+	if hit.is_empty() or hit.get("normal") != Vector3i.UP:
+		_set_visuals_visible(false)
+		return
+	var cell: Vector3i = hit.position + Vector3i.UP
+	var check := world.fire_sources.can_place(world, cell)
+	_preview_valid = bool(check.ok)
+	_preview_origin = cell
+	_preview_error = String(check.error)
+	_preview.mesh = _fire_item_preview_mesh(item)
+	_preview.global_position = Vector3(cell)
+	_preview.material_override = _material_valid if _preview_valid else _material_invalid
+	_preview.visible = true
+	_highlight.visible = false
+	_fracture.hide()
+
+func _fire_item_preview_mesh(item: String) -> Mesh:
+	var key := "torch" if item in ["torch", "lit_torch", "used_torch"] else "campfire"
+	if _fire_item_preview_meshes.has(key):
+		return _fire_item_preview_meshes[key]
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(0.20, 0.72, 0.20) if key == "torch" else Vector3(0.82, 0.48, 0.82)
+	_fire_item_preview_meshes[key] = mesh
+	return mesh
+
 func _set_visuals_visible(visible_state: bool) -> void:
 	if _highlight != null:
 		_highlight.visible = visible_state and not structure_mode
@@ -254,6 +295,14 @@ func _unhandled_input(event: InputEvent) -> void:
 					_station_target = aimed_station
 					_station_remaining = STATION_REMOVE_SECONDS
 					_action_label = "Dismantling furnace"
+					get_viewport().set_input_as_handled()
+					return
+				var aimed_fire := _aimed_campfire()
+				if aimed_fire != FireSources.NO_CELL:
+					cancel_harvest()
+					_campfire_target = aimed_fire
+					_campfire_remaining = 1.0
+					_action_label = "Dismantling campfire"
 					get_viewport().set_input_as_handled()
 					return
 				var hit := _current_target()
@@ -411,6 +460,19 @@ func _use_active_item() -> void:
 	if item == "furnace":
 		_place_furnace(bag)
 		return
+	if item in ["campfire", "spent_campfire"]:
+		_place_campfire(bag)
+		return
+	if item in ["torch", "lit_torch", "used_torch"]:
+		_place_torch(bag)
+		return
+	if FireBalance.REFUEL_SECONDS.has(item):
+		var camera: Camera3D = player.get_camera()
+		var campfire := world.aimed_campfire(camera.global_position, -camera.global_basis.z, REACH)
+		if campfire != FireSources.NO_CELL:
+			var fuel_error := world.refuel_campfire(campfire, bag, bag.selected_slot)
+			feedback.emit(fuel_error)
+			return
 	var category: String = Items.DEFINITIONS.get(item, {}).get("category", "")
 	match category:
 		"furniture":
@@ -482,6 +544,62 @@ func _place_furnace(bag: Inventory) -> void:
 	player.play_sfx("block_place", 0.65)
 	feedback.emit("Stone furnace placed.")
 
+func _place_campfire(bag: Inventory) -> void:
+	var hit := _current_target()
+	if hit.is_empty() or hit.get("normal") != Vector3i.UP:
+		feedback.emit("Aim at clear, solid ground to place the campfire.")
+		return
+	var cell: Vector3i = hit.position + Vector3i.UP
+	var check := world.fire_sources.can_place(world, cell)
+	if not check.ok:
+		feedback.emit(String(check.error))
+		return
+	if world.block_intersects_aabb(cell, _player_avoid_box()) or _villager_in_bounds(AABB(Vector3(cell), Vector3.ONE)):
+		feedback.emit("Something is in the way.")
+		return
+	var forward: Vector3 = -player.global_basis.z
+	var facing := posmod(roundi(atan2(forward.x, forward.z) / (PI * 0.5)), 4)
+	var starting_fuel := FireBalance.CAMPFIRE_INITIAL_BURN if bag.active_item() == "campfire" else 0.0
+	var error := bag.exchange_with_edit({bag.active_item(): 1}, {}, world.place_campfire.bind(cell, facing, starting_fuel), bag.selected_slot)
+	if error != "":
+		feedback.emit(error)
+		return
+	cancel_harvest()
+	player.viewmodel.play_swing("place")
+	player.play_sfx("block_place", 0.65)
+	feedback.emit("Campfire placed. It needs lighting before it can burn.")
+
+func _place_torch(bag: Inventory) -> void:
+	var hit := _current_target()
+	if hit.is_empty() or hit.get("normal") != Vector3i.UP:
+		feedback.emit("Aim at clear, solid ground to place the torch.")
+		return
+	var cell: Vector3i = hit.position + Vector3i.UP
+	var check := world.fire_sources.can_place(world, cell)
+	if not check.ok:
+		feedback.emit(String(check.error))
+		return
+	var area := AABB(Vector3(cell), Vector3(0.35, 0.8, 0.35))
+	area.position += Vector3(0.325, 0.0, 0.325)
+	if world.block_intersects_aabb(cell, _player_avoid_box()) or _villager_in_bounds(area):
+		feedback.emit("Something is in the way.")
+		return
+	var item := bag.active_item()
+	var stack := bag.slot_at(bag.selected_slot)
+	var lit := item == "lit_torch"
+	var remaining := FireBalance.TORCH_BURN_SECONDS if item == "torch" else float(stack.get("burn_remaining", 0.0))
+	var forward: Vector3 = -player.global_basis.z
+	var facing := posmod(roundi(atan2(forward.x, forward.z) / (PI * 0.5)), 4)
+	var edit := world.place_torch.bind(cell, facing, lit, remaining)
+	var error := bag.consume_torch_with_edit(bag.selected_slot, edit)
+	if error != "":
+		feedback.emit(error)
+		return
+	cancel_harvest()
+	player.viewmodel.play_swing("place")
+	player.play_sfx("block_place", 0.65)
+	feedback.emit("Torch placed %s." % ("lit" if lit else "unlit"))
+
 ## Cell of the placed station under the crosshair, or NO_CELL.
 func _aimed_station() -> Vector3i:
 	if world == null or player == null or not is_instance_valid(player):
@@ -490,6 +608,14 @@ func _aimed_station() -> Vector3i:
 	if camera == null:
 		return ProcessingStations.NO_CELL
 	return world.aimed_station(camera.global_position, -camera.global_basis.z, REACH)
+
+func _aimed_campfire() -> Vector3i:
+	if world == null or player == null or not is_instance_valid(player):
+		return FireSources.NO_CELL
+	var camera: Camera3D = player.get_camera()
+	if camera == null:
+		return FireSources.NO_CELL
+	return world.aimed_fire_source(camera.global_position, -camera.global_basis.z, REACH)
 
 ## Places a boat on the aimed water surface. The item is only consumed when the
 ## world accepts the placement, so a failed validation cannot lose it.
@@ -579,11 +705,13 @@ func _harvest_label(cell: Vector3i) -> String:
 # ---------------------------------------------------------------------------
 
 func action_active() -> bool:
-	return work.active or farm.active or _bed_target != BedSites.NONE or _boat_target != null or _station_target != ProcessingStations.NO_CELL
+	return work.active or farm.active or _bed_target != BedSites.NONE or _boat_target != null or _station_target != ProcessingStations.NO_CELL or _campfire_target != FireSources.NO_CELL
 
 func action_progress() -> float:
 	if _station_target != ProcessingStations.NO_CELL:
 		return clampf(1.0 - _station_remaining / STATION_REMOVE_SECONDS, 0.0, 1.0)
+	if _campfire_target != FireSources.NO_CELL:
+		return clampf(1.0 - _campfire_remaining, 0.0, 1.0)
 	if _bed_target != BedSites.NONE:
 		return clampf(1.0 - _bed_remaining / BED_HARVEST_SECONDS, 0.0, 1.0)
 	if _boat_target != null:
@@ -603,6 +731,8 @@ func action_label() -> String:
 		return "Recovering boat"
 	if _station_target != ProcessingStations.NO_CELL:
 		return "Dismantling furnace"
+	if _campfire_target != FireSources.NO_CELL:
+		return "Dismantling campfire"
 	return ""
 
 func cancel_harvest() -> void:
@@ -610,6 +740,7 @@ func cancel_harvest() -> void:
 	_bed_body = null
 	_boat_target = null
 	_station_target = ProcessingStations.NO_CELL
+	_campfire_target = FireSources.NO_CELL
 	work.active = false
 	farm.active = false
 	_action_label = ""
@@ -647,6 +778,17 @@ func _physics_process(delta: float) -> void:
 			var result := world.remove_furnace(_station_target)
 			cancel_harvest()
 			feedback.emit("Recovered furnace." if bool(result.ok) else String(result.error))
+		return
+	if _campfire_target != FireSources.NO_CELL:
+		var camera: Camera3D = player.get_camera()
+		if not _is_active() or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or not world.fire_sources.entries.has(_campfire_target) or world.aimed_campfire(camera.global_position, -camera.global_basis.z, REACH) != _campfire_target:
+			cancel_harvest()
+			return
+		_campfire_remaining -= delta
+		if _campfire_remaining <= 0.0:
+			var removed := world.remove_campfire(_campfire_target)
+			cancel_harvest()
+			feedback.emit("Recovered spent campfire." if removed else "Collect ground items before dismantling more.")
 		return
 	if _bed_target != BedSites.NONE:
 		var camera: Camera3D = player.get_camera()

@@ -81,6 +81,8 @@ func can_place(world: VoxelWorld, cell: Vector3i, facing: int) -> Dictionary:
 		return {"ok": false, "error": "The furnace does not fit inside the world here."}
 	if footprint.has(cell) or world.beds.footprint.has(cell) or world.drops.has(cell):
 		return {"ok": false, "error": "That cell is already occupied."}
+	if world.fire_sources.footprint.has(cell) or world.fire_sources.footprint.has(cell + Vector3i.UP) or world.fire_sources.footprint.has(cell - Vector3i.UP):
+		return {"ok": false, "error": "A fire source occupies that space."}
 	if world.get_block(cell) != Blocks.AIR or world.get_block(cell + Vector3i.UP) != Blocks.AIR:
 		return {"ok": false, "error": "A furnace needs two clear cells."}
 	if not Blocks.is_solid(world.get_block(cell + Vector3i.DOWN)) or Blocks.is_water(world.get_block(cell + Vector3i.DOWN)):

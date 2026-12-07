@@ -5,7 +5,7 @@ extends RefCounted
 ## This layer never changes the world. It only turns model text into a validated
 ## high-level intention that [VillagerTasks] still re-checks at execution time.
 
-const ALLOWED_ACTIONS := ["gather", "craft", "move", "till", "plant", "water", "harvest", "fill_bucket", "tend_furnace", "eat", "drink", "rest", "speak", "inspect", "wait", "continue"]
+const ALLOWED_ACTIONS := ["gather", "craft", "move", "till", "plant", "water", "harvest", "fill_bucket", "tend_furnace", "tend_campfire", "eat", "drink", "rest", "speak", "inspect", "wait", "continue"]
 const MAX_QUANTITY := 8
 const MAX_BATCH := 4
 const MAX_INTENT := 160
@@ -41,6 +41,8 @@ static func evaluate(text: String, _actor_id: String) -> Dictionary:
 			allowed.append_array(["soil", "crop"])
 		"tend_furnace":
 			allowed.append("station")
+		"tend_campfire":
+			allowed.append("fire")
 		"speak":
 			allowed.append_array(["text", "target"])
 		"inspect":
@@ -102,6 +104,13 @@ static func evaluate(text: String, _actor_id: String) -> Dictionary:
 			var station_error := VillagerTasks.validate_request(request)
 			if station_error != "":
 				return _failure(station_error)
+		"tend_campfire":
+			request = {"action": "tend_campfire"}
+			if raw.has("fire"):
+				request["fire"] = raw.fire
+			var fire_error := VillagerTasks.validate_request(request)
+			if fire_error != "":
+				return _failure(fire_error)
 		"speak":
 			var speech := String(raw.get("text", "")).strip_edges()
 			if speech == "" or not _valid_text(speech, MAX_TEXT):

@@ -130,6 +130,15 @@ static func validate_request(raw: Variant) -> String:
 				for axis: Variant in coords:
 					if not Items.whole(axis, 0, 65535):
 						return "Invalid station coordinate."
+		"tend_campfire":
+			allowed.append("fire")
+			if raw.has("fire"):
+				var coords: Variant = raw.fire
+				if not coords is Array or coords.size() != 3:
+					return "Expected three coordinates for fire."
+				for axis: Variant in coords:
+					if not Items.whole(axis, 0, 65535):
+						return "Invalid fire coordinate."
 		"eat", "drink", "rest", "fill_bucket":
 			pass
 		_:
@@ -404,6 +413,9 @@ func tick(npc: Villager, delta: float) -> void:
 		"tend_furnace":
 			_tend_furnace(npc, request, delta)
 			return
+		"tend_campfire":
+			_tend_campfire(npc, request)
+			return
 	_finish(npc, "completed" if error == "" else "failed", error)
 
 ## Foundational station work: walk to a reachable side of a furnace, then use
@@ -471,6 +483,82 @@ func _tend_furnace(npc: Villager, request: Dictionary, _delta: float) -> void:
 		_finish(npc, "completed")
 	else:
 		_finish(npc, "failed", String(serviced.message))
+
+## A bounded campfire service action uses the same navigation and inventory
+## transaction path as furnace tending. Villagers never refuel autonomously.
+func _tend_campfire(npc: Villager, request: Dictionary) -> void:
+	var bag := npc.survival.inventory
+	if _station_phase == "":
+		var cell := FireSources.NO_CELL
+		if request.has("fire"):
+			var coords: Array = request.fire
+			cell = Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
+			if npc.world.fire_sources.kind_at(cell) != "campfire":
+				_diagnostics = {"code": "FIRE_NOT_FOUND"}
+				_finish(npc, "failed", "There is no campfire at that position.")
+				return
+		else:
+			cell = npc.world.fire_sources.nearest(npc.get_world_position(), STATION_SEARCH_RADIUS)
+			if cell == FireSources.NO_CELL:
+				_diagnostics = {"code": "FIRE_NOT_FOUND", "radius": STATION_SEARCH_RADIUS}
+				_finish(npc, "failed", "No campfire nearby.")
+				return
+		_station_cell = cell
+		_station_phase = "approach"
+	if npc.world.fire_sources.kind_at(_station_cell) != "campfire":
+		_diagnostics = {"code": "FIRE_REMOVED"}
+		_finish(npc, "failed", "The campfire is gone.")
+		return
+	if _station_phase == "approach":
+		var stands := npc.world.fire_sources.interaction_cells(npc.world, _station_cell)
+		if stands.is_empty():
+			_diagnostics = {"code": "NO_INTERACTION_POSITION", "fire": _station_cell}
+			_finish(npc, "failed", "There is no clear space beside the campfire.")
+			return
+		if stands.has(npc.get_cell()):
+			_station_phase = "working"
+		else:
+			var walking := false
+			for stand: Vector3i in stands:
+				if npc.move_to_cell(stand):
+					walking = true
+					break
+			if not walking:
+				_diagnostics = {"code": "NO_ROUTE", "fire": _station_cell}
+				_finish(npc, "failed", "No way to reach the campfire.")
+				return
+			_station_phase = "walking"
+			return
+	if _station_phase == "walking":
+		if npc.is_walking():
+			return
+		var stands := npc.world.fire_sources.interaction_cells(npc.world, _station_cell)
+		if not stands.has(npc.get_cell()):
+			_station_phase = "approach"
+			return
+		_station_phase = "working"
+	var state: FireState = npc.world.fire_sources.get_state(_station_cell)
+	if state == null:
+		_finish(npc, "failed", "The campfire is gone.")
+		return
+	if state.stored_fuel + state.burn_remaining >= state.fuel_capacity - FireState.EPSILON:
+		_finish(npc, "completed", "The campfire is already full of fuel.")
+		return
+	var error := "The villager has no suitable fuel."
+	for index in range(bag.capacity):
+		var item := String(bag.slot_at(index).get("item", ""))
+		if FireBalance.fuel_seconds(item) <= 0.0:
+			continue
+		error = npc.world.fire_sources.refuel_with_inventory(_station_cell, bag, index)
+		if error != "Campfire refueled.":
+			continue
+		if not state.is_burning():
+			npc.world.fire_sources.ignite(_station_cell)
+		_diagnostics = {"fire": _station_cell, "burning": state.is_burning(), "fuel_seconds": state.stored_fuel + state.burn_remaining}
+		_emit_work_sound("impact", npc, 0.5)
+		_finish(npc, "completed")
+		return
+	_finish(npc, "failed", error)
 
 func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 	var bag := npc.survival.inventory

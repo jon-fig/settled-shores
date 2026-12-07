@@ -241,6 +241,7 @@ func _farm() -> Dictionary:
 func _features() -> Dictionary:
 	var beds: Array = []
 	var furnaces: Array = []
+	var fires: Array = []
 	var origin := npc.get_world_position()
 	for cell: Vector3i in npc.world.beds.entries:
 		var center := VoxelNavigation.center_of(cell)
@@ -262,7 +263,22 @@ func _features() -> Dictionary:
 			"fuel": station.fuel.stacks(),
 			"charcoal": station.output.count("charcoal"),
 		})
-	return {"beds_nearby": beds.slice(0, 3), "furnaces_nearby": furnaces.slice(0, 2)}
+	for cell: Vector3i in npc.world.fire_sources.entries:
+		if npc.world.fire_sources.kind_at(cell) != "campfire":
+			continue
+		var state: FireState = npc.world.fire_sources.get_state(cell)
+		var distance := origin.distance_to(VoxelNavigation.center_of(cell))
+		if distance > BED_RADIUS:
+			continue
+		fires.append({
+			"position": _coords(cell),
+			"distance": snappedf(distance, 0.1),
+			"burning": state.is_burning(),
+			"burn_seconds": snappedf(state.burn_remaining, 0.1),
+			"stored_fuel_seconds": snappedf(state.stored_fuel, 0.1),
+		})
+	fires.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.distance) < float(b.distance))
+	return {"beds_nearby": beds.slice(0, 3), "furnaces_nearby": furnaces.slice(0, 2), "campfires_nearby": fires.slice(0, 2)}
 
 func _scan_resources() -> Array:
 	var origin := npc.get_cell()

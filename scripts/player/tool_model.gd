@@ -5,15 +5,18 @@ const CELLS := ["stone_pickaxe", "stone_axe", "food", "water", "empty_flask",
 	"stone", "log", "plank", "stick", "dirt", "leaves", "cobblestone",
 	"sand", "gravel", "crafting_table", "bed",
 	"bucket_empty", "bucket_water", "boat", "stone_hoe", "wheat_seed", "wheat", "carrot", "potato", "tomato_seed", "tomato",
-	"coconut", "furnace", "charcoal"]
+	"coconut", "furnace", "charcoal", "campfire", "torch", "lit_torch", "spent_torch", "used_torch"]
 const CONSUMABLE_CELLS := {"food": true, "water": true, "empty_flask": true, "carrot": true, "potato": true, "tomato": true, "coconut": true}
 const PIXEL := 0.036
 ## Resting grip for first-person tools; the hoe uses its own angle in Viewmodel.
 const FIRST_PERSON_ROTATION := Vector3(-0.06, -0.68, 0.04)
 static var _icons: Dictionary = {}
 static var _meshes: Dictionary = {}
+static var _torch_mesh_cache: ArrayMesh
 static var _world_material: StandardMaterial3D
 var first_person := false
+var _torch_flame: MeshInstance3D
+var _flame_phase := 0.0
 
 func _init() -> void:
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -25,6 +28,10 @@ func _init() -> void:
 	material_override = _world_material
 
 static func icon(id: String) -> Texture2D:
+	if id == "spent_campfire":
+		id = "campfire"
+	elif id == "used_torch":
+		id = "torch"
 	if not _icons.has(id):
 		var index := CELLS.find(id)
 		if index < 0:
@@ -36,10 +43,11 @@ static func icon(id: String) -> Texture2D:
 	return _icons[id]
 
 static func has_model(id: String) -> bool:
-	return Items.is_equippable(id) or CONSUMABLE_CELLS.has(id) or id in ["bucket_empty", "bucket_water", "wheat_seed", "tomato_seed", "wheat"]
+	return Items.is_equippable(id) or CONSUMABLE_CELLS.has(id) or id in ["bucket_empty", "bucket_water", "wheat_seed", "tomato_seed", "wheat", "torch", "lit_torch", "used_torch", "spent_torch"]
 
 func equip(id: String) -> void:
 	visible = has_model(id)
+	_set_torch_flame(id == "lit_torch")
 	if not visible:
 		mesh = null
 		return
@@ -47,6 +55,8 @@ func equip(id: String) -> void:
 	if not _meshes.has(key):
 		if id in ["bucket_empty", "bucket_water"]:
 			_meshes[key] = _bucket(id == "bucket_water")
+		elif id in ["torch", "lit_torch", "used_torch", "spent_torch"]:
+			_meshes[key] = _torch_mesh(id == "lit_torch")
 		elif Items.is_equippable(id):
 			_meshes[key] = _stone_tool(id)
 		else:
@@ -54,6 +64,63 @@ func equip(id: String) -> void:
 			sprite.resize(16, 16, Image.INTERPOLATE_LANCZOS)
 			_meshes[key] = _extrude(sprite, Vector2(11, 12))
 	mesh = _meshes[key]
+
+func _process(delta: float) -> void:
+	if _torch_flame == null or not _torch_flame.visible:
+		return
+	_flame_phase += delta
+	_torch_flame.scale.y = 0.92 + 0.12 * sin(_flame_phase * 10.0)
+	_torch_flame.rotation.z = 0.06 * sin(_flame_phase * 6.0)
+
+func _set_torch_flame(active: bool) -> void:
+	if active and _torch_flame == null:
+		_torch_flame = MeshInstance3D.new()
+		_torch_flame.name = "TorchFlame"
+		var shape := PrismMesh.new()
+		shape.size = Vector3(0.10, 0.18, 0.10)
+		_torch_flame.mesh = shape
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.albedo_color = Color("#ffb13f")
+		material.emission_enabled = true
+		material.emission = Color("#ff7a28")
+		material.emission_energy_multiplier = 1.0
+		_torch_flame.material_override = material
+		_torch_flame.position = Vector3(0.0, 0.34, 0.0)
+		_torch_flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_torch_flame)
+	if _torch_flame != null:
+		_torch_flame.visible = active
+
+static func _torch_mesh(lit: bool) -> ArrayMesh:
+	if _torch_mesh_cache != null:
+		return _torch_mesh_cache
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var shaft := CylinderMesh.new()
+	shaft.radial_segments = 6
+	shaft.rings = 0
+	shaft.height = 0.55
+	shaft.top_radius = 0.025
+	shaft.bottom_radius = 0.036
+	var arrays := shaft.get_mesh_arrays()
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	for index: int in arrays[Mesh.ARRAY_INDEX]:
+		surface.set_color(Color("#8a5b36").darkened(0.07 * (1.0 - normals[index].x)))
+		surface.set_normal(normals[index])
+		surface.add_vertex(vertices[index] + Vector3(0.0, 0.13, 0.0))
+	var wrap := BoxMesh.new()
+	wrap.size = Vector3(0.09, 0.09, 0.09)
+	var wrap_arrays := wrap.get_mesh_arrays()
+	var wrap_vertices: PackedVector3Array = wrap_arrays[Mesh.ARRAY_VERTEX]
+	var wrap_normals: PackedVector3Array = wrap_arrays[Mesh.ARRAY_NORMAL]
+	for index: int in wrap_arrays[Mesh.ARRAY_INDEX]:
+		surface.set_color(Color("#a27850"))
+		surface.set_normal(wrap_normals[index])
+		surface.add_vertex(wrap_vertices[index] + Vector3(0.0, 0.36, 0.0))
+	_torch_mesh_cache = surface.commit()
+	return _torch_mesh_cache
 
 ## Build in handle-local coordinates, then tilt around the existing hand grip.
 static func _stone_tool(id: String) -> ArrayMesh:
