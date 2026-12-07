@@ -308,6 +308,8 @@ static func validate_saved(payload: Dictionary, chunks: Dictionary) -> String:
 		var error := ProcessingStation.validate_saved(row)
 		if error != "":
 			return error
+		if String(row.type) != ProcessingRecipes.STATION_FURNACE:
+			return "Only furnaces belong in the station list."
 		var coords: Array = row.cell
 		var cell := Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
 		if cell.x >= int(payload.chunks_x) * WorldConfig.CHUNK_SIZE or cell.z >= int(payload.chunks_z) * WorldConfig.CHUNK_SIZE or cell.y >= WorldConfig.WORLD_HEIGHT - 1:
@@ -345,6 +347,9 @@ func restore(world: VoxelWorld, rows: Variant) -> String:
 		if error != "":
 			clear()
 			return error
+		if station.station_type != ProcessingRecipes.STATION_FURNACE:
+			clear()
+			return "Only furnaces belong in the station list."
 		if entries.has(station.cell):
 			clear()
 			return "Overlapping processing stations."

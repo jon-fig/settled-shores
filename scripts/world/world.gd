@@ -52,6 +52,8 @@ var beds := BedSites.new()
 var stations := ProcessingStations.new()
 ## Authoritative campfire state remains alive when streamed visuals are culled.
 var fire_sources := FireSources.new()
+## Cooking state for campfires. Fuel and visuals stay in FireSources.
+var campfire_cooking := CampfireCooking.new()
 ## Placed player boats. Boats move, so they are a small list rather than cells.
 var boats: Array[Boat] = []
 var _next_boat_id := 1
@@ -870,6 +872,7 @@ func clear() -> void:
 	_clear_boats()
 	beds.clear()
 	stations.clear()
+	campfire_cooking.clear()
 	fire_sources.clear()
 	for node: Node in drops.values():
 		_destroy_node(node)
@@ -1092,8 +1095,20 @@ func place_campfire(cell: Vector3i, facing := 0, initial_fuel := FireBalance.CAM
 func place_torch(cell: Vector3i, facing: int, lit: bool, remaining: float) -> bool:
 	return fire_sources.place_torch(self, cell, facing, lit, remaining)
 
+## Dismantles a campfire, recovering its stored cooking ingredients, processed
+## food, returned containers and the spent campfire itself. Nothing is removed
+## when the planned ground recovery does not fit.
 func remove_campfire(cell: Vector3i) -> bool:
-	return fire_sources.remove(self, cell)
+	var recovered := campfire_cooking.recover_stacks(cell)
+	if not fire_sources.remove(self, cell, recovered):
+		return false
+	campfire_cooking.remove(cell)
+	return true
+
+## Cooking station for a campfire. Created lazily and always bound to the
+## campfire's authoritative FireState.
+func campfire_station(cell: Vector3i) -> ProcessingStation:
+	return campfire_cooking.ensure(self, cell)
 
 func refuel_campfire(cell: Vector3i, bag: Inventory, slot: int) -> String:
 	return fire_sources.refuel_with_inventory(cell, bag, slot)
@@ -2257,6 +2272,7 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 			if not payload.chunks.has(key):
 				payload.chunks[key] = Marshalls.raw_to_base64(chunks[chunk_pos].blocks)
 	payload.campfires = fire_sources.save_data()
+	payload.campfire_cooking = campfire_cooking.save_data()
 	for row: Dictionary in payload.campfires:
 		var coords: Array = row.cell
 		var fire_cell := Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
@@ -2328,6 +2344,9 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 	var fire_world_error := FireSources.validate_saved_world(payload, loaded)
 	if fire_world_error != "":
 		return fire_world_error
+	var cooking_error := CampfireCooking.validate_saved(payload, loaded)
+	if cooking_error != "":
+		return cooking_error
 	var saved_drops := {}
 	var rows: Variant = payload.get("ground_items", [])
 	if not rows is Array or rows.size() > DROP_LIMIT:
@@ -2420,6 +2439,9 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 	var fire_restore := fire_sources.restore(self, payload.get("campfires", []))
 	if fire_restore != "":
 		return fire_restore
+	var cooking_restore := campfire_cooking.restore(fire_sources, payload.get("campfire_cooking", []))
+	if cooking_restore != "":
+		return cooking_restore
 	placed_resources = protected_cells
 	clock = SimulationClock.new()
 	if int(payload.format_version) >= 3:

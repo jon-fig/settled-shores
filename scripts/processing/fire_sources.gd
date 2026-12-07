@@ -164,11 +164,17 @@ func refuel_with_inventory(cell: Vector3i, bag: Inventory, slot: int) -> String:
 	var error := bag.exchange_with_edit({item: 1}, {}, refuel.bind(cell, item), slot)
 	return "Campfire refueled." if error == "" else error
 
-func remove(world: VoxelWorld, cell: Vector3i) -> bool:
-	if not entries.has(cell) or world.drops.size() >= world.DROP_LIMIT:
+## Removes a fire source. For campfires [param extra_recovery] carries cooking
+## ingredients and products so dismantling never deletes stored items. Every
+## stack gets its own landing cell and the whole recovery is planned before any
+## state changes, so a full ground fails without losing the campfire either.
+func remove(world: VoxelWorld, cell: Vector3i, extra_recovery: Array = []) -> bool:
+	if not entries.has(cell):
 		return false
 	var entry: Dictionary = entries[cell]
 	if entry.kind == "torch":
+		if world.drops.size() >= world.DROP_LIMIT:
+			return false
 		var state: FireState = entry.state
 		var item := "spent_torch" if not state.is_burning() and state.stored_fuel <= FireState.EPSILON else ("lit_torch" if state.is_burning() else "used_torch")
 		var remaining := state.burn_remaining if state.is_burning() else state.stored_fuel
@@ -177,11 +183,41 @@ func remove(world: VoxelWorld, cell: Vector3i) -> bool:
 		_unregister(cell)
 		changed.emit(cell)
 		return true
-	if not world.spawn_fire_drop(cell, "spent_campfire"):
+	var recovery: Array[Dictionary] = []
+	for stack: Variant in extra_recovery:
+		if stack is Dictionary and Items.DEFINITIONS.has(stack.get("item")) and Items.whole(stack.get("count"), 1, Items.DEFINITIONS[stack.item].stack):
+			recovery.append({"item": String(stack.item), "count": int(stack.count)})
+	recovery.append({"item": "spent_campfire", "count": 1})
+	recovery.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return String(a.item) < String(b.item))
+	var landings: Array[Vector3i] = []
+	var planned := {}
+	for _entry: Dictionary in recovery:
+		var landing := _recovery_landing(world, cell, planned)
+		if landing == FireSources.NO_CELL:
+			return false
+		planned[landing] = true
+		landings.append(landing)
+	var new_cells := 0
+	for landing: Vector3i in planned:
+		if not world.drops.has(landing):
+			new_cells += 1
+	if world.drops.size() + new_cells > world.DROP_LIMIT:
 		return false
 	_unregister(cell)
+	for index in range(recovery.size()):
+		world.spawn_drop(landings[index], String(recovery[index].item), int(recovery[index].count))
 	changed.emit(cell)
 	return true
+
+func _recovery_landing(world: VoxelWorld, cell: Vector3i, planned: Dictionary) -> Vector3i:
+	for step in range(0, 12):
+		var probe := cell + Vector3i(0, step, 0)
+		if not world.is_inside(probe):
+			break
+		if world.drops.has(probe) or planned.has(probe):
+			continue
+		return probe
+	return FireSources.NO_CELL
 
 func advance(seconds: float) -> void:
 	if seconds <= 0.0:
