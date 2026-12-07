@@ -122,7 +122,7 @@ static func validate_request(raw: Variant) -> String:
 				if not Crops.TYPES.has(raw.get("crop")):
 					return "Unknown crop."
 		"tend_furnace":
-			allowed.append("station")
+			allowed.append_array(["station", "recipe"])
 			if raw.has("station"):
 				var coords: Variant = raw.station
 				if not coords is Array or coords.size() != 3:
@@ -130,8 +130,10 @@ static func validate_request(raw: Variant) -> String:
 				for axis: Variant in coords:
 					if not Items.whole(axis, 0, 65535):
 						return "Invalid station coordinate."
+			if raw.has("recipe") and (not raw.recipe is String or not ProcessingRecipes.supports_station(String(raw.recipe), ProcessingRecipes.STATION_FURNACE)):
+				return "Unknown furnace recipe."
 		"tend_campfire":
-			allowed.append("fire")
+			allowed.append_array(["fire", "recipe"])
 			if raw.has("fire"):
 				var coords: Variant = raw.fire
 				if not coords is Array or coords.size() != 3:
@@ -139,6 +141,8 @@ static func validate_request(raw: Variant) -> String:
 				for axis: Variant in coords:
 					if not Items.whole(axis, 0, 65535):
 						return "Invalid fire coordinate."
+			if raw.has("recipe") and (not raw.recipe is String or not ProcessingRecipes.supports_station(String(raw.recipe), ProcessingRecipes.STATION_CAMPFIRE)):
+				return "Unknown campfire recipe."
 		"eat", "drink", "rest", "fill_bucket":
 			pass
 		_:
@@ -476,8 +480,8 @@ func _tend_furnace(npc: Villager, request: Dictionary, _delta: float) -> void:
 			_station_phase = "approach"
 			return
 		_station_phase = "working"
-	var serviced := station.auto_service(bag)
-	_diagnostics = {"station": _station_cell, "actions": serviced.actions.duplicate(true)}
+	var serviced := station.auto_service(bag, String(request.get("recipe", "")))
+	_diagnostics = {"station": _station_cell, "recipe": String(request.get("recipe", "")), "actions": serviced.actions.duplicate(true)}
 	if bool(serviced.ok):
 		_emit_work_sound("impact", npc, 0.55)
 		_finish(npc, "completed")
@@ -537,6 +541,30 @@ func _tend_campfire(npc: Villager, request: Dictionary) -> void:
 			_station_phase = "approach"
 			return
 		_station_phase = "working"
+	# A requested recipe turns this same navigation job into a cooking service:
+	# deposit available ingredients, select the recipe and collect products and
+	# returned containers. Heat itself still belongs to the persistent fire.
+	var recipe := String(request.get("recipe", ""))
+	if recipe != "":
+		var cooking: ProcessingStation = npc.world.campfire_station(_station_cell)
+		if cooking == null:
+			_diagnostics = {"code": "FIRE_REMOVED"}
+			_finish(npc, "failed", "The campfire is gone.")
+			return
+		var serviced := cooking.auto_service(bag, recipe)
+		_diagnostics = {
+			"fire": _station_cell,
+			"recipe": recipe,
+			"actions": serviced.actions.duplicate(true),
+			"heat": cooking.has_heat(),
+			"state": String(cooking.status().state),
+		}
+		if bool(serviced.ok):
+			_emit_work_sound("impact", npc, 0.55)
+			_finish(npc, "completed", String(serviced.message))
+		else:
+			_finish(npc, "failed", String(serviced.message))
+		return
 	var state: FireState = npc.world.fire_sources.get_state(_station_cell)
 	if state == null:
 		_finish(npc, "failed", "The campfire is gone.")

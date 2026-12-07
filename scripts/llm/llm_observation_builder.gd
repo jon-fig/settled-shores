@@ -259,9 +259,12 @@ func _features() -> Dictionary:
 			"position": _coords(cell),
 			"distance": snappedf(distance, 0.1),
 			"state": String(station.status().state),
+			"recipe": String(station.recipe()),
+			"progress_ratio": snappedf(float(station.status().ratio), 0.01),
 			"logs": station.input.count("log"),
 			"fuel": station.fuel.stacks(),
 			"charcoal": station.output.count("charcoal"),
+			"food_output": _prepared_output(station),
 		})
 	for cell: Vector3i in npc.world.fire_sources.entries:
 		if npc.world.fire_sources.kind_at(cell) != "campfire":
@@ -276,9 +279,31 @@ func _features() -> Dictionary:
 			"burning": state.is_burning(),
 			"burn_seconds": snappedf(state.burn_remaining, 0.1),
 			"stored_fuel_seconds": snappedf(state.stored_fuel, 0.1),
+			"cooking": _campfire_cooking(cell),
 		})
 	fires.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.distance) < float(b.distance))
 	return {"beds_nearby": beds.slice(0, 3), "furnaces_nearby": furnaces.slice(0, 2), "campfires_nearby": fires.slice(0, 2)}
+
+## Bounded output summary for a cooking station. Only prepared food is reported;
+## fuel, ingredients and returned containers stay out of the prompt budget.
+func _prepared_output(station: ProcessingStation) -> Dictionary:
+	var result := {}
+	for item: String in ["baked_potato", "bread", "vegetable_soup", "hearty_vegetable_stew"]:
+		var count := station.output.count(item)
+		if count > 0:
+			result[item] = count
+	return result
+
+func _campfire_cooking(cell: Vector3i) -> Dictionary:
+	var station: ProcessingStation = npc.world.campfire_cooking.station_at(cell)
+	if station == null:
+		return {}
+	return {
+		"state": String(station.status().state),
+		"recipe": String(station.recipe()),
+		"progress_ratio": snappedf(float(station.status().ratio), 0.01),
+		"output": _prepared_output(station),
+	}
 
 func _scan_resources() -> Array:
 	var origin := npc.get_cell()

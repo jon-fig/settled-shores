@@ -40,9 +40,9 @@ static func evaluate(text: String, _actor_id: String) -> Dictionary:
 		"plant":
 			allowed.append_array(["soil", "crop"])
 		"tend_furnace":
-			allowed.append("station")
+			allowed.append_array(["station", "recipe"])
 		"tend_campfire":
-			allowed.append("fire")
+			allowed.append_array(["fire", "recipe"])
 		"speak":
 			allowed.append_array(["text", "target"])
 		"inspect":
@@ -101,6 +101,8 @@ static func evaluate(text: String, _actor_id: String) -> Dictionary:
 			request = {"action": "tend_furnace"}
 			if raw.has("station"):
 				request["station"] = raw.station
+			if raw.has("recipe"):
+				request["recipe"] = String(raw.recipe)
 			var station_error := VillagerTasks.validate_request(request)
 			if station_error != "":
 				return _failure(station_error)
@@ -108,6 +110,8 @@ static func evaluate(text: String, _actor_id: String) -> Dictionary:
 			request = {"action": "tend_campfire"}
 			if raw.has("fire"):
 				request["fire"] = raw.fire
+			if raw.has("recipe"):
+				request["recipe"] = String(raw.recipe)
 			var fire_error := VillagerTasks.validate_request(request)
 			if fire_error != "":
 				return _failure(fire_error)
