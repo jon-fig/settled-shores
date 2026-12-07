@@ -57,6 +57,29 @@ Pause → Settings applies the preset and directional shadow override through `M
 
 `BedSites` indexes two-cell bed footprints and builds a low collision body and box-mesh visual. Placement checks support, air, headroom, pickups and actor clearance. Terrain edits cannot obstruct or undermine a bed. Reservations belong to live actors through weak references. Removing a bed emits one removal signal so the player and resting villagers wake and release stale claims immediately. The [NPC guide](NPC_SYSTEM.md) covers bed selection, route budgets and release rules. The player sleeps beside a bed with a camera and HUD indication. Villagers blend their existing model into an oriented sleeping pose while their collision body stays at the approach cell, and a lightweight `Zzz` label marks genuine bed sleep.
 
+## Resource processing stations
+
+Furnaces are registered stations, not voxels: `scripts/processing/` owns the
+recipe table, fuel table, one `ProcessingStation` per furnace and a registry
+(`ProcessingStations`) that indexes stations by cell. Each station has three
+capacity-one inventories (wood input, fuel, output charcoal) plus the progress
+of the current recipe, the remaining burn of the burning fuel unit, and the
+completed cycle count. Recipes complete only when the output has room and the
+input is still present, so an interrupted transfer can never duplicate or lose
+items; progress and burn survive a missing fuel unit or a blocked output, and
+a full output keeps the next cycle waiting.
+
+`Main` advances every station each physics frame through
+`world.stations.advance(frame_seconds)` (simulation-scaled), so processing
+runs wherever the chunk is streamed, independent of visuals. Stations become
+visible only when their chunk is resident, and the visual only reflects
+burn/progress changes once. Placement, building-tool dismantle and the furnace
+interface all use the same deposit/withdraw paths; station removal recovers
+the furnace and its contents as ground pickups, and the removal is refused if
+a ground pile would exceed the drop limit. Saves store stations with their
+chunk, and legacy saves without station data load unchanged. Natural cobblestone
+deposits are gated behind world generation version 14.
+
 ## Save and load
 
 `SaveManager` writes JSON to `user://saves/world_save.json` through a temporary file and retains the previous file as `.bak`. The save records seed, dimensions, generation version, modified chunks, player state, villager checkpoints, world clock, ground pickups and placed resource provenance. Unmodified terrain regenerates from the recorded seed and generation version. Bed records add anchor and orientation; supporting chunks are included for validation. Live bed reservations and animation phases are reconstructed from pending intentions. A load wakes the player and revalidates NPC tasks. Social history and perception inboxes are session state.

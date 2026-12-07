@@ -75,6 +75,18 @@ The player bag has 24 real slots. Slots 0–7 form the hotbar. The inventory sup
 
 Craft a **Bed** from four planks and two sticks. Select it in the hotbar and right-click a solid floor. Both cells of the bed need support, clear headroom and room around actors. Aim at a nearby bed and press **E** to sleep. The screen darkens and energy recovers over simulated world time at about 12 points per in-game hour, so substantial recovery takes 5–8 hours. Changing simulation speed changes real sleeping time consistently. The player wakes automatically at full energy or immediately with **E** or **Esc**; removing the bed also wakes them safely. Hold left click to remove the bed, then collect its single pickup. A villager may already have reserved a shared bed.
 
+## Resource processing
+
+World generation version 14 adds natural cobblestone deposits: small coherent patches of cobblestone on exposed rock and slopes, always at least 11 blocks from the spawn and never overlapping existing structures or beds. Cobblestone still mines to nothing, but a pickaxe harvests cobblestone blocks like stone. Crafting is an alternative: 2 stone → 1 cobblestone.
+
+Craft a **Furnace** from 8 cobblestones (5 s). Furnaces are placed like paid furniture, but instead of becoming an item on removal they are recoverable: removing a furnace restores its inventory contents (wood logs, fuel sticks/planks/logs/charcoal and output charcoal) plus the furnace itself as ground pickups. A station occupies its footprint so beds, players and other structures reject that cell.
+
+The furnace interface opens with **E** while aiming at a furnace. It shows three station slots: wood input (logs only), fuel (sticks, planks, logs, charcoal) and output (charcoal). Insert moves matching items from the player bag into a station slot; Take moves output (or wood/fuel) out. Input and fuel transfers use the normal inventory transactions, so an invalid item is refused. Wood logs are accepted for input, fuel items (stick, plank, log, charcoal) are accepted for fuel. Fuel is spent only for a cycle that has input and output room: an empty input or a full output slot keeps fuel unconsumed, and progress of an interrupted cycle resumes when input or fuel returns.
+
+Fuel values: stick 3 s, plank 6 s, log 18 s, charcoal 40 s. One charcoal is made from one log in 8 s. A cycle needs one log in input and one fuel unit; the cycle consumes the log and the fuel, then produces one charcoal. Multiple cycles queue on the output slot; the output holds one charcoal stack and further cycles are not created until it is taken.
+
+Villagers can tend a furnace: a villager carrying logs and fuel near a furnace deposits them into the station, and a villager near a finished charcoal output collects it. See [NPC system](NPC_SYSTEM.md).
+
 ## Speech bubbles and player chat
 
 Villagers show a short world-space speech bubble above their head when they speak in dialogue. Bubbles face the camera, fade after a readable duration and hide when the speaker is more than 20 blocks away. Sleeping villagers in beds show a small animated `Zzz`; grounded rest does not. The activity feed on the right remains the persistent textual record.

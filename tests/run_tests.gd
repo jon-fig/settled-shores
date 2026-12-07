@@ -29,6 +29,7 @@ const SUITES := [
 	preload("res://tests/test_milestone2.gd"),
 	preload("res://tests/test_survival.gd"),
 	preload("res://tests/test_survival_actions.gd"),
+	preload("res://tests/test_processing.gd"),
 	preload("res://tests/test_inventory_slots.gd"),
 	preload("res://tests/test_milestone43.gd"),
 	preload("res://tests/test_generation_v8.gd"),
