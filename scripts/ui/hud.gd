@@ -44,6 +44,11 @@ var _selected_block_id := Blocks.GRASS
 var _survival_panel: PanelContainer
 var _survival_bars: Dictionary = {}
 var _survival_values := {"satiety": 100.0, "hydration": 100.0, "energy": 100.0}
+var _survival_pending := {"satiety": 0.0, "hydration": 0.0, "energy": 0.0}
+var _action_progress: ActionProgress
+var _action_visible := false
+var _action_label_text := ""
+var _action_value := 0.0
 
 var _prompt_panel: PanelContainer
 var _prompt_label: Label
@@ -107,6 +112,15 @@ func bind(p_world: Node, p_player: Node, p_tool: Node) -> void:
 	player = p_player
 	tool = p_tool
 	_disconnect_bound_signals()
+	# A reload or menu return must not leave an indicator from the old session.
+	_action_visible = false
+	_action_value = 0.0
+	_action_label_text = ""
+	if _action_progress != null:
+		_action_progress.visible = false
+		_action_progress.set_progress(0.0)
+		_action_progress.set_label("")
+	_set_prompt_offset(false)
 
 	if player != null:
 		_bound_player = player
@@ -305,6 +319,19 @@ func get_notification_texts() -> PackedStringArray:
 func get_survival_values() -> Dictionary:
 	return _survival_values.duplicate()
 
+## Pending (not yet delivered) meter restoration, for test inspection.
+func get_pending_values() -> Dictionary:
+	return _survival_pending.duplicate()
+
+func is_action_progress_visible() -> bool:
+	return _action_progress != null and _action_progress.visible
+
+func get_action_progress() -> float:
+	return _action_value
+
+func get_action_label() -> String:
+	return _action_label_text
+
 func get_hotbar_entries() -> Array:
 	var result := []
 	for slot: HotbarSlot in _slots:
@@ -325,6 +352,7 @@ func get_mode_text() -> String:
 
 func _build() -> void:
 	_build_crosshair()
+	_build_action_progress()
 	_build_prompt()
 	_build_clock()
 	_build_debug_overlay()
@@ -361,6 +389,54 @@ func _build_prompt() -> void:
 	_prompt_panel.add_child(_prompt_label)
 	_prompt_panel.visible = false
 	add_child(_prompt_panel)
+
+## Compact sustained-action indicator below the crosshair. Visible only while
+## the building tool reports an active action.
+func _build_action_progress() -> void:
+	_action_progress = ActionProgress.new()
+	_action_progress.set_anchors_preset(Control.PRESET_CENTER)
+	_action_progress.offset_left = -84.0
+	_action_progress.offset_top = 18.0
+	_action_progress.offset_right = 84.0
+	_action_progress.offset_bottom = 46.0
+	add_child(_action_progress)
+
+## Reads the action state once per frame while something is running, and only
+## touches the controls when the value, label or visibility actually changes.
+func _refresh_action_progress() -> void:
+	if _action_progress == null:
+		return
+	var active: bool = (
+		tool != null and is_instance_valid(tool) and tool.has_method("action_active")
+		and bool(tool.action_active()) and visible and not _loading and not _paused
+	)
+	if not active:
+		if _action_visible:
+			_action_visible = false
+			_action_value = 0.0
+			_action_label_text = ""
+			_action_progress.visible = false
+			_action_progress.set_progress(0.0)
+			_action_progress.set_label("")
+			_set_prompt_offset(false)
+		return
+	if not _action_visible:
+		_action_visible = true
+		_action_progress.visible = true
+		_set_prompt_offset(true)
+	_action_value = tool.action_progress()
+	_action_progress.set_progress(_action_value)
+	var label: String = tool.action_label()
+	if label != _action_label_text:
+		_action_label_text = label
+		_action_progress.set_label(label)
+
+## Keeps the interaction prompt clear of the progress indicator.
+func _set_prompt_offset(active: bool) -> void:
+	if _prompt_panel == null:
+		return
+	_prompt_panel.offset_top = 54.0 if active else 30.0
+	_prompt_panel.offset_bottom = 84.0 if active else 60.0
 
 func _build_clock() -> void:
 	_clock_panel = PanelContainer.new()
@@ -593,6 +669,7 @@ func _process(delta: float) -> void:
 	_update_toasts(delta)
 	if not is_visible_in_tree():
 		return
+	_refresh_action_progress()
 	_refresh_timer += delta
 	if _refresh_timer >= 0.2:
 		_refresh_timer = 0.0
@@ -624,8 +701,10 @@ func _refresh_live() -> void:
 		var needs: Dictionary = player.survival.needs
 		for key: String in _survival_bars:
 			var value := float(needs.get(key, 0.0))
+			var pending: float = player.survival.pending_gain(key) if key != "energy" else 0.0
 			_survival_values[key] = value
-			_survival_bars[key].set_value(value)
+			_survival_pending[key] = pending
+			_survival_bars[key].set_value(value, pending)
 		if _survival_panel != null:
 			_survival_panel.visible = not _loading
 	else:
@@ -655,18 +734,11 @@ func _refresh_mode() -> void:
 		_mode_label.text = "Terrain Placement Mode   ·   %s" % Blocks.get_display_name(_selected_block_id)
 		return
 	if _is_survival():
-		if tool != null and is_instance_valid(tool) and tool._bed_target != BedSites.NONE:
-			var progress := roundi(100.0 * (1.0 - tool._bed_remaining / BuildingTool.BED_HARVEST_SECONDS))
-			_mode_label.text = "Harvesting Bed   %d%%" % progress
-		elif tool != null and is_instance_valid(tool) and tool.work.active:
-			var progress := 0
-			if float(tool.work.duration) > 0.0:
-				progress = roundi(100.0 * (1.0 - float(tool.work.remaining) / float(tool.work.duration)))
-			_mode_label.text = "Harvesting %s   %d%%" % [Blocks.get_display_name(tool.work.block), progress]
-		else:
-			var active: String = player.survival.inventory.active_item()
-			var tool_name := Items.label(active) if active != "" else "Bare hands"
-			_mode_label.text = "Survival   ·   %s   ·   I  Inventory" % tool_name
+		# Sustained work reports through the progress indicator under the
+		# crosshair, so this hint line stays stable during an action.
+		var active: String = player.survival.inventory.active_item()
+		var tool_name := Items.label(active) if active != "" else "Bare hands"
+		_mode_label.text = "Survival   ·   %s   ·   I  Inventory" % tool_name
 	else:
 		if tool != null and is_instance_valid(tool) and tool.structure_mode:
 			_mode_label.text = "Structure   ·   %s   ·   R rotates" % StructureLibrary.display_name(tool.template_id)

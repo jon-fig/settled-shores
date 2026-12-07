@@ -38,11 +38,12 @@ func _ready() -> void:
 	add_child(_value_label)
 	_apply_kind()
 
-func set_value(value: float) -> void:
+func set_value(value: float, pending := 0.0) -> void:
 	var clamped := clampf(value, 0.0, 100.0)
 	if _meter == null:
 		return
 	_meter.set_ratio(clamped / 100.0)
+	_meter.set_pending(pending / 100.0)
 	_value_label.text = "%d" % roundi(clamped)
 	_value_label.add_theme_color_override(
 		"font_color",
