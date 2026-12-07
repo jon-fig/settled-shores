@@ -22,6 +22,7 @@ func run(framework: TestFramework, session: Node) -> void:
 	await _inventory_feedback()
 	await _overlay_preferences()
 	await _layout()
+	await _furnace_interface()
 
 func _press(action: String) -> void:
 	var event := InputEventAction.new()
@@ -211,6 +212,81 @@ func _inventory_feedback() -> void:
 	bag.remove("plank", bag.count("plank"))
 	bag.remove("log", bag.count("log"))
 	tf.equal(bag.count("plank"), 0, "HUD test leftovers are removed")
+
+func _furnace_interface() -> void:
+	tf.begin_suite("Furnace interface and live station")
+	var ui: FurnacePanel = main.furnace_ui
+	tf.check(ui != null, "the session owns a furnace window")
+	if ui == null:
+		return
+	var cell := _free_station_cell()
+	tf.check(cell != ProcessingStations.NO_CELL, "a clear placement cell exists near the player")
+	if cell == ProcessingStations.NO_CELL:
+		return
+	tf.check(world.place_furnace(cell, 0), "the furnace places beside the player")
+	var station := world.stations.get_station(cell)
+	var bag := player.survival.inventory
+	bag.add("log", 2)
+	bag.add("stick", 1)
+
+	tf.equal(ui.open(player, world, station), "", "the furnace interface opens")
+	tf.check(ui.is_open and ui.visible, "the interface is visible while open")
+	ui.select_player_slot(_bag_slot(bag, "log"))
+	ui.insert_selected(1)
+	tf.equal(station.input.count("log"), 1, "the interface inserts wood into the input slot")
+
+	bag.add("cobblestone", 1)
+	ui.select_player_slot(_bag_slot(bag, "cobblestone"))
+	tf.check(ui._insert_button.disabled, "the interface disables inserting an invalid item")
+	ui.select_player_slot(_bag_slot(bag, "stick"))
+	ui.insert_selected(1)
+	tf.equal(station.fuel.count("stick"), 1, "the interface inserts a valid fuel")
+
+	ui.close()
+	tf.check(not ui.is_open and not ui.visible, "closing the interface hides it")
+	tf.check(hud.visible, "closing the furnace restores the HUD")
+	# Closing must not interrupt the station: it keeps burning the stick while the
+	# window is shut, and a longer fuel unit finishes the recipe.
+	world.stations.advance(3.0)
+	tf.equal(station.output.count("charcoal"), 0, "three seconds of stick does not finish charcoal")
+	station.fuel.add("plank", 1)
+	world.stations.advance(5.0)
+	tf.equal(station.output.count("charcoal"), 1, "processing continues after the interface closes")
+
+	tf.equal(ui.open(player, world, station), "", "the interface reopens during processing")
+	ui.select_station_slot("output")
+	ui.take_selected(1)
+	tf.equal(bag.count("charcoal"), 1, "finished charcoal can be taken from the output slot")
+	tf.check(ui.get_status().has("fuel_remaining"), "the interface reports remaining fuel")
+	ui.close()
+
+	bag.remove("charcoal", bag.count("charcoal"))
+	bag.remove("cobblestone", bag.count("cobblestone"))
+	bag.remove("log", bag.count("log"))
+	tf.equal(bag.count("log"), 0, "furnace test leftovers are removed")
+
+func _bag_slot(bag: Inventory, item: String) -> int:
+	for index in range(bag.capacity):
+		if String(bag.slot_at(index).get("item", "")) == item:
+			return index
+	return -1
+
+## A clear, supported cell a few blocks from the player for interface tests.
+func _free_station_cell() -> Vector3i:
+	var origin := Vector3i(player.global_position.floor())
+	for radius in range(2, 6):
+		for dx in range(-radius, radius + 1):
+			for dz in range(-radius, radius + 1):
+				for dy in range(-2, 3):
+					var cell := origin + Vector3i(dx, dy, dz)
+					if world.get_block(cell) != Blocks.AIR or world.get_block(cell + Vector3i.UP) != Blocks.AIR:
+						continue
+					if not Blocks.is_solid(world.get_block(cell + Vector3i.DOWN)):
+						continue
+					if world.stations.footprint.has(cell) or world.beds.footprint.has(cell) or world.drops.has(cell):
+						continue
+					return cell
+	return ProcessingStations.NO_CELL
 
 func _overlay_preferences() -> void:
 	tf.begin_suite("Overlay preferences")

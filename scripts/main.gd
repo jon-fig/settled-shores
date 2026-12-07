@@ -15,6 +15,8 @@ var hud: Hud = null
 var menu: MainMenu = null
 var dev_console: DevConsole = null
 var inventory_ui: InventoryPanel
+## Furnace interaction window. It reads live station state and never owns it.
+var furnace_ui: FurnacePanel
 var pause_menu: PauseMenu
 var display := DisplaySettings.new()
 ## Machine-level preferences. Tests point this at an isolated file.
@@ -95,6 +97,11 @@ func _ready() -> void:
 	inventory_ui.closed.connect(_on_inventory_closed)
 	inventory_ui.rest_requested.connect(_on_rest_requested)
 	inventory_ui.action_feedback.connect(_on_inventory_feedback)
+
+	furnace_ui = FurnacePanel.new()
+	furnace_ui.name = "FurnaceUi"
+	ui_layer.add_child(furnace_ui)
+	furnace_ui.closed.connect(_on_furnace_closed)
 
 	pause_menu = PauseMenu.new()
 	ui_layer.add_child(pause_menu)
@@ -597,6 +604,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			npc_exchange.close()
 			get_viewport().set_input_as_handled()
 		return
+	if furnace_ui != null and furnace_ui.is_open:
+		if event.is_action_pressed("inventory") or event.is_action_pressed("release_mouse") or event.is_action_pressed("ui_cancel"):
+			furnace_ui.close()
+			get_viewport().set_input_as_handled()
+		return
 	if inventory_ui.visible:
 		if event.is_action_pressed("inventory") or event.is_action_pressed("release_mouse") or event.is_action_pressed("ui_cancel"):
 			inventory_ui.close()
@@ -722,6 +734,8 @@ func _restore_actors(data: Dictionary) -> void:
 	var modern := int(data.format_version) >= 3
 	if inventory_ui.visible:
 		inventory_ui.close()
+	if furnace_ui != null and furnace_ui.is_open:
+		furnace_ui.close()
 	player.survival = SurvivalState.new(Inventory.PLAYER_CAPACITY)
 	if modern:
 		player.survival.restore(entry.survival, entry.get("hotbar", []))
@@ -816,6 +830,32 @@ func _on_inventory_feedback(text: String, kind: String) -> void:
 	if hud != null and text != "":
 		hud.show_notification(text, 4.0, kind)
 
+## Opens the furnace window for a station in reach. Closing it later restores
+## the same input state as closing the inventory; the furnace keeps smelting.
+func _open_furnace(cell: Vector3i) -> void:
+	if furnace_ui == null or world == null or player == null:
+		return
+	var station := world.stations.get_station(cell)
+	if station == null:
+		return
+	player.building_tool.cancel_harvest()
+	player.building_tool.hide_target()
+	hud.set_interaction_prompt("")
+	player.set_controls_enabled(false)
+	player.set_mouse_captured(false)
+	hud.set_paused(false)
+	hud.hide()
+	var error := furnace_ui.open(player, world, station)
+	if error != "":
+		hud.show_notification(error, 3.0, "warning")
+		_on_furnace_closed()
+
+func _on_furnace_closed() -> void:
+	hud.visible = is_playing() and (settings == null or settings.hud_visible)
+	if player != null and not dev_console.is_open:
+		player.set_controls_enabled(true)
+		player.set_mouse_captured(true)
+
 ## Applies and persists V-Sync. Shared by the console and future settings UI.
 func apply_vsync(enabled: bool) -> void:
 	if settings != null:
@@ -851,6 +891,9 @@ func _physics_process(delta: float) -> void:
 	player.survival.tick_restoration(frame_seconds)
 	for npc: Villager in npc_manager.npcs:
 		npc.survival.tick_restoration(frame_seconds)
+	# Placed stations keep working while the interface is closed, while the
+	# player walks away and while their chunk has no visual node at all.
+	world.stations.advance(frame_seconds)
 	var observing: bool = world.sim_speed > 1
 	var started := Time.get_ticks_usec() if observing or world.profiler.enabled else 0
 	var steps := 0
@@ -1114,6 +1157,9 @@ func _process(delta: float) -> void:
 	if world.aimed_boat(camera.global_position, -camera.global_basis.z, INTERACT_RANGE) != null:
 		hud.set_interaction_prompt("E — Board boat")
 		return
+	if world.aimed_station(camera.global_position, -camera.global_basis.z, INTERACT_RANGE) != ProcessingStations.NO_CELL:
+		hud.set_interaction_prompt("E — Use stone furnace")
+		return
 	if player.aimed_sleeping_place(INTERACT_RANGE) != BedSites.NONE:
 		hud.set_interaction_prompt("E — Sleep in bed")
 		return
@@ -1202,6 +1248,10 @@ func _try_interact() -> void:
 		var board_error := player.board_boat(boat)
 		if board_error != "":
 			hud.show_message(board_error)
+		return
+	var station_cell := world.aimed_station(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
+	if station_cell != ProcessingStations.NO_CELL:
+		_open_furnace(station_cell)
 		return
 	var bed := player.aimed_sleeping_place(INTERACT_RANGE)
 	if bed != BedSites.NONE:
