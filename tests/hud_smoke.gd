@@ -18,6 +18,7 @@ func run(framework: TestFramework, session: Node) -> void:
 	hud = main.hud
 	await _hud_state()
 	await _social_activity()
+	await _action_progress()
 	await _inventory_feedback()
 	await _overlay_preferences()
 	await _layout()
@@ -127,6 +128,36 @@ func _notification_count(text: String) -> int:
 			count += 1
 	return count
 
+func _action_progress() -> void:
+	tf.begin_suite("Action progress indicator")
+	hud.show()
+	var tool := player.building_tool
+	tool.cancel_harvest()
+	hud._refresh_action_progress()
+	tf.check(not hud.is_action_progress_visible(), "the indicator is hidden while nothing is happening")
+	tool.work.begin_timed(2.0, "harvest", Vector3i(1, 1, 1))
+	tool.work.elapsed = 0.5
+	tool._action_label = "Chopping wood"
+	hud._refresh_action_progress()
+	tf.check(hud.is_action_progress_visible(), "an active action shows the indicator")
+	tf.check(is_equal_approx(hud.get_action_progress(), 0.25), "the indicator reads normalized progress")
+	tf.equal(hud.get_action_label(), "Chopping wood", "the indicator shows a short contextual label")
+	tool.cancel_harvest()
+	hud._refresh_action_progress()
+	tf.check(not hud.is_action_progress_visible(), "cancelling hides the indicator")
+	tf.equal(hud.get_action_progress(), 0.0, "cancelling resets the displayed progress")
+	# Pending nutrition shows as a secondary meter segment, never as a jump.
+	var previous_satiety: float = player.survival.needs.satiety
+	player.survival.needs.satiety = 40.0
+	player.survival.queue_restoration("satiety", 5.0, 5.0)
+	hud._refresh_live()
+	tf.check(hud.get_pending_values().satiety > 0.0, "the HUD reports pending satiety restoration")
+	tf.check(hud._survival_bars.satiety._meter.pending_ratio > 0.0, "the hunger meter draws the pending segment")
+	player.survival.pending = {"satiety": [], "hydration": []}
+	player.survival.needs.satiety = previous_satiety
+	hud._refresh_live()
+	tf.check(hud._survival_bars.satiety._meter.pending_ratio == 0.0, "the pending segment clears with the queue")
+
 func _inventory_feedback() -> void:
 	tf.begin_suite("Inventory and crafting feedback")
 	var bag := player.survival.inventory
@@ -142,6 +173,9 @@ func _inventory_feedback() -> void:
 	tf.check(not ui._craft_button.disabled, "craftable recipe enables the craft button")
 	tf.check(ui._cost.text.contains("Makes 4 × Plank"), "recipe preview shows the output")
 	ui._craft()
+	tf.check(ui._craft_progress.visible, "the crafting panel shows its own progress meter")
+	ui.advance_craft(SurvivalBalance.craft_seconds("plank") + 0.1)
+	tf.check(not ui._craft_progress.visible, "the crafting meter hides when the craft finishes")
 	tf.equal(bag.count("plank"), 4, "craft button uses the shared recipe transaction")
 	tf.check(ui._feedback.text.contains("Crafted"), "crafting reports success in the panel")
 	tf.check(hud.get_notification_texts().has("Crafted 4 × Plank."), "crafting also queues a HUD notification")

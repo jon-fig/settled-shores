@@ -63,6 +63,7 @@ func run(tf: TestFramework, main: Node) -> void:
 	ui.select_recipe("stone_pickaxe")
 	tf.check(not ui._craft_button.disabled, "inventory recipe book enables tool crafting without a table")
 	ui._craft()
+	ui.advance_craft(SurvivalBalance.craft_seconds("stone_pickaxe") + 0.1)
 	tf.equal(bag.count("stone_pickaxe"), 1, "tool recipe crafts directly in the inventory")
 	ui.close()
 	bag.add("crafting_table") # legacy inventory fixture; no longer a recipe
@@ -90,6 +91,7 @@ func run(tf: TestFramework, main: Node) -> void:
 	ui.select_recipe("stone_pickaxe")
 	tf.check(not ui._craft_button.disabled, "crafting remains available without targeting a table")
 	ui._craft()
+	ui.advance_craft(SurvivalBalance.craft_seconds("stone_pickaxe") + 0.1)
 	tf.equal(bag.count("stone_pickaxe"), 2, "inventory crafting spends ingredients and adds a tool")
 	bag.click_slot(0)
 	tf.equal(main.save_world(), "", "save while holding a stack snapshots the complete layout")
@@ -110,6 +112,7 @@ func run(tf: TestFramework, main: Node) -> void:
 	tf.check(not ui._craft_button.disabled, "removing the legacy table does not affect crafting")
 	var before := bag.save_data()
 	ui._craft()
+	ui.advance_craft(SurvivalBalance.craft_seconds("stone_axe") + 0.1)
 	tf.check(bag.save_data() != before, "inventory recipe crafts without any station")
 	ui.close()
 

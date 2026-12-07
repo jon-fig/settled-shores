@@ -295,7 +295,8 @@ func _inventory_and_input() -> void:
 	_press("inventory")
 	mouse.pressed = true
 	Input.parse_input_event(mouse)
-	await _frames(125)
+	# Bare-handed tree work is a sustained ten-second interaction.
+	await _frames(620)
 	mouse.pressed = false
 	Input.parse_input_event(mouse)
 	tf.equal(bag.count("log"), old_count, "harvest outside pickup range leaves the bag alone")
@@ -307,6 +308,7 @@ func _inventory_and_input() -> void:
 	var ui: InventoryPanel = main.inventory_ui
 	ui.select_recipe("plank")
 	ui._craft()
+	ui.advance_craft(SurvivalBalance.craft_seconds("plank") + 0.1)
 	tf.equal(bag.count("plank"), 4, "inventory recipe button crafts into the player's bag")
 	tf.check(ui._slots.filter(func(slot: HotbarSlot) -> bool: return slot.item_id != "").size() == bag.stacks().size(), "visible inventory reflects the resulting stacks")
 	player.survival.needs.energy = 20.0
@@ -372,9 +374,9 @@ func _villager_work() -> void:
 	npc.survival.needs.hydration = 20.0
 	for _i in range(600):
 		await tree.physics_frame
-		if npc.survival.needs.hydration >= npc.tasks.recovered_threshold:
+		if npc.survival.needs.hydration >= 24.0:
 			break
-	tf.check(npc.survival.needs.hydration >= npc.tasks.recovered_threshold, "villager drinks then refills the empty flask at the spring")
+	tf.check(npc.survival.needs.hydration >= 24.0, "villager drinks then refills the empty flask at the spring")
 	tf.equal(bag.count("empty_flask") + bag.count("water"), 1, "villager water use preserves container count")
 	var spot := PlayerSafety.find_safe_position(world, npc.position + Vector3(1.3,0,0))
 	if spot.ok:

@@ -69,12 +69,12 @@ func run(tf: TestFramework, main: Node) -> void:
 	var eye := player.camera.global_position
 	var work := HarvestAction.new()
 	tf.equal(work.begin(world, bag, eye, cell), "", "dirt is harvestable")
-	tf.equal(work.advance(world, bag, eye, 1.0).item, "dirt", "a dirt voxel grants one normal inventory item")
+	tf.equal(work.advance(world, bag, eye, work.duration).item, "dirt", "a dirt voxel grants one normal inventory item")
 	world.set_block(cell, Blocks.DIRT)
 	var full := Inventory.new(1)
 	full.add("dirt", Items.DEFINITIONS.dirt.stack)
 	work.begin(world, full, eye, cell)
-	tf.equal(work.advance(world, full, eye, 1.0).reason, "Inventory is full.", "a full dirt stack respects bag capacity")
+	tf.equal(work.advance(world, full, eye, work.duration).reason, "Inventory is full.", "a full dirt stack respects bag capacity")
 	tf.equal(world.get_block(cell), Blocks.DIRT, "full inventory leaves the resource in the world")
 	var edit_error := bag.exchange_with_edit(
 		{"dirt": 1}, {}, world.set_block.bind(Vector3i(-1, 0, 0), Blocks.DIRT, true, true)
@@ -136,10 +136,10 @@ func run(tf: TestFramework, main: Node) -> void:
 	tf.check(player.is_viewmodel_visible() and player.viewmodel._held != null and player.viewmodel._held.visible, "reload keeps the camera arm and equipped axe")
 	bag = player.survival.inventory
 	tf.equal(work.begin(world, bag, eye, target), "", "paid voxel can be harvested after reload")
-	tf.equal(work.advance(world, bag, eye, 1.0).item, "dirt", "paid voxel returns the original item")
+	tf.equal(work.advance(world, bag, eye, work.duration).item, "dirt", "paid voxel returns the original item")
 	var free_eye := eye + Vector3(2, 0, 0)
 	tf.equal(work.begin(world, bag, free_eye, free_cell), "", "free creative voxel can be cleared")
-	tf.equal(work.advance(world, bag, free_eye, 1.0).item, "", "free creative voxel yields no item after reload")
+	tf.equal(work.advance(world, bag, free_eye, work.duration).item, "", "free creative voxel yields no item after reload")
 	tf.equal(bag.count("dirt"), 1, "mode switching and reload grant no duplicate blocks")
 	_press_key(tree, KEY_ESCAPE)
 	main.pause_menu.leave_requested.emit(false)
@@ -154,21 +154,21 @@ func _check_work_poses(tf: TestFramework, player: Player) -> void:
 		bag.equip(id)
 		work.tool = bag.equipped
 		work.duration = 2.0
-		work.remaining = 2.0
+		work.elapsed = 0.0
 		work.active = true
 		arm._process(0.016)
 		# Let the hotbar-swap dip settle so the harvest beat is sampled alone.
 		for _frame in range(16):
 			arm._process(0.016)
 		var start := arm.position
-		work.remaining -= Viewmodel.HARVEST_PERIOD * 0.5
+		work.elapsed += Viewmodel.HARVEST_PERIOD * 0.5
 		arm._process(0.016)
 		tf.check(arm.position.distance_to(start) > 0.15, "harvest advances through a visible strike with " + id)
 		var cuff_end := arm._arm.to_global(Vector3.BACK * arm._arm.mesh.get_aabb().end.z)
 		var camera := player.get_camera()
 		tf.check(camera.unproject_position(cuff_end).y > camera.get_viewport().get_visible_rect().end.y, "sleeve continues out of frame at impact with " + id)
 		var strike := arm.position
-		work.remaining -= Viewmodel.HARVEST_PERIOD
+		work.elapsed += Viewmodel.HARVEST_PERIOD
 		arm._process(0.016)
 		tf.check(arm.position.is_equal_approx(strike), "strike repeats during the same work unit")
 		player.building_tool.cancel_harvest()

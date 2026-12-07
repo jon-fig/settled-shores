@@ -55,11 +55,16 @@ func run(tf: TestFramework, main) -> void:
 	if second.x >= 0:
 		world.set_block(second, Blocks.FARMLAND)
 		bag.add("bucket_water")
+		# Start the watering order from the plot itself, so the check measures
+		# the shared watering stroke rather than where earlier suites left him.
+		var stands := VillagerFarming.work_stands(world, second, FarmActions.target(world, second), second)
+		if not stands.is_empty():
+			villager.global_position = VoxelNavigation.center_of(stands[0])
 		var watered: String = console.execute("npc_action %s water %d %d %d" % [
 			villager.npc_id, second.x, second.y, second.z,
 		])
 		tf.check(not watered.begins_with("Error"), "watering is accepted through the executor")
-		tf.check(await _wait_for_moisture(world, second, 900), "the villager waters the second plot")
+		tf.check(await _wait_for_moisture(world, second, 900), "the villager waters the second plot (%s)" % JSON.stringify(villager.tasks.last_result))
 
 	issued = console.execute("npc_action %s harvest %d %d %d" % [
 		villager.npc_id, soil.x, soil.y, soil.z,

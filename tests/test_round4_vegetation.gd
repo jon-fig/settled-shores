@@ -18,7 +18,7 @@ func run(tf: TestFramework) -> void:
 		var action := HarvestAction.new()
 		var eye := Vector3(root) + Vector3(1.5, 1.35, 0.5)
 		tf.equal(action.begin(world, bag, eye, root, true), "", "tree root begins through shared harvest action")
-		var result := action.advance(world, bag, eye, 2.0)
+		var result := action.advance(world, bag, eye, action.duration)
 		tf.equal(result.status, "completed", "one completed interaction fells the whole tree")
 		tf.check(bag.count("log") >= 5, "whole-tree yield credits multiple logs")
 		tf.equal(world.get_block(root), Blocks.AIR, "felled root is removed from authoritative voxel data")
