@@ -173,7 +173,10 @@ Voxel data is authoritative for terrain, collision and navigation. New gameplay 
 
 ## Natural-world generation
 
-Every launch creates version 11 finite islands; no flag is needed. The ordinary
+Every launch creates version 11 finite islands; no flag is needed.
+World generation version is 14 as of this round: version-gated natural
+cobblestone deposits are added without changing legacy worlds, which keep
+their original generation behaviour and remain loadable. The ordinary
 command is `mangohud godot --path . -- --dev-bridge`. `--island-prototype` is
 accepted as a no-op alias. All sessions use the single `user://saves/world_save.json`
 slot. Round 1 prototype saves (version 8) fail to load with a clear message;

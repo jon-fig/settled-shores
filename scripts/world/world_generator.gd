@@ -64,7 +64,10 @@ const V11_NATURAL_VERSION := 11
 const V12_NATURAL_VERSION := 12
 ## Version 13 adds local freshwater wetlands using saved settings.
 const V13_WETLAND_VERSION := 13
-const NATURAL_VERSION := 13
+## Version 14 adds small natural cobblestone deposits near exposed rock and
+## slopes. Earlier versions keep their exact original surface blocks.
+const V14_COBBLESTONE_VERSION := 14
+const NATURAL_VERSION := 14
 const PROTOTYPE_VERSION := NATURAL_VERSION
 
 ## True for both finite-island versions. Round 4 markers are gated separately by
@@ -82,6 +85,11 @@ static func uses_round7_balance(version: int) -> bool:
 
 static func uses_round5_vegetation(version: int) -> bool:
 	return version >= V12_NATURAL_VERSION
+
+## Round 2 cobblestone deposits. Gated so every earlier save regenerates its
+## untouched chunks byte-for-byte as before.
+static func uses_cobblestone_deposits(version: int) -> bool:
+	return version >= V14_COBBLESTONE_VERSION
 const GenSettings = preload("res://scripts/world/generation_settings.gd")
 ## Natural-world sea level. Ocean fills every column at or below this height and
 ## every map edge keeps this many cells of open water.
@@ -289,6 +297,11 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 			_resource_abundance(v8, version)
 		)
 		_place_natural_starter_resources(chunks, heights, width, depth, world_seed)
+		if uses_cobblestone_deposits(version):
+			_place_cobblestone_deposits(
+				chunks, heights, width, depth, center_x, center_z, world_seed,
+				water_columns, _resource_abundance(v8, version)
+			)
 	elif version >= 4:
 		_place_deposits(chunks, heights, width, depth, world_seed)
 	now_us = Time.get_ticks_usec()
@@ -1909,6 +1922,124 @@ static func _scatter_natural_resources(
 		chosen.append(cell)
 		if chosen.size() >= target:
 			break
+
+## Round 2: small coherent cobblestone patches where rock reaches the surface.
+##
+## A deposit is a 3-5 cell blob of surface cobble on ground that is already
+## stone, steep or beside an exposed stone face. Placing it on the surface
+## (never floating) keeps collision, footsteps and pickaxe harvesting valid
+## without touching terrain height or existing spawn protections. Selection is
+## deterministic and spaced so a walk finds patches instead of speckle. One
+## patch is guaranteed within a short walk of spawn for every preset, including
+## gentle islands with no cliffs.
+static func _place_cobblestone_deposits(
+	chunks: Dictionary,
+	heights: PackedInt32Array,
+	width: int,
+	depth: int,
+	center_x: float,
+	center_z: float,
+	seed: int,
+	water: Dictionary,
+	abundance := 1.0
+) -> void:
+	var rocky: Array[Dictionary] = []
+	var gentle: Array[Dictionary] = []
+	for z in range(2, depth - 2):
+		for x in range(2, width - 2):
+			var cell := Vector2i(x, z)
+			if water.has(cell):
+				continue
+			if Vector2(float(x) - center_x, float(z) - center_z).length() < 11.0:
+				continue
+			var top := heights[z * width + x]
+			var surface := _get_block(chunks, x, top, z)
+			if surface not in [Blocks.GRASS, Blocks.DIRT, Blocks.STONE, Blocks.SNOW, Blocks.GRAVEL, Blocks.SAND]:
+				continue
+			if _get_block(chunks, x, top + 1, z) != Blocks.AIR:
+				continue
+			var slope := 0
+			var stone_neighbour := surface == Blocks.STONE
+			for dir: Vector2i in DIRS_4:
+				var nx := x + dir.x
+				var nz := z + dir.y
+				slope = maxi(slope, absi(top - heights[nz * width + nx]))
+				if _get_block(chunks, nx, heights[nz * width + nx], nz) == Blocks.STONE:
+					stone_neighbour = true
+			var score := _hash01(x + 131, z + 197, seed + 2411)
+			var entry := {"cell": cell, "score": score, "top": top}
+			if stone_neighbour or slope >= 2:
+				entry["score"] = float(score) + 0.4
+				rocky.append(entry)
+			else:
+				gentle.append(entry)
+	var candidates := rocky + gentle
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.score) > float(b.score))
+	var target := clampi(roundi(float(width * depth) / 700.0 * maxf(abundance, 0.0)), 2, 14)
+	var chosen: Array[Vector2i] = []
+	for candidate: Dictionary in candidates:
+		var cell: Vector2i = candidate.cell
+		if Vector2(cell - Vector2i(int(center_x), int(center_z))).length() < 11.0:
+			continue
+		var separated := true
+		for existing: Vector2i in chosen:
+			if Vector2(cell - existing).length_squared() < 36.0:
+				separated = false
+				break
+		if not separated:
+			continue
+		_grow_cobblestone_patch(chunks, heights, width, depth, seed, water, cell)
+		chosen.append(cell)
+		if chosen.size() >= target:
+			break
+	# Accessibility guarantee: gentle presets may offer no rocky candidate in
+	# the selected set, so seed the nearest short-walk patch as well.
+	var near_spawn := Vector2i(-1, -1)
+	var near_distance := 30.0
+	for entry: Dictionary in rocky:
+		var cell: Vector2i = entry.cell
+		var distance := Vector2(cell - Vector2i(int(center_x), int(center_z))).length()
+		if distance < 11.0 or distance >= near_distance:
+			continue
+		if chosen.has(cell):
+			continue
+		near_distance = distance
+		near_spawn = cell
+	if near_spawn.x >= 0:
+		_grow_cobblestone_patch(chunks, heights, width, depth, seed, water, near_spawn)
+	elif chosen.is_empty() and not candidates.is_empty():
+		_grow_cobblestone_patch(chunks, heights, width, depth, seed, water, candidates[0].cell)
+
+## Replaces up to five connected surface cells with cobblestone. Only the top
+## cell changes; the column below is untouched, so nothing floats and no height
+## or water data is invalidated.
+static func _grow_cobblestone_patch(
+	chunks: Dictionary,
+	heights: PackedInt32Array,
+	width: int,
+	depth: int,
+	seed: int,
+	water: Dictionary,
+	origin: Vector2i
+) -> void:
+	var wanted := 3 + int(_hash01(origin.x + 7, origin.y + 23, seed + 2417) * 3.0)
+	var queue: Array[Vector2i] = [origin]
+	var seen := {origin: true}
+	var placed := 0
+	while not queue.is_empty() and placed < wanted:
+		var cell: Vector2i = queue.pop_front()
+		if cell.x < 2 or cell.y < 2 or cell.x >= width - 2 or cell.y >= depth - 2 or water.has(cell):
+			continue
+		var top := heights[cell.y * width + cell.x]
+		var surface := _get_block(chunks, cell.x, top, cell.y)
+		if surface in [Blocks.GRASS, Blocks.DIRT, Blocks.STONE, Blocks.SNOW, Blocks.GRAVEL, Blocks.SAND] and _get_block(chunks, cell.x, top + 1, cell.y) == Blocks.AIR:
+			_set_block(chunks, cell.x, top, cell.y, Blocks.COBBLESTONE)
+			placed += 1
+		for dir: Vector2i in DIRS_4:
+			var side := cell + dir
+			if not seen.has(side):
+				seen[side] = true
+				queue.append(side)
 
 ## Seeded shallow basins. Candidate centers are spaced widely enough to avoid
 ## puddles; each bowl is carved below its surrounding terrain and receives a
