@@ -238,8 +238,8 @@ func _update_detail() -> void:
 	var id := String(stack.item)
 	_detail.text = "%s ×%d" % [Items.label(id), int(stack.count)]
 	# Give needs free space on the villager side; Request needs it on ours.
-	_give_button.disabled = _bag_for("npc").space_for(id) <= 0
-	_request_button.disabled = _bag_for("player").space_for(id) <= 0
+	_give_button.disabled = _selection_side != "player" or _bag_for("npc").space_for(id) <= 0
+	_request_button.disabled = _selection_side != "npc" or _bag_for("player").space_for(id) <= 0
 	var maximum := maxi(1, int(stack.count))
 	if _quantity.max_value != maximum:
 		_quantity.max_value = maximum
@@ -257,6 +257,11 @@ func _request() -> void:
 
 func _transfer(from_side: String, to_side: String) -> void:
 	if not _valid_session("The exchange was closed."):
+		return
+	if _selection_side != from_side:
+		_set_feedback("Select an item from %s before transferring it." % (
+			"your inventory" if from_side == "player" else "%s's inventory" % villager.display_name
+		), "warning")
 		return
 	var stack := _selected_stack()
 	if stack.is_empty():
@@ -284,10 +289,10 @@ func _transfer(from_side: String, to_side: String) -> void:
 	var error := source.transfer(destination, id, quantity)
 	if error != "":
 		_set_feedback(error, "error")
+	elif from_side == "player":
+		_set_feedback("You gave %s %d × %s." % [villager.display_name, quantity, Items.label(id)], "success")
 	else:
-		var actor := villager.display_name if to_side == "npc" else "You"
-		var verb := "gave" if from_side == "player" else "received"
-		_set_feedback("%s %s %d × %s." % [actor, verb, quantity, Items.label(id)], "success")
+		_set_feedback("%s gave you %d × %s." % [villager.display_name, quantity, Items.label(id)], "success")
 	_refresh()
 
 func _set_feedback(text: String, kind: String) -> void:

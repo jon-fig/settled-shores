@@ -131,27 +131,42 @@ func _exchange(tf: TestFramework, main: Node, tree: SceneTree) -> void:
 	tf.check(ui.is_open and ui.visible, "the exchange opens")
 	tf.check(not main.player.is_controlling(), "the exchange takes input ownership")
 	tf.check(player_bag.changed.is_connected(ui._refresh), "inventory changes refresh the window live")
+	var clock_before: float = float(main.world.clock.total_minutes)
+	await _frames(tree, 4)
+	tf.check(main.world.clock.total_minutes > clock_before, "world clock advances while the exchange is open")
 
 	var log_slot := _slot_with(player_bag, "log")
 	tf.check(log_slot >= 0, "the player's log stack is found")
-	ui._on_slot_activated(0, false, false, "player", log_slot)
+	await _click(tree, ui._player_slots[log_slot])
 	tf.equal(String(ui._selected_stack().get("item", "")), "log", "selecting a slot selects its item")
+	var player_before_wrong_direction := player_bag.count("log")
+	var npc_before_wrong_direction := npc_bag.count("log")
+	tf.check(ui._request_button.disabled, "Request is disabled for an item selected from the player's side")
+	ui._request()
+	tf.equal([player_bag.count("log"), npc_bag.count("log")], [player_before_wrong_direction, npc_before_wrong_direction],
+		"Request cannot transfer an item selected from the player's side")
+	tf.check(ui._feedback.text.contains("%s's inventory" % villager.display_name), "invalid transfer direction explains which side to select")
 	ui._quantity.value = 3
 	var player_before := player_bag.count("log")
 	var npc_before := npc_bag.count("log")
-	ui._give()
+	await _click(tree, ui._give_button)
 	tf.equal(player_bag.count("log"), player_before - 3, "Give removes from the player")
 	tf.equal(npc_bag.count("log"), npc_before + 3, "Give credits the villager")
-	tf.check(ui._feedback.text.contains("gave"), "Give reports success")
+	tf.equal(ui._feedback.text, "You gave %s 3 × %s." % [
+		villager.display_name, Items.label("log"),
+	], "Give reports the correct direction, name and quantity")
 
 	var npc_log_slot := _slot_with(npc_bag, "log")
-	ui._on_slot_activated(0, false, false, "npc", npc_log_slot)
+	await _click(tree, ui._npc_slots[npc_log_slot])
 	ui._quantity.value = 1
 	var npc_mid := npc_bag.count("log")
 	var player_mid := player_bag.count("log")
-	ui._request()
+	await _click(tree, ui._request_button)
 	tf.equal(npc_bag.count("log"), npc_mid - 1, "Request removes from the villager")
 	tf.equal(player_bag.count("log"), player_mid + 1, "Request credits the player")
+	tf.equal(ui._feedback.text, "%s gave you 1 × %s." % [
+		villager.display_name, Items.label("log"),
+	], "Request reports the correct direction, name and quantity")
 	tf.equal(player_bag.count("log") + npc_bag.count("log"), player_mid + npc_mid,
 		"a transfer conserves the total item count")
 
@@ -229,3 +244,19 @@ func _search_report(tf: TestFramework, main: Node) -> void:
 	tf.check(line.contains("SEARCH_BUDGET_EXHAUSTED") and line.contains("budget_exhausted=true"),
 		"npc_info surfaces the exhausted search budget")
 	tf.check(line.contains("area_complete=false"), "npc_info shows the search was inconclusive")
+
+func _click(tree: SceneTree, control: Control) -> void:
+	var position := control.get_global_rect().get_center()
+	var event := InputEventMouseButton.new()
+	event.position = position
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = true
+	tree.root.push_input(event, true)
+	await tree.process_frame
+	event.pressed = false
+	tree.root.push_input(event, true)
+	await tree.process_frame
+
+func _frames(tree: SceneTree, count: int) -> void:
+	for _frame in range(count):
+		await tree.process_frame
