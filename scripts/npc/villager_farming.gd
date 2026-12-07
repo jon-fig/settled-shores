@@ -1,9 +1,10 @@
 class_name VillagerFarming
 extends RefCounted
 ## A single reserved soil cell, a bounded approach search and a short work
-## stroke. Reservations and approach paths are rebuilt after loading.
+## stroke. Reservations and approach paths are rebuilt after loading. Stroke
+## length is shared with the player through SurvivalBalance.
 
-const WORK_SECONDS := 0.8
+const WORK_SECONDS := SurvivalBalance.FARM_STROKE_SECONDS
 const LOCAL_PLOTS := 4
 const VILLAGE_PLOTS := 8
 const PLOT_RADIUS := 5
@@ -35,6 +36,7 @@ func claim(npc: Villager, request: Dictionary) -> void:
 	soil = soil_of(request)
 	_world = npc.world
 	_owner = npc
+	_remaining = SurvivalBalance.farm_seconds(String(request.action))
 	_world.farm.reservations[soil] = weakref(npc)
 
 func release() -> void:

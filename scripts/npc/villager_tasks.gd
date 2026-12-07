@@ -33,6 +33,7 @@ var farming := VillagerFarming.new()
 var _phase := ""
 var _search: ResourceSearch
 var _work := HarvestAction.new()
+var _craft := CraftAction.new()
 var _target := Vector3i.ZERO
 var _skip := {}
 var _diagnostics := {}
@@ -175,6 +176,7 @@ func _reset_execution() -> void:
 	farming.release()
 	_phase = ""
 	_work.active = false
+	_craft.active = false
 	_search = null
 	_skip.clear()
 	_diagnostics.clear()
@@ -262,12 +264,17 @@ func _check_needs(npc: Villager, delta: float) -> void:
 	for key: String in SurvivalState.NEED_ACTIONS:
 		var action: String = SurvivalState.NEED_ACTIONS[key]
 		var reserve: float = npc.survival.needs[key]
+		var pending: float = npc.survival.pending_gain(key)
 		_cooldowns[action] = maxf(0.0, float(_cooldowns.get(action, 0.0)) - delta)
+		# Nutrition restores gradually, so the reserve plus its pending share is
+		# what ends a latched need. One real meal then stops the hunt instead of
+		# making the villager eat its whole bag in a single sitting.
 		if reserve <= low_threshold:
 			_need_latched[key] = true
-		elif reserve >= recovered_threshold:
+		elif reserve + pending > low_threshold:
 			_need_latched.erase(key)
-		if not _need_latched.has(key) or _cooldowns[action] > 0.0:
+		# A reserve that is already restoring needs no second action.
+		if not _need_latched.has(key) or _cooldowns[action] > 0.0 or pending > 0.0:
 			continue
 		if not current.is_empty():
 			if current.request.action == action or reserve > critical_threshold:
@@ -339,9 +346,22 @@ func tick(npc: Villager, delta: float) -> void:
 				return
 			error = "An empty bucket is required."
 		"craft":
-			error = Recipes.craft(bag, request.recipe, int(request.get("quantity", 1)), Recipes.Access.NPC_FIELD)
-			if error == "":
-				_emit_work_sound("impact", npc, 0.5)
+			# Crafting is sustained like gathering: the villager stays engaged
+			# until the recipe timer completes, then the shared transaction runs.
+			if _craft.active:
+				var crafted := _craft.advance(bag, delta, Recipes.Access.NPC_FIELD)
+				if crafted.status == "running":
+					return
+				if crafted.status == "completed":
+					_emit_work_sound("impact", npc, 0.5)
+					error = ""
+				else:
+					error = String(crafted.reason)
+			else:
+				error = _craft.begin(bag, request.recipe, int(request.get("quantity", 1)), Recipes.Access.NPC_FIELD)
+				if error == "":
+					_emit_work_sound("swing", npc, 0.5)
+					return
 		"rest":
 			var outcome := rest.tick(npc, delta)
 			if outcome.is_empty():
