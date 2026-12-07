@@ -5,8 +5,10 @@ const CELLS := ["stone_pickaxe", "stone_axe", "food", "water", "empty_flask",
 	"stone", "log", "plank", "stick", "dirt", "leaves", "cobblestone",
 	"sand", "gravel", "crafting_table", "bed",
 	"bucket_empty", "bucket_water", "boat", "stone_hoe", "wheat_seed", "wheat", "carrot", "potato", "tomato_seed", "tomato",
-	"coconut", "furnace", "charcoal", "campfire", "torch", "lit_torch", "spent_torch", "used_torch"]
-const CONSUMABLE_CELLS := {"food": true, "water": true, "empty_flask": true, "carrot": true, "potato": true, "tomato": true, "coconut": true}
+	"coconut", "furnace", "charcoal", "campfire", "torch", "lit_torch", "spent_torch", "used_torch",
+	"wooden_bowl", "baked_potato", "bread", "vegetable_soup", "hearty_vegetable_stew"]
+const CONSUMABLE_CELLS := {"food": true, "water": true, "empty_flask": true, "carrot": true, "potato": true, "tomato": true, "coconut": true,
+	"wooden_bowl": true, "baked_potato": true, "bread": true, "vegetable_soup": true, "hearty_vegetable_stew": true}
 const PIXEL := 0.036
 ## Resting grip for first-person tools; the hoe uses its own angle in Viewmodel.
 const FIRST_PERSON_ROTATION := Vector3(-0.06, -0.68, 0.04)

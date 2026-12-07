@@ -38,15 +38,27 @@ func advance(minutes: float, energy_surcharge := 0.0, recovery_per_hour := 0.0, 
 func can_sprint() -> bool:
 	return minf(needs.satiety, minf(needs.hydration, needs.energy)) > CRITICAL_RESERVE
 
+## Select the meal that best addresses the current deficits. Prepared foods and
+## stew naturally rank above raw ingredients without a separate food tier.
 ## Keep one edible planting item in reserve unless hunger is critical.
 func meal_slot() -> int:
+	var best := -1
+	var best_score := -INF
+	var satiety_deficit := MAX_RESERVE - effective("satiety")
+	var hydration_deficit := MAX_RESERVE - effective("hydration")
 	for i in range(inventory.capacity):
 		var item: String = inventory.slot_at(i).get("item", "")
 		if Items.DEFINITIONS.get(item, {}).get("category") != "food":
 			continue
-		if Crops.from_seed(item) == "" or inventory.count(item) > 1 or needs.satiety <= CRITICAL_RESERVE:
-			return i
-	return -1
+		if Crops.from_seed(item) != "" and inventory.count(item) <= 1 and needs.satiety > CRITICAL_RESERVE:
+			continue
+		var nutrition := SurvivalBalance.nutrition(item)
+		var score := float(nutrition.satiety) * (0.25 + satiety_deficit / MAX_RESERVE)
+		score += float(nutrition.hydration) * (0.25 + hydration_deficit / MAX_RESERVE)
+		if score > best_score:
+			best_score = score
+			best = i
+	return best
 
 ## Consumes one item atomically, then queues its nutrition. The meter does not
 ## jump: `tick_restoration()` delivers the points over the item's period.
@@ -75,7 +87,14 @@ func recover(action: String, debit_slot := -1) -> String:
 	if float(needs[key]) >= MAX_RESERVE - 0.01:
 		return "%s is already full." % key.capitalize()
 	if action == "eat":
-		error = inventory.exchange({supply: 1}, {}, debit_slot)
+		# A meal that used a reusable bowl returns it in the same transaction
+		# that removes the food. If the bag cannot receive it (and the emptied
+		# food slot cannot hold it), nothing is consumed.
+		var gain := {}
+		var returned := SurvivalBalance.returned_container(supply)
+		if returned != "":
+			gain[returned] = 1
+		error = inventory.exchange({supply: 1}, gain, debit_slot)
 	elif action == "drink":
 		error = inventory.exchange({supply: 1}, {"empty_flask": 1}, debit_slot)
 	if error == "":

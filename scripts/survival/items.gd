@@ -47,6 +47,13 @@ const DEFINITIONS := {
 	"tomato_seed": {"name": "Tomato seeds", "category": "seed", "stack": 32},
 	"tomato": {"name": "Tomato", "category": "food", "stack": 16},
 	"coconut": {"name": "Coconut", "category": "food", "stack": 12},
+	# Round 4 cooking: reusable bowls and prepared meals. Nutrition lives in
+	# SurvivalBalance.NUTRITION so the player, villagers and interface share it.
+	"wooden_bowl": {"name": "Wooden bowl", "category": "container", "stack": 16},
+	"baked_potato": {"name": "Baked potato", "category": "food", "stack": 12},
+	"bread": {"name": "Bread", "category": "food", "stack": 12},
+	"vegetable_soup": {"name": "Vegetable soup", "category": "food", "stack": 8},
+	"hearty_vegetable_stew": {"name": "Hearty vegetable stew", "category": "food", "stack": 8},
 }
 
 ## Sustained harvesting rules. `seconds` is bare-handed time; `tool_seconds` is
@@ -137,6 +144,10 @@ static func description(id: String) -> String:
 		return "Right-click clear grass or dirt to till a plot."
 	if id == "charcoal":
 		return "Burns for %d seconds in a furnace." % roundi(Fuel.burn_seconds("charcoal"))
+	if id == "wooden_bowl":
+		return "A reusable bowl for soup and stew. Returned when the meal is eaten."
+	if id in ["baked_potato", "bread", "vegetable_soup", "hearty_vegetable_stew"]:
+		return "A prepared meal. Eat from the bag or with it selected."
 	if Crops.from_seed(id) != "":
 		return "Right-click tilled soil to plant." + (" Use from the bag to eat." if item.category == "food" else "")
 	match item.get("category", ""):

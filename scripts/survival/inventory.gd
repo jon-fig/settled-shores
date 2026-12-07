@@ -311,6 +311,28 @@ func transfer(other: Inventory, id: String, quantity: Variant) -> String:
 	other.changed.emit()
 	return ""
 
+## Moves items out of one explicit slot instead of the last matching stack. The
+## processing interface selects a visible stack, so the transfer must debit the
+## stack the player actually clicked.
+func transfer_from_slot(other: Inventory, id: String, quantity: Variant, source_index: int) -> String:
+	if other == null or other == self:
+		return "Choose another inventory."
+	if not _valid_slot(source_index) or _slots[source_index].get("item") != id:
+		return "That slot is empty."
+	if not Items.whole(quantity, 1, 32768):
+		return "Choose a positive quantity."
+	var amount := mini(int(quantity), int(_slots[source_index].count))
+	var credit := other._plan({}, {id: amount})
+	if credit.error != "":
+		return credit.error
+	var next: Array[Dictionary] = _slots.duplicate(true)
+	_debit(next, source_index, amount)
+	_apply(next)
+	other._apply(credit.slots)
+	changed.emit()
+	other.changed.emit()
+	return ""
+
 ## Replaces one fresh or extinguished torch with an individual burning instance.
 ## Unlit fresh torches remain stackable; stateful torches never merge.
 func ignite_torch(slot_index: int) -> String:
@@ -422,6 +444,18 @@ func stacks() -> Array:
 		if not stack.is_empty():
 			result.append(stack.duplicate())
 	return result
+
+## Opaque copy used to roll a multi-inventory transaction back. Only the owner
+## of the matching inventory may publish it again through [method restore_snapshot].
+func snapshot() -> Array[Dictionary]:
+	return _slots.duplicate(true)
+
+func restore_snapshot(contents: Array[Dictionary]) -> void:
+	if contents.size() != capacity:
+		return
+	_slots = contents.duplicate(true)
+	_clear_cursor()
+	changed.emit()
 
 func save_data() -> Dictionary:
 	if capacity == PLAYER_CAPACITY:

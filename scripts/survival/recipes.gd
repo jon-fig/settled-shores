@@ -21,6 +21,8 @@ const DEFINITIONS := {
 	"stone_pickaxe": {"cost": {"stone": 3, "stick": 2}, "yield": 1},
 	# Survival-available wood products only; no metalworking is introduced.
 	"bucket_empty": {"cost": {"plank": 3}, "yield": 1},
+	# Two planks yield a pair of bowls so soup and stew share one wooden craft.
+	"wooden_bowl": {"cost": {"plank": 2}, "yield": 2},
 	"boat": {"cost": {"plank": 5}, "yield": 1},
 }
 const MAX_BATCH := 32

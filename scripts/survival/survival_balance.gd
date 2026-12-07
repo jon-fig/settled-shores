@@ -38,6 +38,7 @@ const CRAFT_SECONDS := {
 	"plank": 1.2,
 	"stick": 1.0,
 	"bucket_empty": 2.5,
+	"wooden_bowl": 2.0,
 	"stone_hoe": 3.5,
 	"stone_axe": 3.5,
 	"stone_pickaxe": 3.5,
@@ -58,8 +59,20 @@ const NUTRITION := {
 	"coconut": {"satiety": 15.0, "hydration": 20.0, "seconds": 8.0},
 	"wheat": {"satiety": 3.0, "hydration": 0.0, "seconds": 5.0},
 	"water": {"satiety": 0.0, "hydration": 30.0, "seconds": 4.0},
+	# Round 4 prepared meals use the same gradual restoration queue. Soup and
+	# stew replace a container that is returned atomically with the meal.
+	"baked_potato": {"satiety": 20.0, "hydration": 1.0, "seconds": 8.0},
+	"bread": {"satiety": 25.0, "hydration": 0.0, "seconds": 10.0},
+	"vegetable_soup": {"satiety": 28.0, "hydration": 18.0, "seconds": 10.0},
+	"hearty_vegetable_stew": {"satiety": 55.0, "hydration": 22.0, "seconds": 14.0},
 }
 const EMPTY_NUTRITION := {"satiety": 0.0, "hydration": 0.0, "seconds": 0.0}
+## Meals that consume a reusable container and return it in the same
+## transaction that removes the food.
+const RETURNED_CONTAINERS := {
+	"vegetable_soup": "wooden_bowl",
+	"hearty_vegetable_stew": "wooden_bowl",
+}
 ## Bounds the restoration queue so repeated consumption cannot grow it without
 ## limit; entries are consumed within seconds, so 24 is generous.
 const MAX_PENDING_ENTRIES := 24
@@ -68,6 +81,10 @@ const MIN_RESTORE_SECONDS := 0.5
 static func nutrition(item: String) -> Dictionary:
 	var entry: Variant = NUTRITION.get(item)
 	return (entry as Dictionary).duplicate() if entry is Dictionary else EMPTY_NUTRITION.duplicate()
+
+## Container item returned after [param item] is eaten, or "" for ordinary food.
+static func returned_container(item: String) -> String:
+	return String(RETURNED_CONTAINERS.get(item, ""))
 
 static func craft_seconds(recipe: String) -> float:
 	return float(CRAFT_SECONDS.get(recipe, DEFAULT_CRAFT_SECONDS))
