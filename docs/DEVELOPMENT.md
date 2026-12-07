@@ -33,6 +33,21 @@ install packages globally or bypass an externally managed Python environment.
 If dependencies become recurring, record them in `requirements-tools.txt` and
 install them with `.venv-tools/bin/python -m pip install -r requirements-tools.txt`.
 
+The audio asset generator is one such tool. It needs NumPy, which is recorded in
+that file:
+
+```text
+.venv-tools/bin/python -m pip install -r requirements-tools.txt
+.venv-tools/bin/python cli/generate_audio.py --check
+.venv-tools/bin/python cli/generate_audio.py
+```
+
+Generation is deterministic and only produces the procedural files named in
+`assets/audio/CREDITS.md`: ocean/night beds, birds, pickup effects and the
+water/swimming placeholders. It never writes the credited third-party wind or
+gameplay effects, and the two music tracks are supplied compositions. See the
+[audio guide](AUDIO.md) before changing levels or scheduling.
+
 ## Run and verify
 
 Import assets through the editor on first use or run:

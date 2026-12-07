@@ -91,7 +91,14 @@ art. No provenance is implied for the runtime atlases above from this entry.
   `.blend`) is present in the repository.
 - Villager animation is procedural (`scripts/npc/villager_model.gd`); there are
   no animation clips or rig files.
-- No audio files are committed. The project has no music or sound effects.
+- Audio assets are committed under `assets/audio/`. The two music tracks
+  were composed by the owner and rendered with TimGM6mb sampled instruments;
+  ocean and night beds, bird calls, pickup effects, and the water/swimming
+  placeholders are synthesized by `cli/generate_audio.py`. Wind, footsteps,
+  impacts, swings, eating, drinking, block placement, tilling and planting are
+  third-party assets. The detailed per-file record in
+  `assets/audio/CREDITS.md` is the provenance source of truth, including the
+  unresolved soundfont question for the music.
 - No font files are committed; text uses the engine's default font.
 
 ## Third-party software

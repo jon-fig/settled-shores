@@ -5,7 +5,7 @@
 1. Branch from the current `main` and keep each change focused.
 2. Preserve existing save formats and generator versions; new worlds may use a version bump, but old saves must keep loading.
 3. Update the relevant guide in `docs/` when behavior, controls, architecture or compatibility changes.
-4. Commit generated Godot `.uid` files alongside new or renamed scripts. Do not commit `.godot/` caches, `task.md`, `output.md`, credentials or unauthorized third-party assets. All models, textures, sounds and animations must be original.
+4. Commit generated Godot `.uid` files alongside new or renamed scripts. Do not commit `.godot/` caches, `task.md`, `report.md`, credentials or unauthorized third-party assets. Models, textures and animations must be original; audio provenance and permitted third-party assets are recorded in `assets/audio/CREDITS.md`.
 5. Run the checks below, then open a pull request targeting `main`.
 6. Wait for the **Headless tests** CI check and maintainer review before merging. Do not merge your own pull request unless a maintainer asks you to.
 
