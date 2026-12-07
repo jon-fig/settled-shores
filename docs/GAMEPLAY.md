@@ -87,6 +87,32 @@ Fuel values: stick 3 s, plank 6 s, log 18 s, charcoal 40 s. One charcoal is made
 
 Villagers can tend a furnace: a villager carrying logs and fuel near a furnace deposits them into the station, and a villager near a finished charcoal output collects it. See [NPC system](NPC_SYSTEM.md).
 
+## Campfires and torches
+
+Craft a **Campfire** from 4 cobblestones and 3 logs (5 s). It is placed on
+solid, dry ground with clear space above and starts unlit with 180 simulation
+seconds of stored fuel. Aim at it and hold **E** for 2 seconds to ignite it;
+press **E** to extinguish a burning campfire. Extinguishing preserves its
+remaining fuel. Add one stick (8 s), plank (20 s), log (60 s) or charcoal
+(90 s) with right-click while aiming at it. Its total stored and burning fuel
+cannot exceed 360 seconds. Fuel exhaustion leaves the campfire in place and
+unlit. Dismantling returns a spent campfire that can be placed again but has no
+construction fuel.
+
+Craft a **Torch** from 1 stick and 1 charcoal (2 s). Fresh torches stack; lit
+and used torches keep their own remaining burn time (300 seconds when fresh).
+Hold **E** while aiming at a burning campfire or active furnace to light one.
+Changing hotbar slots extinguishes the held torch and saves its remaining fuel.
+Press **E** to extinguish it manually. A lit held torch can transfer its flame
+to a placed torch, consuming the held instance and combining its remaining
+fuel with the placed torch's fuel, up to 300 seconds. Torches can be placed on
+clear supported ground; wall mounting is not included. Recovering a placed
+torch preserves its remaining lifetime. Fully depleted torches become spent
+items. Fire continues burning with simulation speed even when its chunk visual
+is unloaded; pausing stops it. Local fire lights are limited to four nearby
+sources, and inactive furnaces do not glow. Fire does not spread or damage the
+world.
+
 ## Speech bubbles and player chat
 
 Villagers show a short world-space speech bubble above their head when they speak in dialogue. Bubbles face the camera, fade after a readable duration and hide when the speaker is more than 20 blocks away. Sleeping villagers in beds show a small animated `Zzz`; grounded rest does not. The activity feed on the right remains the persistent textual record.

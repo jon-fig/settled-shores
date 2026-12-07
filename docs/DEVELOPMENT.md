@@ -50,6 +50,11 @@ gameplay effects, and the two music tracks are supplied compositions. See the
 
 ## Run and verify
 
+The focused Round 3 fire-state checks can be run independently with
+`godot --headless --path . --script res://tests/run_fire_round3_tests.gd`.
+Windowed Compatibility captures should use an ignored diagnostic directory;
+do not commit screenshots, user saves or logs.
+
 Import assets through the editor on first use or run:
 
 ```text

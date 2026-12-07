@@ -11,6 +11,7 @@ Authoritative voxel data drives rendering, collision, navigation, harvesting and
 | Versioned procedural generation | `scripts/world/world_generator.gd` |
 | Chunk data, mesh and scene collision | `scripts/world/chunk.gd`, `chunk_mesher.gd`, `chunk_node.gd` |
 | Furniture and occupancy | `scripts/world/bed_sites.gd` |
+| Persistent fire state, resident fire models and bounded local lights | `scripts/processing/fire_state.gd`, `fire_sources.gd`, `fire_lighting.gd` |
 | Player movement, harvesting and building | `scripts/player/player.gd`, `scripts/building/building_tool.gd` |
 | Needs, inventory and recipes | `scripts/survival/` |
 | Crop data, plot index, irrigation and shared farm actions | `scripts/agriculture/` |
@@ -79,6 +80,23 @@ the furnace and its contents as ground pickups, and the removal is refused if
 a ground pile would exceed the drop limit. Saves store stations with their
 chunk, and legacy saves without station data load unchanged. Natural cobblestone
 deposits are gated behind world generation version 14.
+
+## Persistent fire
+
+Campfires and placed torches live in `FireSources`, separate from voxel data
+and from their chunk-resident models. `FireState` owns ignited state, remaining
+burn and stored fuel; `Main` advances it once per simulation tick, including
+when its visual chunk is unloaded. Campfires start unlit with 180 seconds of
+fuel, while placed torches carry their individual remaining lifetime. Fire
+payloads are optional in format-4 saves, and their terrain support and object
+overlaps are checked before a save replaces the session.
+
+`FireLighting` maintains a pool capped at four shadowless OmniLights. It favors
+the held torch and selects only resident nearby sources, with sticky selection
+to avoid boundary swapping. Furnace light follows useful active processing;
+the furnace retains its existing burn time while blocked or out of fuel.
+Models use cached low-poly geometry and simple flame animation; fire simulation
+does not depend on either models or lights.
 
 ## Save and load
 

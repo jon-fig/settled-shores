@@ -172,6 +172,15 @@ The eight authored looks live in `scripts/npc/villager_appearance.gd`, keyed by 
 
 Console commands such as `npc_info vlg_1` and `npc_visit vlg_1` accept canonical IDs and longer legacy aliases. Loading normalizes legacy numeric IDs before checking uniqueness. A saved Fern at slot eight restores as Leo. The old ID strings still seed wandering and routine offsets for those identities.
 
+## Campfire tending
+
+`VillagerTasks` accepts bounded `tend_campfire` requests. It navigates to a
+nearby campfire, adds one compatible carried fuel item when there is room, and
+ignites it when it has fuel but is out. The LLM observation reports up to two
+nearby campfires with burning and fuel state; the optional action parser
+exposes the same validated request. Villagers do not schedule fire maintenance
+automatically, and torch-lighting actions remain player-facing in this round.
+
 ## Swimming alignment
 
 Buoyancy and navigation keep the authoritative collision body at the water
