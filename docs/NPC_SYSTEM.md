@@ -181,6 +181,17 @@ nearby campfires with burning and fuel state; the optional action parser
 exposes the same validated request. Villagers do not schedule fire maintenance
 automatically, and torch-lighting actions remain player-facing in this round.
 
+With a supported `recipe` field, `tend_furnace` and `tend_campfire` use the
+same validated station transfers to deposit carried ingredients, select that
+recipe and collect completed outputs or returned containers. The action reports
+missing ingredients or unavailable campfire heat. Villagers recognize prepared
+foods through the shared nutrition and gradual-restoration system, prefer a
+meal that better addresses their current needs, and atomically recover a wooden
+bowl when eating soup or stew. The LLM prompt and bounded observations expose
+available recipes and nearby station state; state changes do not increase the
+request schedule. Cooking remains an explicit task request rather than an
+autonomous multi-step plan or persistent job.
+
 ## Swimming alignment
 
 Buoyancy and navigation keep the authoritative collision body at the water

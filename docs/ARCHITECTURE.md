@@ -12,6 +12,7 @@ Authoritative voxel data drives rendering, collision, navigation, harvesting and
 | Chunk data, mesh and scene collision | `scripts/world/chunk.gd`, `chunk_mesher.gd`, `chunk_node.gd` |
 | Furniture and occupancy | `scripts/world/bed_sites.gd` |
 | Persistent fire state, resident fire models and bounded local lights | `scripts/processing/fire_state.gd`, `fire_sources.gd`, `fire_lighting.gd` |
+| Furnace and campfire processing recipes, fuel and cooking | `scripts/processing/processing_station.gd`, `processing_recipes.gd`, `campfire_cooking.gd` |
 | Player movement, harvesting and building | `scripts/player/player.gd`, `scripts/building/building_tool.gd` |
 | Needs, inventory and recipes | `scripts/survival/` |
 | Crop data, plot index, irrigation and shared farm actions | `scripts/agriculture/` |
@@ -60,26 +61,30 @@ Pause → Settings applies the preset and directional shadow override through `M
 
 ## Resource processing stations
 
-Furnaces are registered stations, not voxels: `scripts/processing/` owns the
-recipe table, fuel table, one `ProcessingStation` per furnace and a registry
-(`ProcessingStations`) that indexes stations by cell. Each station has three
-capacity-one inventories (wood input, fuel, output charcoal) plus the progress
-of the current recipe, the remaining burn of the burning fuel unit, and the
-completed cycle count. Recipes complete only when the output has room and the
-input is still present, so an interrupted transfer can never duplicate or lose
-items; progress and burn survive a missing fuel unit or a blocked output, and
-a full output keeps the next cycle waiting.
+Furnaces and campfire cook surfaces are registered stations, not voxels:
+`scripts/processing/` owns the recipe table, fuel table, station state and
+registries. A station has a multi-stack ingredient inventory, a fuel inventory
+(furnaces only), a multi-stack output inventory, selected and locked recipe
+IDs, processing progress and a completed cycle count. Recipes declare all
+inputs, outputs and compatible station types. Inputs remain available until a
+cycle completes; the station validates every required ingredient and enough
+output capacity before committing the single inventory transaction. Missing
+ingredients or output room pause the cycle without spending furnace fuel.
+Explicitly switching recipes resets progress. The older one-input charcoal
+recipe uses the same schema and retains its original fuel values and duration.
 
-`Main` advances every station each physics frame through
-`world.stations.advance(frame_seconds)` (simulation-scaled), so processing
-runs wherever the chunk is streamed, independent of visuals. Stations become
-visible only when their chunk is resident, and the visual only reflects
-burn/progress changes once. Placement, building-tool dismantle and the furnace
-interface all use the same deposit/withdraw paths; station removal recovers
-the furnace and its contents as ground pickups, and the removal is refused if
-a ground pile would exceed the drop limit. Saves store stations with their
-chunk, and legacy saves without station data load unchanged. Natural cobblestone
-deposits are gated behind world generation version 14.
+`Main` advances furnaces and campfire cooking with simulation-scaled time, so
+processing runs independent of the interface and resident visuals. A campfire
+station points at its existing persistent `FireState`; cooking advances only
+while it burns and never owns or consumes fuel separately. The normal fire tick
+continues burning while cooking is active. Furnace and campfire panels share
+validated deposit/withdraw methods. Dismantling recovers all station stacks
+through ground pickups and refuses removal if drops cannot safely fit.
+Furnace rows keep the optional station payload, now including recipe selection
+and multiple stacks; campfire cooking is an optional payload associated with
+the fire cell. Earlier single-input furnace rows default to automatic recipe
+selection, and saves without campfire cooking continue to load unchanged.
+Natural cobblestone deposits are gated behind world generation version 14.
 
 ## Persistent fire
 
@@ -102,7 +107,7 @@ does not depend on either models or lights.
 
 `SaveManager` writes JSON to `user://saves/world_save.json` through a temporary file and retains the previous file as `.bak`. The save records seed, dimensions, generation version, modified chunks, player state, villager checkpoints, world clock, ground pickups and placed resource provenance. Unmodified terrain regenerates from the recorded seed and generation version. Bed records add anchor and orientation; supporting chunks are included for validation. Live bed reservations and animation phases are reconstructed from pending intentions. A load wakes the player and revalidates NPC tasks. Social history and perception inboxes are session state.
 
-Current save format 4 stores the player's ordered slots and selected hotbar index. Format 3 hotbar assignments migrate to slots. Formats 1 and 2 still load, with legacy defaults where fields were absent. World-generation version is independent of save format. Validation runs before applying a loaded world, and restored actor positions are checked against edited terrain. Sleeping states are reconstructed from saved tasks and survival reserves; a load clears live reservations, sleep poses and chat/bubble history, so no stale claim or invalid pose survives it.
+Current save format 4 stores the player's ordered slots and selected hotbar index. Format 3 hotbar assignments migrate to slots. Formats 1 and 2 still load, with legacy defaults where fields were absent. World-generation version is independent of save format. Validation runs before applying a loaded world, and restored actor positions are checked against edited terrain. Processing recipe IDs, station compatibility, quantities and progress are validated before replacing live state; campfire cooking is rebound to its restored fire. Sleeping states are reconstructed from saved tasks and survival reserves; a load clears live reservations, sleep poses and chat/bubble history, so no stale claim or invalid pose survives it.
 
 ## Communication and presentation
 

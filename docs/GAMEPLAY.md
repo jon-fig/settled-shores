@@ -81,11 +81,41 @@ World generation version 14 adds natural cobblestone deposits: small coherent pa
 
 Craft a **Furnace** from 8 cobblestones (5 s). Furnaces are placed like paid furniture, but instead of becoming an item on removal they are recoverable: removing a furnace restores its inventory contents (wood logs, fuel sticks/planks/logs/charcoal and output charcoal) plus the furnace itself as ground pickups. A station occupies its footprint so beds, players and other structures reject that cell.
 
-The furnace interface opens with **E** while aiming at a furnace. It shows three station slots: wood input (logs only), fuel (sticks, planks, logs, charcoal) and output (charcoal). Insert moves matching items from the player bag into a station slot; Take moves output (or wood/fuel) out. Input and fuel transfers use the normal inventory transactions, so an invalid item is refused. Wood logs are accepted for input, fuel items (stick, plank, log, charcoal) are accepted for fuel. Fuel is spent only for a cycle that has input and output room: an empty input or a full output slot keeps fuel unconsumed, and progress of an interrupted cycle resumes when input or fuel returns.
+The furnace interface opens with **E** while aiming at a furnace. It shows a recipe selector, ingredient stacks, fuel, output and status. Insert moves ingredients or fuel from the player bag into a station slot; Take moves selected contents out. Transfers use normal inventory transactions, so an invalid item is refused. Fuel is spent only for a cycle that has all required ingredients and output room: missing input or a full output keeps fuel unconsumed, and interrupted progress resumes when the requirement returns.
 
-Fuel values: stick 3 s, plank 6 s, log 18 s, charcoal 40 s. One charcoal is made from one log in 8 s. A cycle needs one log in input and one fuel unit; the cycle consumes the log and the fuel, then produces one charcoal. Multiple cycles queue on the output slot; the output holds one charcoal stack and further cycles are not created until it is taken.
+Fuel values: stick 3 s, plank 6 s, log 18 s, charcoal 40 s. One charcoal is made from one log in 8 s. A cycle needs one log in input and one fuel unit; the cycle consumes the log and the fuel, then produces one charcoal. Existing charcoal behavior and fuel values are unchanged.
 
 Villagers can tend a furnace: a villager carrying logs and fuel near a furnace deposits them into the station, and a villager near a finished charcoal output collects it. See [NPC system](NPC_SYSTEM.md).
+
+Prepared foods use the same furnace processing system. Baked potato uses 1
+potato (10 s); bread uses 3 wheat (15 s). Vegetable soup uses 1 carrot,
+1 tomato, 1 filled water bucket and 1 wooden bowl (20 s); hearty vegetable
+stew uses 2 potatoes, 1 carrot, 1 tomato, 1 filled water bucket and 1 wooden
+bowl (25 s). Soup and stew return the empty bucket when processing completes.
+Craft 2 wooden bowls from 2 planks (2 s); bowls stack to 16. The bowl is
+consumed during cooking and returned atomically when the meal is eaten. If the
+inventory cannot fit the returned bowl, eating is refused and the meal stays
+in place.
+
+| Prepared food | Satiety | Hydration | Delivery |
+| --- | ---: | ---: | ---: |
+| Baked potato | 20 | 1 | 8 s |
+| Bread | 25 | 0 | 10 s |
+| Vegetable soup | 28 | 18 | 10 s |
+| Hearty vegetable stew | 55 | 22 | 14 s |
+
+Aim at a campfire and press **F** to open its cooking panel. It supports baked
+potato, soup and stew and has no separate fuel slot. Cooking requires an
+actively burning fire, uses its existing fuel and pauses with progress
+preserved when extinguished or depleted. Fuel continues to burn during
+cooking and while the panel is closed. Furnace and campfire use the same
+multi-ingredient processing transactions; changing a selected recipe resets
+partial progress, and ingredients are consumed only when a cycle completes.
+Dismantling a campfire also recovers its stored cooking ingredients and
+finished meals. The panel reports a completed meal ready to take when a cycle
+has finished and the next batch lacks ingredients. Villagers can request a supported cooking recipe and collect
+its products through their bounded tending action, but do not schedule cooking
+autonomously.
 
 ## Campfires and torches
 

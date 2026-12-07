@@ -55,6 +55,14 @@ The focused Round 3 fire-state checks can be run independently with
 Windowed Compatibility captures should use an ignored diagnostic directory;
 do not commit screenshots, user saves or logs.
 
+Round 4 cooking checks can be run without the full regression suite with
+`godot --headless --path . --script res://tests/run_cooking_round4.gd`. The
+suite covers recipe transactions, meal restoration and campfire persistence.
+The windowed Round 4 walkthrough and matched static-camera sample run with
+`godot --path . --resolution 1280x720 --windowed --script res://tests/cooking_round4_capture.gd`.
+It writes diagnostic captures under ignored `.godot/round4/shots/` and leaves
+the owner's normal save file untouched.
+
 Import assets through the editor on first use or run:
 
 ```text
@@ -166,6 +174,7 @@ label, preset and world size, so a comparison can be repeated.
 | `scripts/world/` | Blocks, chunks, generator, renderer, furniture, clock and persistence |
 | `scripts/player/`, `scripts/building/` | Movement, viewmodel and placement |
 | `scripts/survival/` | Inventory, recipes, needs and harvesting |
+| `scripts/processing/` | Furnace and campfire recipes, fuel, cooking and persistent fire |
 | `scripts/npc/`, `scripts/social/` | NPC tasks, controllers, navigation, events and perception |
 | `scripts/llm/` | Optional external-model providers, observations, decisions, scheduling and controller |
 | `scripts/camera/` | Reusable third-person follow camera (spectator now, player later) |
