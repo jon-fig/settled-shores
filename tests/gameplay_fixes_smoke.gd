@@ -109,16 +109,14 @@ func run(tf: TestFramework, main: Node) -> void:
 
 	_press_key(tree, KEY_1 + axe_slot)
 	var clock_before := world.clock.total_minutes
-	var villager_before := villager.global_position
 	var needs := player.survival.needs.duplicate()
 	player.resting_on_ground = true
 	_press_key(tree, KEY_ESCAPE)
-	tf.check(tree.paused and main.pause_menu.visible and not player.mouse_captured, "Escape pauses the scene tree and releases the mouse")
+	tf.check(not tree.paused and main.pause_menu.visible and not player.mouse_captured, "Escape opens the menu without pausing the scene tree")
 	await tree.create_timer(0.15).timeout
-	tf.equal(world.clock.total_minutes, clock_before, "world clock stops while paused")
-	tf.equal(villager.global_position, villager_before, "villager physics stops while paused")
-	tf.equal(player.survival.needs, needs, "needs stop while paused")
-	tf.check(player.resting_on_ground, "ground rest stays suspended while paused")
+	tf.check(world.clock.total_minutes > clock_before, "world clock advances while the pause menu is open")
+	tf.check(player.survival.needs != needs, "player survival needs advance while the menu is open")
+	tf.check(not world.simulation_paused, "opening a gameplay menu does not change explicit simulation pause")
 	_graphics_checks(tf, main, world)
 	main.pause_menu.preference_changed.emit("fps_limit", 60)
 	main.pause_menu.preference_changed.emit("debug_overlay_visible", true)
@@ -126,10 +124,10 @@ func run(tf: TestFramework, main: Node) -> void:
 	tf.equal(persisted.load_settings(), "", "pause settings can be reloaded")
 	tf.equal([Engine.max_fps, persisted.fps_limit, persisted.debug_overlay_visible], [60, 60, true], "pause settings apply and persist")
 	main.pause_menu.save_requested.emit()
-	tf.check(main.pause_menu._status.text == "World saved.", "Save Game works with the tree paused")
+	tf.check(main.pause_menu._status.text == "World saved.", "Save Game works while the world continues")
 	main.pause_menu.preference_changed.emit("fps_limit", 0)
 	_press_key(tree, KEY_ESCAPE)
-	tf.check(not tree.paused and not main.pause_menu.visible and player.mouse_captured, "Escape resumes and restores capture")
+	tf.check(not tree.paused and not main.pause_menu.visible and player.mouse_captured, "Escape closes the menu and restores capture")
 	tf.equal(main.reload_world(), "", "reload restores the paused save")
 	tf.equal(player.survival.inventory.selected_slot, axe_slot, "active hotbar index survives save and load")
 	await tree.process_frame
@@ -143,7 +141,7 @@ func run(tf: TestFramework, main: Node) -> void:
 	tf.equal(bag.count("dirt"), 1, "mode switching and reload grant no duplicate blocks")
 	_press_key(tree, KEY_ESCAPE)
 	main.pause_menu.leave_requested.emit(false)
-	tf.check(not tree.paused and not main.is_playing() and main.menu.visible, "return to main menu tears down the session and unpauses")
+	tf.check(not tree.paused and not main.is_playing() and main.menu.visible, "return to main menu tears down the session")
 
 func _check_work_poses(tf: TestFramework, player: Player) -> void:
 	var arm := player.viewmodel

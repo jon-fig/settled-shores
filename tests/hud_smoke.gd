@@ -239,6 +239,8 @@ func _furnace_interface() -> void:
 	ui.select_player_slot(_bag_slot(bag, "cobblestone"))
 	tf.check(ui._insert_button.disabled, "the interface disables inserting an invalid item")
 	ui.select_player_slot(_bag_slot(bag, "stick"))
+	ui._destination_select.select(1)
+	ui._destination_select.item_selected.emit(1)
 	ui.insert_selected(1)
 	tf.equal(station.fuel.count("stick"), 1, "the interface inserts a valid fuel")
 

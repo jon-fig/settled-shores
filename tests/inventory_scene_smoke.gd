@@ -15,10 +15,12 @@ func run(tf: TestFramework, main: Node) -> void:
 	tf.equal(bag.selected_slot, 0, "wheel down wraps from slot eight to slot one")
 	_key(tree, KEY_8)
 	tf.equal(bag.active_item(), "", "number key selects an empty slot")
+	var clock_before := world.clock.total_minutes
 	_key(tree, KEY_I)
 	await tree.process_frame
 	await tree.process_frame
 	tf.check(ui.visible and not player.is_controlling(), "inventory takes input ownership")
+	tf.check(world.clock.total_minutes > clock_before, "world clock advances while the inventory is open")
 	_wheel(tree, MOUSE_BUTTON_WHEEL_DOWN)
 	_key(tree, KEY_1)
 	tf.equal(bag.selected_slot, 7, "inventory isolates wheel and key selection")

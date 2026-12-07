@@ -399,8 +399,9 @@ func _boats(tf: TestFramework) -> void:
 	tf.equal(dry.speed, 0.0, "a boat does not keep water speed over removed water")
 
 	# Recovery returns the boat as a ground item without duplication.
+	var boats_before_recovery := world.boats.size()
 	tf.check(world.remove_boat(dry), "a stranded unoccupied boat is recoverable")
-	tf.equal(world.boats.has(dry), false, "the recovered boat leaves the entity list")
+	tf.equal(world.boats.size(), boats_before_recovery - 1, "the recovered boat leaves the entity list")
 	var recovered := false
 	for drop: Node in world.drops.values():
 		if drop.get_meta("item") == "boat":

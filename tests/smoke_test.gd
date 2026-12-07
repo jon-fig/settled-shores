@@ -8,6 +8,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 
 	var tf := framework
+	preload("res://tests/test_water_phase3.gd").new().run_live_tree_checks(tf)
 	tf.begin_suite("Scene smoke test")
 
 	var packed = load("res://scenes/main.tscn")
@@ -50,7 +51,7 @@ func _ready() -> void:
 		tf.check(main.player.viewmodel != null, "first-person viewmodel is created")
 
 	await preload("res://tests/hud_smoke.gd").new().run(tf, main)
-	_console_checks(tf, main)
+	await _console_checks(tf, main)
 	_input_isolation_checks(tf, main)
 	await _villager_checks(tf, main)
 	await _offscreen_villager(tf, main)
@@ -126,6 +127,26 @@ func _console_checks(tf: TestFramework, main) -> void:
 	console.close()
 	tf.check(not console.is_open, "console closes")
 	tf.check(player.controls_active, "player controls return after closing")
+
+	var original_speed: int = world.sim_speed
+	tf.equal(main.set_sim_speed(4), "", "simulation speed can be set before an explicit pause")
+	tf.check(console.execute("sim_pause").contains("paused"), "sim_pause explicitly pauses the world")
+	var frozen_clock: float = world.clock.total_minutes
+	for _frame in range(3):
+		await get_tree().process_frame
+	tf.equal(world.clock.total_minutes, frozen_clock, "explicit pause does not advance the clock")
+	tf.equal(console.execute("sim_status"), "Simulation paused at 4x.", "sim_status reports pause and independent speed")
+	console.open()
+	console.close()
+	tf.check(not player.controls_active, "closing the console cannot resume player controls during explicit pause")
+	console.open()
+	tf.check(console.execute("sim_resume").contains("running"), "sim_resume works without restarting the session")
+	console.close()
+	tf.equal(world.sim_speed, 4, "resuming preserves simulation speed")
+	await get_tree().create_timer(0.1).timeout
+	tf.check(world.clock.total_minutes > frozen_clock and world.clock.total_minutes < frozen_clock + 1.0,
+		"resuming advances from the current frame without a catch-up delta")
+	tf.equal(main.set_sim_speed(original_speed), "", "the prior simulation speed is restored")
 
 	tf.check(console.execute("help").contains("tp x y z"), "help lists the tp command")
 	tf.check(console.execute("nope").begins_with("Error"), "unknown command reports an error")
@@ -452,6 +473,10 @@ func _villager_checks(tf: TestFramework, main) -> void:
 		tf.check(not main.player.building_tool._is_active(), "dialogue disables block editing")
 		tf.check(main.dialogue.speaker_name != "", "dialogue shows the speaker name")
 		tf.check(not manager.npcs[0].is_walking(), "villager stops to talk")
+		var dialogue_clock: float = float(main.world.clock.total_minutes)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		tf.check(main.world.clock.total_minutes > dialogue_clock, "world clock advances during NPC conversation")
 
 		main._unhandled_input(interact)
 		tf.check(not main.dialogue.is_open, "E closes the dialogue")

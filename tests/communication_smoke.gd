@@ -36,7 +36,10 @@ func _chat_input() -> void:
 	_tf.check(chat.is_open and chat.visible, "T opens the chat input")
 	_tf.check(chat._input_line.has_focus(), "the chat input takes focus")
 	_tf.check(not _player.controls_active, "typing disables player movement")
-	_tf.check(_world.simulation_paused, "chat suspends the simulation while typing")
+	_tf.check(not _world.simulation_paused, "chat does not pause world simulation")
+	var clock_before := _world.clock.total_minutes
+	await _frames(4)
+	_tf.check(_world.clock.total_minutes > clock_before, "world clock advances while chat is open")
 	chat.set_input_text("Hello villa")
 	_tf.check(chat._input_line.caret_column == 11, "the caret follows typed text")
 
@@ -59,7 +62,7 @@ func _chat_input() -> void:
 	chat._input_line.text_submitted.emit("Hello village")
 	await _frames(2)
 	_tf.check(not chat.is_open, "Enter sends and closes the chat")
-	_tf.check(_player.controls_active and not _world.simulation_paused, "gameplay input resumes after sending")
+	_tf.check(_player.controls_active and not _world.simulation_paused, "gameplay input resumes after sending without changing simulation state")
 	var speech := _last_speech()
 	_tf.check(not speech.is_empty(), "submitted chat publishes a speech event")
 	if not speech.is_empty():

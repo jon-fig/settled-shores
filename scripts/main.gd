@@ -436,10 +436,10 @@ func _teardown_session() -> void:
 
 func _on_mouse_capture_changed(captured: bool) -> void:
 	hud.set_paused(not captured)
-	if world != null:
-		world.simulation_paused = not captured
 
 func _input(event: InputEvent) -> void:
+	if pause_menu != null and pause_menu.visible:
+		return
 	# Chat owns Escape and Enter while its input line has focus. The frame
 	# guard keeps the closing Escape from also opening the pause menu.
 	if chat != null and (chat.is_open or chat.last_closed_frame == Engine.get_process_frames()):
@@ -457,7 +457,10 @@ func _input(event: InputEvent) -> void:
 		return
 	if not event.is_action_pressed("release_mouse") or not is_playing() or world.is_preparing():
 		return
-	if inventory_ui.visible or dialogue.is_open or dev_console.is_open:
+	if (inventory_ui.visible or dialogue.is_open or dev_console.is_open
+		or (npc_exchange != null and npc_exchange.is_open)
+		or (furnace_ui != null and furnace_ui.is_open)
+		or (campfire_ui != null and campfire_ui.is_open)):
 		return
 	if player.is_sleeping():
 		player.wake()
@@ -466,15 +469,15 @@ func _input(event: InputEvent) -> void:
 	player.building_tool.cancel_harvest()
 	player.building_tool.hide_target()
 	hud.set_interaction_prompt("")
+	player.set_controls_enabled(false)
 	player.set_mouse_captured(false)
 	hud.set_paused(false)
-	get_tree().paused = true
 	pause_menu.open(settings, _ai_snapshot())
 	get_viewport().set_input_as_handled()
 
 func _resume_game() -> void:
 	pause_menu.hide()
-	get_tree().paused = false
+	player.set_controls_enabled(not world.simulation_paused)
 	player.set_mouse_captured(true)
 
 func _save_from_pause() -> void:
@@ -484,7 +487,6 @@ func _save_from_pause() -> void:
 func _leave_game(quit_game: bool) -> void:
 	pause_menu.hide()
 	_teardown_session()
-	get_tree().paused = false
 	if quit_game:
 		get_tree().quit()
 	else:
@@ -1009,6 +1011,18 @@ func set_sim_speed(speed: int) -> String:
 		player.velocity = Vector3.ZERO
 	return ""
 
+## Explicit developer pause is independent of UI visibility and simulation
+## speed. Physics ticks are skipped outright, so no elapsed-time debt is queued.
+func set_simulation_paused(paused: bool) -> String:
+	if not is_playing() or world.is_preparing():
+		return "Simulation controls require a ready world."
+	if world.simulation_paused == paused:
+		return "Simulation is already %s." % ("paused" if paused else "running")
+	world.simulation_paused = paused
+	if paused:
+		world.last_sim_steps = 0
+	return "Simulation %s at %dx." % ["paused" if paused else "running", world.sim_speed]
+
 ## A calendar jump contributes elapsed farm time exactly once. Social clocks,
 ## physiology, movement, and the physics accumulator retain their current values.
 func advance_calendar(minutes: float) -> String:
@@ -1045,6 +1059,12 @@ func _on_console_opened() -> void:
 	_console_was_captured = player != null and (player.mouse_captured or dialogue.is_open or inventory_ui.visible or chat.is_open)
 	if inventory_ui.visible:
 		inventory_ui.close()
+	if furnace_ui != null and furnace_ui.is_open:
+		furnace_ui.close()
+	if campfire_ui != null and campfire_ui.is_open:
+		campfire_ui.close()
+	if npc_exchange != null and npc_exchange.is_open:
+		npc_exchange.close()
 	if dialogue != null and dialogue.is_open:
 		dialogue.close()
 	if chat != null and chat.is_open:
@@ -1061,7 +1081,7 @@ func _on_console_opened() -> void:
 func _on_console_closed() -> void:
 	if player == null or not is_instance_valid(player):
 		return
-	player.set_controls_enabled(true)
+	player.set_controls_enabled(world == null or not world.simulation_paused)
 	# Closing the console must not hand movement back while the spectator owns
 	# the view; the camera stays the only consumer of input until `spectate off`.
 	if npc_spectator != null and is_instance_valid(npc_spectator):
@@ -1185,6 +1205,11 @@ func _stream_extras() -> Array[Vector3]:
 func _process(delta: float) -> void:
 	_advance_fire_interaction(delta)
 	_advance_torch_ignition(delta)
+	if dialogue != null and dialogue.is_open:
+		if (_talking_to == null or not is_instance_valid(_talking_to)
+			or player == null or not is_instance_valid(player)
+			or _talking_to.get_world_position().distance_to(player.global_position) > INTERACT_RANGE):
+			dialogue.close()
 	if world != null and is_instance_valid(world) and player != null and is_instance_valid(player):
 		world.set_stream_focus(player.global_position, _stream_extras())
 	if not is_playing() or hud == null:

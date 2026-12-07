@@ -41,7 +41,7 @@ var _ai_session: SpinBox
 var _ai_credential_flags := {}
 
 func _ready() -> void:
-	process_mode = Node.PROCESS_MODE_WHEN_PAUSED
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	theme = HudTheme.make_theme()
@@ -52,9 +52,13 @@ func _ready() -> void:
 	column.add_theme_constant_override("separation", 10)
 	panel.add_child(column)
 	var title := Label.new()
-	title.text = "Game paused"
+	title.text = "Game menu"
 	title.add_theme_font_size_override("font_size", 26)
 	column.add_child(title)
+	var world_notice := Label.new()
+	world_notice.text = "The world continues while this menu is open."
+	world_notice.add_theme_color_override("font_color", HudTheme.MUTED)
+	column.add_child(world_notice)
 
 	_actions = VBoxContainer.new()
 	column.add_child(_actions)

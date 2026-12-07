@@ -68,7 +68,7 @@ func _console_and_clock() -> void:
 	console.execute("time set 23:59")
 	var clock_before := world.clock.total_minutes
 	await _frames(5)
-	tf.equal(world.clock.total_minutes, clock_before, "console pauses simulation time")
+	tf.check(world.clock.total_minutes > clock_before, "console input does not pause simulation time")
 	tf.check(console.execute("time set 28:30").begins_with("Error"), "clock command rejects invalid time")
 	tf.check(console.execute("day_length 240").contains("240"), "day duration configurable")
 	tf.check(console.execute("day_length 0").begins_with("Error"), "zero day duration rejected")
@@ -87,7 +87,7 @@ func _console_and_clock() -> void:
 	console.execute("time set 08:00")
 	console.close()
 	await _frames(4)
-	tf.check(world.clock.total_minutes > 480 and player.is_controlling(), "closing console resumes clock and input")
+	tf.check(world.clock.total_minutes > 480 and player.is_controlling(), "closing console leaves the advancing clock and player input active")
 
 func _canopy() -> void:
 	tf.begin_suite("Canopy faces, capsule motion and crouch")

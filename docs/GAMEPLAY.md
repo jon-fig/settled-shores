@@ -4,7 +4,7 @@ Settled Shores is a first-person voxel sandbox. See the [README](../README.md) f
 
 ## Starting a world
 
-Choose Small (64 × 64 blocks), Medium (128 × 128, the default), Large (256 × 256) or experimental Huge (512 × 512), optionally set a seed, then create a world. Island type is separate from size: Temperate, Highland, Tropical, Arid or Custom. Custom copies a base environment and exposes land coverage, terrain elevation, rocky terrain, tree cover, ground vegetation, stone abundance and inland water; reset returns every control to the base. Custom islands are advanced mode, and selecting a standard type never inherits a Custom edit. Continue loads the single saved world. A day lasts 20 real minutes by default. Pausing, inventory, dialogue and console input suspend simulation. F5 saves and F9 reloads. The pause menu also saves and returns to the main menu.
+Choose Small (64 × 64 blocks), Medium (128 × 128, the default), Large (256 × 256) or experimental Huge (512 × 512), optionally set a seed, then create a world. Island type is separate from size: Temperate, Highland, Tropical, Arid or Custom. Custom copies a base environment and exposes land coverage, terrain elevation, rocky terrain, tree cover, ground vegetation, stone abundance and inland water; reset returns every control to the base. Custom islands are advanced mode, and selecting a standard type never inherits a Custom edit. Continue loads the single saved world. A day lasts 20 real minutes by default. Ordinary gameplay interfaces and the Escape menu lock player input but do not stop the world. The developer console has separate explicit simulation pause commands. F5 saves and F9 reloads. The pause menu also saves and returns to the main menu.
 
 In Pause → Settings, choose an Internal Resolution from 1280×720 up to 1920×1080, or Native to match the window. This controls the 3D render buffer only: borderless and fullscreen keep the display size, and windowed mode keeps its current window size. Higher settings supersample for cleaner edges; lower settings reduce 3D work for weaker hardware. The choice persists between sessions. Medium adds a moving cloud layer, moon and stars, gentle vegetation sway, contact shading in block corners, and a light distance haze. High increases fog density and shadow range. Low uses the basic sky and baseline lighting. Switch fog, clouds, vegetation sway, voxel AO or directional shadows individually on Medium and High. Low remembers these choices for the next time you switch back. AO changes update one visible chunk per frame. Preferences carry over between sessions.
 
@@ -30,7 +30,7 @@ Pause → **AI settings** optionally enables external-model control for individu
 | H | Toggle help overlay |
 | Backtick | Open or close developer console |
 
-Developer console commands include `fly [on|off]`, `fps [on|off]` and `coords [on|off]`. Flight preserves collisions; Space ascends, Ctrl descends, and WASD moves horizontally. Disabling flight restores gravity. The compact FPS and XYZ displays can be enabled independently and update four times per second. Bed sleep recovers about 12 energy per simulated hour, so a tired character normally sleeps for several in-game hours; the player wakes at full energy or immediately with E or Esc.
+Developer console commands include `sim_pause`, `sim_resume`, `sim_status`, `fly [on|off]`, `fps [on|off]` and `coords [on|off]`. Simulation pause is explicit and independent of simulation speed; the console stays responsive, and resuming does not apply elapsed wall-clock time as a catch-up step. Flight preserves collisions; Space ascends, Ctrl descends, and WASD moves horizontally. Disabling flight restores gravity. The compact FPS and XYZ displays can be enabled independently and update four times per second. Bed sleep recovers about 12 energy per simulated hour, so a tired character normally sleeps for several in-game hours; the player wakes at full energy or immediately with E or Esc.
 
 Controls use physical key codes registered in `scripts/core/input_actions.gd`. The game also handles mouse buttons and wheel in the player and building scripts.
 
@@ -81,7 +81,7 @@ World generation version 14 adds natural cobblestone deposits: small coherent pa
 
 Craft a **Furnace** from 8 cobblestones (5 s). Furnaces are placed like paid furniture, but instead of becoming an item on removal they are recoverable: removing a furnace restores its inventory contents (wood logs, fuel sticks/planks/logs/charcoal and output charcoal) plus the furnace itself as ground pickups. A station occupies its footprint so beds, players and other structures reject that cell.
 
-The furnace interface opens with **E** while aiming at a furnace. It shows a recipe selector, ingredient stacks, fuel, output and status. Insert moves ingredients or fuel from the player bag into a station slot; Take moves selected contents out. Transfers use normal inventory transactions, so an invalid item is refused. Fuel is spent only for a cycle that has all required ingredients and output room: missing input or a full output keeps fuel unconsumed, and interrupted progress resumes when the requirement returns.
+The furnace interface opens with **E** while aiming at a furnace. It shows a recipe selector, ingredient stacks, fuel, output and status. Choose **Ingredients** or **Furnace fuel** explicitly under **Send to**, select a bag slot and press **Insert**; a log can therefore be deliberately assigned to either role. Right-click a player slot to insert one item, or Shift-click to insert its available stack. Click a station slot and use **Take**, with the same right-click/Shift-click quantity shortcuts. The campfire has no fuel destination: close its cooking panel to refuel the fire with right-click. Transfers use normal inventory transactions, so an invalid item is refused with an explanation. Fuel is spent only for a cycle that has all required ingredients and output room: missing input or a full output keeps fuel unconsumed, and interrupted progress resumes when the requirement returns.
 
 Fuel values: stick 3 s, plank 6 s, log 18 s, charcoal 40 s. One charcoal is made from one log in 8 s. A cycle needs one log in input and one fuel unit; the cycle consumes the log and the fuel, then produces one charcoal. Existing charcoal behavior and fuel values are unchanged.
 
@@ -155,13 +155,14 @@ Right-click places a selected survival block and spends one item. Paid placement
 
 ## Developer console
 
-Press backtick. Enter submits a command, Up and Down browse command history, and output follows new lines unless you scroll up. The console pauses simulation and blocks movement and building input. Arguments are validated by a command registry. Use `help` or `help COMMAND` for usage. The table follows `scripts/dev/dev_console.gd`.
+Press backtick. Enter submits a command, Up and Down browse command history, and output follows new lines unless you scroll up. The console blocks movement and building input while ordinary world simulation continues. Use `sim_pause` and `sim_resume` to pause or resume authoritative simulation; `sim_status` reports its state and speed. Arguments are validated by a command registry. Use `help` or `help COMMAND` for usage. The table follows `scripts/dev/dev_console.gd`.
 
 | Command | Purpose |
 | --- | --- |
 | `help [COMMAND]` | List commands or inspect one command |
 | `time [set HH:MM]` | Show or set the current day’s clock |
 | `day_length [SECONDS]` | Show or change seconds per day |
+| `sim_pause` / `sim_resume` / `sim_status` | Explicitly pause, resume or inspect world simulation |
 | `mode survival\|creative` | Legacy mode selector |
 | `terrain_mode [on\|off]` | Show or toggle free terrain editing |
 | `display [windowed\|fullscreen\|borderless]` | Show or change display mode |

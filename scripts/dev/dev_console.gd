@@ -194,6 +194,9 @@ func _register_commands() -> void:
 	registry.register("farm_stats", "farm_stats", "Count plots, mature crops and farming tasks", 0, 0, _cmd_farm.bind("farm_stats"))
 	registry.register("crop_list", "crop_list", "List crop durations, yields and planting items", 0, 0, _cmd_farm.bind("crop_list"))
 	registry.register("sim_speed", "sim_speed status|reset|1|2|4|8|16", "Observe bounded accelerated simulation", 0, 1, _cmd_farm.bind("sim_speed"))
+	registry.register("sim_pause", "sim_pause", "Pause authoritative world simulation", 0, 0, _cmd_sim_pause)
+	registry.register("sim_resume", "sim_resume", "Resume authoritative world simulation", 0, 0, _cmd_sim_resume)
+	registry.register("sim_status", "sim_status", "Show simulation pause and speed state", 0, 0, _cmd_sim_status)
 	registry.register("time_advance", "time_advance 6h|1d", "Advance calendar and moisture-dependent growth", 1, 1, _cmd_farm.bind("time_advance"))
 	registry.register("time", "time [set HH:MM]", "Show the world clock or set its time of day", 0, 2, _cmd_time)
 	registry.register("day_length", "day_length [SECONDS]", "Show or set real seconds per simulated day", 0, 1, _cmd_day_length)
@@ -256,6 +259,22 @@ func _register_commands() -> void:
 	registry.register("give", "give ITEM_ID [QUANTITY]", "Add a registered item to the player inventory, e.g. give berries 20", 1, 2, _cmd_give)
 	registry.register("give_all", "give_all tools|consumables|materials|CATEGORY|all [QUANTITY]", "Add every item in a group; tools default to 1, consumables 8, materials 16", 1, 2, _cmd_give_all)
 	registry.register("clear", "clear", "Clear the console output", 0, 0, _cmd_clear)
+
+func _cmd_sim_pause(_args: PackedStringArray) -> String:
+	if main == null or not main.has_method("set_simulation_paused"):
+		return NO_SESSION
+	return main.set_simulation_paused(true)
+
+func _cmd_sim_resume(_args: PackedStringArray) -> String:
+	if main == null or not main.has_method("set_simulation_paused"):
+		return NO_SESSION
+	return main.set_simulation_paused(false)
+
+func _cmd_sim_status(_args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	return "Simulation %s at %dx." % ["paused" if world.simulation_paused else "running", world.sim_speed]
 
 func _cmd_help(args: PackedStringArray) -> String:
 	return registry.help_text(args[0] if not args.is_empty() else "")
