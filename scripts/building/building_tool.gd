@@ -10,7 +10,8 @@ signal mode_changed(structure_mode: bool, description: String)
 signal feedback(message: String)
 
 const REACH := 6.0
-const BED_HARVEST_SECONDS := 0.6
+const BED_HARVEST_SECONDS := SurvivalBalance.BED_HARVEST_SECONDS
+const BOAT_RECOVER_SECONDS := SurvivalBalance.BOAT_RECOVER_SECONDS
 const HIGHLIGHT_COLOR := Color(0.05, 0.05, 0.05, 0.85)
 const WIREFRAME_VALID_COLOR := Color(0.35, 1.0, 0.45, 0.9)
 const WIREFRAME_INVALID_COLOR := Color(1.0, 0.35, 0.35, 0.9)
@@ -50,6 +51,11 @@ var _wireframe_meshes: Dictionary = {}
 var fragments: CPUParticles3D
 var contact_face := Vector3i.UP
 var work := HarvestAction.new()
+## Sustained player work on a farm plot (tilling or harvesting a crop).
+var farm := FarmWork.new()
+## Short label for the HUD action indicator, cached while the action runs so the
+## interface never rebuilds it per frame.
+var _action_label := ""
 var _bed_target := BedSites.NONE
 var _bed_body: StaticBody3D
 var _bed_remaining := 0.0
@@ -223,8 +229,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				var camera: Camera3D = player.get_camera()
 				var aimed := world.aimed_boat(camera.global_position, -camera.global_basis.z, REACH)
 				if aimed != null and aimed.occupied_by == null:
+					cancel_harvest()
 					_boat_target = aimed
-					_boat_remaining = BED_HARVEST_SECONDS
+					_boat_remaining = BOAT_RECOVER_SECONDS
+					_action_label = "Recovering boat"
 					get_viewport().set_input_as_handled()
 					return
 				var hit := _current_target()
@@ -234,20 +242,30 @@ func _unhandled_input(event: InputEvent) -> void:
 						_bed_target = hit.bed
 						_bed_body = world.beds.entries[_bed_target].body
 						_bed_remaining = BED_HARVEST_SECONDS
+						_action_label = "Removing bed"
 					get_viewport().set_input_as_handled()
 					return
 				if Blocks.is_crop(hit.get("block_id", Blocks.AIR)):
-					var error := FarmActions.perform(world, bag, player.get_camera().global_position, "harvest", hit.position + Vector3i.DOWN)
-					if error == "":
-						player.play_sfx("pickup", 0.7)
-					feedback.emit("Harvested " + Blocks.get_display_name(hit.block_id) + "." if error == "" else error)
+					# Farmed crops need the same sustained interaction as other
+					# gathering. The atomic FarmActions transaction runs once, on
+					# completion, so an interrupted stroke yields nothing.
+					cancel_harvest()
+					var soil: Vector3i = hit.position + Vector3i.DOWN
+					var error := farm.begin(world, bag, player.get_camera().global_position, "harvest", soil, "", bag.selected_slot)
+					if error != "":
+						feedback.emit(error)
+					else:
+						_action_label = "Harvesting " + Blocks.get_display_name(hit.block_id).to_lower()
 					get_viewport().set_input_as_handled()
 					return
 				if not hit.is_empty():
+					cancel_harvest()
 					contact_face = hit.normal
 					var error := work.begin(world, player.survival.inventory, player.get_camera().global_position, hit.position)
 					if error != "":
 						feedback.emit(error)
+					else:
+						_action_label = _harvest_label(hit.position)
 			else:
 				cancel_harvest()
 			get_viewport().set_input_as_handled()
@@ -314,6 +332,17 @@ func _use_active_item() -> void:
 			return
 		var soil: Vector3i = hit.position + Vector3i.DOWN if Blocks.is_crop(block) else hit.position
 		var action := "plant" if crop != "" else ("water" if item == "bucket_water" else "till")
+		if action == "till":
+			# Tilling is a sustained hoe stroke: hold right-click until it finishes.
+			cancel_harvest()
+			error = farm.begin(world, bag, eye, "till", soil, "", bag.selected_slot)
+			if error == "":
+				_action_label = "Tilling soil"
+				player.viewmodel.play_swing("place")
+				player.play_sfx("hoe_till", 0.55)
+			else:
+				feedback.emit(error)
+			return
 		error = FarmActions.perform(world, bag, eye, action, soil, crop, bag.selected_slot)
 		if error == "":
 			cancel_harvest()
@@ -465,11 +494,61 @@ func _swing() -> void:
 func hide_target() -> void:
 	_set_visuals_visible(false)
 
+## Farming cell currently aimed at, or BedSites.NONE when nothing farmable is.
+func _aimed_soil() -> Vector3i:
+	var hit := _current_target()
+	if hit.is_empty() or not hit.has("position"):
+		return BedSites.NONE
+	var block: int = hit.get("block_id", Blocks.AIR)
+	if Blocks.is_crop(block):
+		return hit.position + Vector3i.DOWN
+	if block in [Blocks.GRASS, Blocks.DIRT, Blocks.FARMLAND]:
+		return hit.position
+	return BedSites.NONE
+
+func _harvest_label(cell: Vector3i) -> String:
+	var block := world.get_block(cell)
+	var name := Blocks.get_display_name(block).to_lower()
+	if Items.yields_logs(block):
+		return "Chopping " + name
+	if block in [Blocks.STONE, Blocks.COBBLESTONE]:
+		return "Mining " + name
+	return "Gathering " + name
+
+# ---------------------------------------------------------------------------
+# Progress for the HUD action indicator (read-only)
+# ---------------------------------------------------------------------------
+
+func action_active() -> bool:
+	return work.active or farm.active or _bed_target != BedSites.NONE or _boat_target != null
+
+func action_progress() -> float:
+	if _bed_target != BedSites.NONE:
+		return clampf(1.0 - _bed_remaining / BED_HARVEST_SECONDS, 0.0, 1.0)
+	if _boat_target != null:
+		return clampf(1.0 - _boat_remaining / BOAT_RECOVER_SECONDS, 0.0, 1.0)
+	if work.active:
+		return work.progress()
+	if farm.active:
+		return farm.progress()
+	return 0.0
+
+func action_label() -> String:
+	if _action_label != "":
+		return _action_label
+	if _bed_target != BedSites.NONE:
+		return "Removing bed"
+	if _boat_target != null:
+		return "Recovering boat"
+	return ""
+
 func cancel_harvest() -> void:
 	_bed_target = BedSites.NONE
 	_bed_body = null
 	_boat_target = null
 	work.active = false
+	farm.active = false
+	_action_label = ""
 	if is_instance_valid(_fracture):
 		_fracture.visible = false
 
@@ -504,6 +583,23 @@ func _physics_process(delta: float) -> void:
 			var removed := world.remove_bed(_bed_target)
 			cancel_harvest()
 			feedback.emit("Dropped Bed." if removed else "Collect ground items before harvesting more.")
+		return
+	if farm.active:
+		var button := MOUSE_BUTTON_RIGHT if farm.action == "till" else MOUSE_BUTTON_LEFT
+		if not _is_active() or not Input.is_mouse_button_pressed(button) or _aimed_soil() != farm.soil:
+			cancel_harvest()
+			return
+		var finished_action := farm.action
+		var farmed := farm.advance(world, player.survival.inventory, player.get_camera().global_position, delta)
+		if farmed.status == "running":
+			return
+		farm.active = false
+		if farmed.status == "completed":
+			player.viewmodel.play_swing("place")
+			player.play_sfx("pickup" if finished_action == "harvest" else "hoe_till", 0.6)
+			feedback.emit("Harvested crop." if finished_action == "harvest" else "Soil tilled.")
+		else:
+			feedback.emit(String(farmed.reason))
 		return
 	if not work.active:
 		return
