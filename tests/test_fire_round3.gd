@@ -87,6 +87,12 @@ func _campfire_sources(tf: TestFramework) -> void:
 	torch_bag.ignite_torch(0)
 	tf.equal(world.fire_sources.ignite_placed_torch_from_inventory(torch_cell, torch_bag, 0), "", "a lit torch can safely light a placed torch")
 	tf.equal([torch_bag.count("lit_torch"), world.fire_sources.get_state(torch_cell).burn_remaining], [0, 275.0], "torch flame transfer consumes the carried instance and preserves combined fuel")
+	var torch_visual := world.fire_sources.visual_for(torch_cell) as TorchWorldModel
+	tf.check(torch_visual != null and torch_visual.flame.visible, "a burning placed torch displays its flame")
+	if torch_visual != null:
+		var flame_mesh := torch_visual.flame.mesh as PrismMesh
+		tf.check(torch_visual.flame.position.y - flame_mesh.size.y * 0.5 < 0.575, "the placed torch flame base overlaps the wrapped torch head")
+		tf.check(torch_visual.flame.position.z < 0.5, "the placed torch flame sits toward the torch's facing side")
 	var payload := world.to_save_data(Vector3(8, 11, 8), Vector2.ZERO)
 	tf.equal(FireSources.validate_saved(payload.campfires, 1, 1), "", "campfire state passes structural save validation")
 	tf.equal(FireSources.validate_saved_world(payload, SaveManager.decode_chunks(payload).chunks), "", "campfire support and clearance validate before restore")

@@ -22,7 +22,7 @@ func setup(lit: bool, facing: int) -> void:
 	flame = MeshInstance3D.new()
 	flame.name = "Flame"
 	var shape := PrismMesh.new()
-	shape.size = Vector3(0.11, 0.18, 0.11)
+	shape.size = Vector3(0.15, 0.21, 0.15)
 	flame.mesh = shape
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -31,7 +31,10 @@ func setup(lit: bool, facing: int) -> void:
 	material.emission = Color("#ff7a28")
 	material.emission_energy_multiplier = 1.0
 	flame.material_override = material
-	flame.position = Vector3(0.5, 0.67, 0.5)
+	# Bring the flame base into the wrapped head and slightly toward the
+	# torch's facing side, so the emissive prism reads as attached rather than
+	# floating behind the wood from a low first-person camera angle.
+	flame.position = Vector3(0.5, 0.64, 0.43)
 	flame.visible = lit
 	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(flame)
