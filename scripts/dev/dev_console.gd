@@ -224,6 +224,11 @@ func _register_commands() -> void:
 	registry.register("npcs", "npcs", "List active villagers and their states", 0, 0, _cmd_npcs)
 	registry.register("npc_info", "npc_info ID", "Inspect one villager (e.g. vlg_1)", 1, 1, _cmd_npc_info)
 	registry.register("npc_debug", "npc_debug on|off", "Toggle villager navigation diagnostics", 1, 1, _cmd_npc_debug)
+	registry.register("audio_debug", "audio_debug on|off", "Log SFX keys, callers, source and playback rates", 1, 1, _cmd_audio_debug)
+	registry.register("npc_audio", "npc_audio on|off", "Temporarily toggle villager sounds", 1, 1, _cmd_npc_audio)
+	registry.register("player_steps", "player_steps on|off", "Temporarily toggle player footsteps", 1, 1, _cmd_player_steps)
+	registry.register("sfx_list", "sfx_list", "List registered sound effect keys", 0, 0, _cmd_sfx_list)
+	registry.register("sfx_play", "sfx_play KEY", "Play a registered sound effect", 1, 1, _cmd_sfx_play)
 	registry.register("npc_visit", "npc_visit ID", "Move the player near an existing villager (e.g. vlg_1)", 1, 1, _cmd_npc_visit)
 	registry.register("npc_spawn", "npc_spawn", "Create a new villager near the player. Takes no arguments. Use npc_visit ID to visit an existing villager", 0, 0, _cmd_npc_spawn)
 	registry.register("npc_controller", "npc_controller ID llm|local", "Switch one villager between the deterministic and LLM controllers", 2, 2, _cmd_npc_controller)
@@ -538,6 +543,62 @@ func _cmd_npc_debug(args: PackedStringArray) -> String:
 		return NO_SESSION
 	manager.set_debug(mode == "on")
 	return "Villager navigation debug %s." % mode
+
+func _cmd_audio_debug(args: PackedStringArray) -> String:
+	var mode := String(args[0]).to_lower()
+	if mode not in ["on", "off"]:
+		return "Error: usage: audio_debug on|off"
+	var director := _audio_director()
+	if director == null:
+		return NO_SESSION
+	director.audio_debug_enabled = mode == "on"
+	return "Audio playback logging %s." % mode
+
+func _cmd_npc_audio(args: PackedStringArray) -> String:
+	var value: Variant = _audio_toggle(args)
+	if value == null:
+		return "Error: usage: npc_audio on|off"
+	var director := _audio_director()
+	if director == null:
+		return NO_SESSION
+	director.npc_audio_enabled = bool(value)
+	return "Villager sounds %s." % String(args[0]).to_lower()
+
+func _cmd_player_steps(args: PackedStringArray) -> String:
+	var value: Variant = _audio_toggle(args)
+	if value == null:
+		return "Error: usage: player_steps on|off"
+	var director := _audio_director()
+	if director == null:
+		return NO_SESSION
+	director.player_footsteps_enabled = bool(value)
+	return "Player footsteps %s." % String(args[0]).to_lower()
+
+func _cmd_sfx_list(_args: PackedStringArray) -> String:
+	var keys: Array = AudioLibrary.SFX.keys()
+	keys.sort()
+	return "Sound effects: " + ", ".join(keys)
+
+func _cmd_sfx_play(args: PackedStringArray) -> String:
+	var key := String(args[0])
+	var director := _audio_director()
+	if director == null:
+		return NO_SESSION
+	if not AudioLibrary.SFX.has(key):
+		return "Error: unknown sound effect key. Use sfx_list."
+	return "Played %s." % key if director.play_sfx(key) else "Error: %s could not be played." % key
+
+func _audio_toggle(args: PackedStringArray) -> Variant:
+	var mode := String(args[0]).to_lower()
+	if mode not in ["on", "off"]:
+		return null
+	return mode == "on"
+
+func _audio_director() -> AudioDirector:
+	if main == null or not is_instance_valid(main):
+		return null
+	var director: AudioDirector = main.get("audio")
+	return director if is_instance_valid(director) else null
 
 func _cmd_npc_visit(args: PackedStringArray) -> String:
 	if _manager() == null or _player() == null:

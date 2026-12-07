@@ -771,9 +771,11 @@ func spawn_drop(cell: Vector3i, id: String, count := 1) -> void:
 	node.scale = Vector3.ONE * 0.1
 	node.create_tween().tween_property(node, "scale", Vector3.ONE, 0.15)
 
-func collect_near(feet: Vector3, bag: Inventory) -> void:
+## Picks up reachable ground piles. Returns the number of units collected so
+## callers can play a single pickup sound per successful collection.
+func collect_near(feet: Vector3, bag: Inventory) -> int:
 	if drops.is_empty():
-		return
+		return 0
 	var started_us := Time.get_ticks_usec()
 	var stacks := 0
 	var units := 0
@@ -794,6 +796,7 @@ func collect_near(feet: Vector3, bag: Inventory) -> void:
 						units += amount
 	if stacks > 0:
 		edit_profiler.record_pickup(Time.get_ticks_usec() - started_us, stacks, units)
+	return units
 
 func _take_drop(cell: Vector3i, remaining: int) -> bool:
 	var node: Node3D = drops[cell]

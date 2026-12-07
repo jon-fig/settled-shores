@@ -5,6 +5,9 @@ extends RefCounted
 
 signal started(task: Dictionary)
 signal finished(result: Dictionary)
+## Presentation event raised at the moments a villager visibly works. The
+## session audio director is the only consumer; task state is untouched.
+signal work_sound(key: String, position: Vector3, gain: float)
 
 const RESOURCES := {"wood": Blocks.WOOD, "stone": Blocks.STONE, "food": Blocks.BERRY_BUSH,
 	"wheat_seed": Blocks.TALL_GRASS, "carrot": Blocks.WILD_CARROT,
@@ -156,6 +159,17 @@ func cancel(npc: Villager) -> Dictionary:
 	suspended = {}
 	_social_suspended = false
 	return _finish(npc, "cancelled", "Cancelled by request.")
+
+func _emit_work_sound(key: String, npc: Villager, gain := 0.7) -> void:
+	work_sound.emit(key, npc.get_world_position(), gain)
+
+## Farming strokes map onto the same small effect vocabulary as player work:
+## a soil/water thud, or a produce pickup tick.
+static func farming_work_sound(action: String) -> String:
+	match action:
+		"harvest", "plant":
+			return "pickup"
+	return "impact"
 
 func _reset_execution() -> void:
 	farming.release()
@@ -310,9 +324,14 @@ func tick(npc: Villager, delta: float) -> void:
 				_retry(npc, "Route blocked.")
 				return
 		"till", "plant", "water", "harvest":
+			var was_working := farming.working
 			var outcome: Variant = farming.tick(npc, request, delta)
+			if not was_working and farming.working:
+				_emit_work_sound("swing", npc, 0.5)
 			if outcome == null:
 				return
+			if String(outcome) == "":
+				_emit_work_sound(farming_work_sound(request.action), npc, 0.65)
 			error = String(outcome)
 		"fill_bucket":
 			if bag.count("bucket_empty") > 0:
@@ -321,6 +340,8 @@ func tick(npc: Villager, delta: float) -> void:
 			error = "An empty bucket is required."
 		"craft":
 			error = Recipes.craft(bag, request.recipe, int(request.get("quantity", 1)), Recipes.Access.NPC_FIELD)
+			if error == "":
+				_emit_work_sound("impact", npc, 0.5)
 		"rest":
 			var outcome := rest.tick(npc, delta)
 			if outcome.is_empty():
@@ -333,11 +354,15 @@ func tick(npc: Villager, delta: float) -> void:
 				_work_at_resource(npc, Blocks.BUSH, delta)
 				return
 			error = npc.survival.recover("eat")
+			if error == "":
+				_emit_work_sound("eat", npc, 0.75)
 		"drink":
 			if bag.count("water") == 0 and bag.count("empty_flask") > 0:
 				_work_at_resource(npc, Blocks.SPRING, delta)
 				return
 			error = npc.survival.recover("drink")
+			if error == "":
+				_emit_work_sound("drink", npc, 0.75)
 		"gather":
 			_work_at_resource(npc, RESOURCES[request.resource], delta)
 			return
@@ -399,17 +424,22 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 		if block == Blocks.SPRING:
 			if current.request.action == "fill_bucket":
 				var fill_error := WaterActions.fill_bucket(npc.world, bag, eye, _target)
+				if fill_error == "":
+					_emit_work_sound("pickup", npc, 0.65)
 				_finish(npc, "completed" if fill_error == "" else "failed", fill_error)
 				return
 			var error := HarvestAction.refill(npc.world, bag, eye)
 			if error == "":
 				error = npc.survival.recover("drink")
+			if error == "":
+				_emit_work_sound("drink", npc, 0.75)
 			_finish(npc, "completed" if error == "" else "failed", error)
 			return
 		var error := _work.begin(npc.world, bag, eye, _target, true)
 		if error != "":
 			_retry(npc, error)
 			return
+		_emit_work_sound("swing", npc, 0.55)
 		_phase = "working"
 	var result := _work.advance(npc.world, bag, eye, delta)
 	if result.status == "failed":
@@ -419,8 +449,11 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 			_retry(npc, result.reason)
 	elif result.status == "completed":
 		current.collected += result.collected
+		_emit_work_sound("impact", npc, 0.65)
 		if current.request.action == "eat":
 			var error := npc.survival.recover("eat")
+			if error == "":
+				_emit_work_sound("eat", npc, 0.75)
 			_finish(npc, "completed" if error == "" else "failed", error)
 		elif current.collected >= int(current.request.get("quantity", 1)):
 			_finish(npc, "completed")
