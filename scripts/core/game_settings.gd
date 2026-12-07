@@ -23,6 +23,12 @@ const DEFAULT_VEGETATION_QUALITY := "auto"
 ## changes generated terrain. See [DrawDistance] for the presets.
 const DEFAULT_DRAW_DISTANCE := DrawDistance.DEFAULT_KEY
 
+## Independent audio categories. Values are linear gains in [0, 1]; the master
+## bus scales every category, so a category at full volume still respects the
+## master setting. Defaults are the standard mix for the game.
+const AUDIO_KEYS := ["master", "music", "ambience", "sfx"]
+const AUDIO_DEFAULTS := {"master": 0.65, "music": 0.30, "ambience": 0.30, "sfx": 0.35}
+
 var preference_path: String
 var legacy_display_path: String
 var display_mode := "windowed"
@@ -35,6 +41,7 @@ var graphics_preset := DEFAULT_GRAPHICS
 var texture_quality := DEFAULT_TEXTURE_QUALITY
 var vegetation_quality := DEFAULT_VEGETATION_QUALITY
 var draw_distance := DEFAULT_DRAW_DISTANCE
+var audio := AUDIO_DEFAULTS.duplicate()
 const EFFECTS := {"ao": "Voxel AO (rebuilds terrain)", "fog": "Distance fog", "clouds": "Moving clouds", "wind": "Vegetation sway", "water": "Water animation"}
 var effects := EFFECTS.duplicate()
 var shadows_enabled := true
@@ -51,6 +58,7 @@ var ai_session_token_budget := 0
 func _init(path := PATH, legacy_path := LEGACY_DISPLAY_PATH) -> void:
 	for key: String in EFFECTS:
 		effects[key] = true
+	audio = AUDIO_DEFAULTS.duplicate()
 	preference_path = path
 	legacy_display_path = legacy_path
 
@@ -67,6 +75,7 @@ func load_settings() -> String:
 	texture_quality = DEFAULT_TEXTURE_QUALITY
 	vegetation_quality = DEFAULT_VEGETATION_QUALITY
 	draw_distance = DEFAULT_DRAW_DISTANCE
+	audio = AUDIO_DEFAULTS.duplicate()
 	shadows_enabled = true
 	for key: String in EFFECTS:
 		effects[key] = true
@@ -121,6 +130,10 @@ func load_settings() -> String:
 		var veg_quality: Variant = config.get_value(SECTION, "vegetation_quality", vegetation_quality)
 		if veg_quality is String and VEGETATION_QUALITIES.has(veg_quality):
 			vegetation_quality = String(veg_quality)
+		for audio_key: String in AUDIO_KEYS:
+			var stored: Variant = config.get_value(SECTION, "audio_" + audio_key, audio[audio_key])
+			if (stored is float or stored is int) and is_finite(float(stored)) and float(stored) >= 0.0 and float(stored) <= 1.0:
+				audio[audio_key] = float(stored)
 		var ai_provider_value: Variant = config.get_value(SECTION, "ai_provider", ai_provider)
 		if ai_provider_value is String and LlmConfig.is_provider(ai_provider_value):
 			ai_provider = String(ai_provider_value)
@@ -167,6 +180,8 @@ func save_settings() -> String:
 	config.set_value(SECTION, "vegetation_quality", vegetation_quality)
 	config.set_value(SECTION, "draw_distance", draw_distance)
 	config.set_value(SECTION, "shadows_enabled", shadows_enabled)
+	for audio_key: String in AUDIO_KEYS:
+		config.set_value(SECTION, "audio_" + audio_key, float(audio[audio_key]))
 	config.set_value(SECTION, "ai_provider", ai_provider)
 	config.set_value(SECTION, "ai_model", ai_model)
 	config.set_value(SECTION, "ai_enabled", ai_enabled)
@@ -247,6 +262,18 @@ func set_draw_distance(key: String) -> String:
 	draw_distance = key
 	return save_settings()
 
+## Updates one audio category (master, music, ambience or sfx) and persists it.
+func set_audio_volume(key: String, value: float) -> String:
+	if not AUDIO_KEYS.has(key):
+		return "Unknown audio category."
+	if not is_finite(value) or value < 0.0 or value > 1.0:
+		return "Audio volume must be between 0 and 100 percent."
+	audio[key] = value
+	return save_settings()
+
+func audio_volume(key: String) -> float:
+	return float(audio.get(key, 0.0))
+
 func set_ai_provider(value: String) -> String:
 	if not LlmConfig.is_provider(value):
 		return "Unknown AI provider."
@@ -303,6 +330,7 @@ func as_dictionary() -> Dictionary:
 		"vegetation_quality": vegetation_quality,
 		"draw_distance": draw_distance,
 		"shadows_enabled": shadows_enabled,
+		"audio": audio.duplicate(),
 		"effects": effects.duplicate(),
 		"debug_overlay_visible": debug_overlay_visible,
 		"ai_provider": ai_provider,

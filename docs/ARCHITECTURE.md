@@ -17,6 +17,7 @@ Authoritative voxel data drives rendering, collision, navigation, harvesting and
 | Villager manager, executor, navigation and routines | `scripts/npc/` |
 | Optional LLM providers, observations, decisions and scheduling | `scripts/llm/` |
 | Speech, perception, conversations and bubble presentation | `scripts/social/` |
+| Audio buses, music schedule, ambience and gameplay effects | `scripts/audio/` |
 | HUD, inventory, dialogue and menu | `scripts/ui/` |
 | Developer console, structured dev API, manual NPC control and localhost bridge | `scripts/dev/` |
 | Reusable third-person follow camera | `scripts/camera/third_person_camera.gd` |
@@ -67,6 +68,26 @@ Current save format 4 stores the player's ordered slots and selected hotbar inde
 Groq and NVIDIA NIM share the request, response, error and redaction implementation. Only the endpoint and credential variable differ. A deterministic mock provider covers automated tests and never uses HTTP. Credentials come from `GROQ_API_KEY` or `NVIDIA_API_KEY`, with an optional per-user `user://llm.cfg`; they are never written to settings, saves, inspector history or console output.
 
 `LlmScheduler` enforces one in-flight request globally, request/token-per-minute budgets, an optional session budget, request timeouts and bounded retries. `LlmObservationBuilder` exposes only the actor's own inventory, nearby villagers, surface resources in a small radius, perceived speech and bounded memory. Controller generations, actor registration and world identity reject stale responses after switching, removal, reload or regeneration. Disabled AI, missing credentials, timeouts, malformed output and provider errors fall back to deterministic behavior. See the [LLM integration guide](LLM_INTEGRATION.md).
+
+## Audio
+
+`AudioDirector` is one session-level node created by `Main`. It owns the `Music`,
+`Ambience` and `SFX` buses (all routed into `Master`), a single music player, the
+`MusicScheduler` timing state machine, a bounded pool of eight player effect
+voices and a separate three-voice actor pool.
+`MusicScheduler` plays one theme at a time: randomized 60–180 second silences,
+8-second fades and complete compositions. Day/night changes, derived from the
+same solar elevation as the sky, only choose the next theme; they never
+interrupt the current track. `AmbienceController` layers wind, water proximity,
+intermittent daytime birdsong and a night bed independently of music. Footsteps
+read the block under the player and follow movement cadence; harvesting,
+collection and consumption call `Player.play_sfx()`, which is null-safe outside
+a session. Villager footsteps and task work sounds reach the same director
+through `bind_npcs()` and the `VillagerTasks.work_sound` signal. They are
+distance-attenuated, cannot take a player voice, and remain presentation-only.
+Teardown detaches the director before the world is freed, so no track or loop
+survives a load. Volumes persist in `user://settings.cfg` and apply live
+from Pause → Settings. See [audio](AUDIO.md) for behaviour and asset provenance.
 
 ## Boundaries and debugging
 

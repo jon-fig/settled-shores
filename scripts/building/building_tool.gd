@@ -217,6 +217,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed and not player.resting_on_ground:
 				_swing()
+				player.play_sfx("swing", 0.5, 0.12)
 				# Boats follow the bed recovery convention: hold left click on a
 				# boat within reach to recover it as a ground item.
 				var camera: Camera3D = player.get_camera()
@@ -237,6 +238,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					return
 				if Blocks.is_crop(hit.get("block_id", Blocks.AIR)):
 					var error := FarmActions.perform(world, bag, player.get_camera().global_position, "harvest", hit.position + Vector3i.DOWN)
+					if error == "":
+						player.play_sfx("pickup", 0.7)
 					feedback.emit("Harvested " + Blocks.get_display_name(hit.block_id) + "." if error == "" else error)
 					get_viewport().set_input_as_handled()
 					return
@@ -318,6 +321,10 @@ func _use_active_item() -> void:
 				player.viewmodel.play_bucket_change(bag.active_item())
 			else:
 				player.viewmodel.play_swing("place")
+			if action == "till":
+				player.play_sfx("hoe_till", 0.55)
+			elif action == "plant":
+				player.play_sfx("seed_plant", 0.55)
 		feedback.emit(error if error != "" else {"till": "Soil tilled.", "water": "Soil watered.", "plant": "Crop planted."}[action])
 		return
 	if item == "bucket_empty":
@@ -370,7 +377,10 @@ func _use_active_item() -> void:
 			return
 	if error == "":
 		cancel_harvest()
-		player.viewmodel.play_consumption(item, bag.selected_slot, {"food": "eat", "drink": "drink"}.get(category, "use"))
+		var consumption_key: String = String({"food": "eat", "drink": "drink"}.get(category, ""))
+		player.viewmodel.play_consumption(item, bag.selected_slot, consumption_key if consumption_key != "" else "use")
+		if consumption_key != "":
+			player.play_sfx(consumption_key, 0.8)
 	feedback.emit(error if error != "" else message)
 
 func _place_bed(bag: Inventory) -> void:
@@ -445,6 +455,7 @@ func _place_block() -> void:
 		return
 	cancel_harvest()
 	player.viewmodel.play_swing("place")
+	player.play_sfx("block_place", 0.65)
 
 ## Triggers the first-person arm animation (visual only) when the player has one.
 func _swing() -> void:
@@ -481,7 +492,8 @@ func _physics_process(delta: float) -> void:
 		pickup_delay -= delta
 		if pickup_delay <= 0:
 			pickup_delay = 0.15
-			world.collect_near(player.global_position, player.survival.inventory)
+			if world.collect_near(player.global_position, player.survival.inventory) > 0:
+				player.play_sfx("pickup", 0.85)
 	if _bed_target != BedSites.NONE:
 		var camera: Camera3D = player.get_camera()
 		if not _is_active() or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or world.beds.entries.get(_bed_target, {}).get("body") != _bed_body or world.aimed_bed(camera.global_position, -camera.global_basis.z, HarvestAction.REACH) != _bed_target:
@@ -511,6 +523,8 @@ func _physics_process(delta: float) -> void:
 		feedback.emit(result.reason)
 
 func _burst(count: int) -> void:
+	if is_instance_valid(player):
+		player.play_sfx("impact", 0.5 if count < 5 else 0.7, 0.14)
 	if not is_instance_valid(fragments):
 		fragments = CPUParticles3D.new()
 		fragments.emitting = false

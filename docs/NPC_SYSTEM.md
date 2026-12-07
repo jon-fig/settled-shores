@@ -118,6 +118,18 @@ Needs latch below 35 and release at 65. A reserve at 12 or below can interrupt o
 
 `VillagerModel` blends the existing rigid body into an oriented lying pose anchored to the reserved bed. The anchor stays at the mattress height for the whole blend — the idle-frame animation does not rewrite the model's origin while the pose is active, so a sleeper cannot sink into the floor or ride above the quilt. The pose is aligned with the pillow end, lies along the mattress for every cardinal bed orientation, and blends back to standing on waking, interruption or bed removal. Only villagers genuinely in `sleeping` phase in a reserved bed display the small camera-facing `Zzz` label. The label pulses gently and hides immediately on waking; grounded rest never shows it. The presentation is a single lightweight label per actor, not a new animation loop.
 
+## Audio presentation
+
+Villagers are audible through the same session audio boundary as the player.
+`AudioDirector.bind_npcs()` follows `NpcManager` spawns and removals; walking
+uses the surface-specific footstep keys and cadence rule, while
+`VillagerTasks.work_sound` reports swings, impacts, farming strokes, crafting
+and successful eating or drinking. Actor effects use a separate three-voice
+pool, fade from full volume within 4 m to silence at 8 m, and never steal one
+of the player's effect voices. A paused or fast-forwarded world emits none, and
+a missing director, manager or asset leaves villagers silent. Audio is
+presentation only: no task, path, transaction or save depends on it.
+
 ## Social events and speech
 
 `WorldEventBus` stores a bounded stream of schema-validated events with actor IDs, simulation timestamps, priority and serializable metadata. `NpcManager.speak()` validates speaker, optional target, text and cooldown. The player, deterministic villagers and a future controller all publish through the same `SocialPipeline`; player speech uses the reserved `player` actor ID and the same speech event type. Nearby villagers hear within eight blocks. Directed speech identifies its target and other nearby listeners can overhear. Each actor has a bounded, expiring perception inbox. `ConversationLedger` records short-lived directed exchanges. `AttentionPolicy` classifies observations, but receiving speech does not autonomously change a task. An explicit social action can continue, respond, suspend or resume through the task executor. Dialogue lines are scripted.

@@ -333,8 +333,12 @@ func _use_selected() -> void:
 	match Items.DEFINITIONS.get(id, {}).get("category", ""):
 		"food":
 			error = player.survival.recover("eat", _selected_slot)
+			if error == "":
+				player.play_sfx("eat", 0.8)
 		"drink":
 			error = player.survival.recover("drink", _selected_slot)
+			if error == "":
+				player.play_sfx("drink", 0.8)
 		"container":
 			error = HarvestAction.refill(world, _bag, player.camera.global_position, _selected_slot)
 		_:

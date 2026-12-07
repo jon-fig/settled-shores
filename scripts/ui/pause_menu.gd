@@ -24,6 +24,8 @@ var _vsync: CheckButton
 var _fps: SpinBox
 var _hud: CheckButton
 var _debug: CheckButton
+var _audio_sliders := {}
+var _audio_labels := {}
 
 var _ai_scroll: ScrollContainer
 var _ai_page: VBoxContainer
@@ -139,6 +141,8 @@ func _ready() -> void:
 		preference_changed.emit("fps_limit", int(value)))
 	_hud = _toggle(_preferences, "Show HUD", "hud_visible")
 	_debug = _toggle(_preferences, "Show debug overlay", "debug_overlay_visible")
+	for audio_key: String in GameSettings.AUDIO_KEYS:
+		_audio_row(_preferences, audio_key.capitalize() + " volume", audio_key)
 	_button(_preferences, "Back", _show_actions)
 
 	_build_ai_page(column)
@@ -227,6 +231,10 @@ func open(settings: GameSettings, ai := {}) -> void:
 	_fps.set_value_no_signal(settings.fps_limit)
 	_hud.set_pressed_no_signal(settings.hud_visible)
 	_debug.set_pressed_no_signal(settings.debug_overlay_visible)
+	for audio_key: String in _audio_sliders:
+		var level: float = settings.audio_volume(audio_key)
+		_audio_sliders[audio_key].set_value_no_signal(level)
+		_audio_labels[audio_key].text = "%d%%" % roundi(level * 100.0)
 	_populate_ai(ai, settings)
 	show_status("")
 	show()
@@ -332,6 +340,31 @@ func _ai_spin(caption: String, minimum: float, maximum: float, step: float, key:
 
 func _on_ai_budget_changed(value: float, key: String) -> void:
 	ai_setting_changed.emit(key, int(value))
+
+## Independent volume row: the value label makes zero (mute) unambiguous.
+func _audio_row(parent: Control, caption: String, key: String) -> void:
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	var label := Label.new()
+	label.text = caption
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(label)
+	var value_label := Label.new()
+	value_label.custom_minimum_size.x = 42
+	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	value_label.add_theme_color_override("font_color", HudTheme.MUTED)
+	row.add_child(value_label)
+	var slider := HSlider.new()
+	slider.min_value = 0.0
+	slider.max_value = 1.0
+	slider.step = 0.05
+	slider.custom_minimum_size.x = 150
+	slider.value_changed.connect(func(value: float) -> void:
+		value_label.text = "%d%%" % roundi(value * 100.0)
+		preference_changed.emit("audio_" + key, value))
+	row.add_child(slider)
+	_audio_sliders[key] = slider
+	_audio_labels[key] = value_label
 
 func _row(parent: Control, caption: String, control: Control) -> void:
 	var row := HBoxContainer.new()

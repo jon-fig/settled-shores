@@ -26,6 +26,8 @@ const BODY_SAFETY_MARGIN := 0.05
 
 var world: VoxelWorld = null
 var hud: Hud = null
+## Session audio, assigned by Main. Null in isolated tests and headless runs.
+var audio: AudioDirector = null
 var controls_active := false
 ## Destination preparation holds movement until its collision is installed.
 var collision_preparing := false
@@ -121,6 +123,11 @@ func set_mouse_captured(captured: bool) -> void:
 
 func is_controlling() -> bool:
 	return controls_active and mouse_captured
+
+## Plays a gameplay effect through the session audio director when present.
+func play_sfx(key: String, gain := 1.0, pitch_variance := 0.08) -> void:
+	if audio != null and is_instance_valid(audio):
+		audio.play_sfx(key, gain, pitch_variance)
 
 func set_flying(enabled: bool) -> String:
 	if flying == enabled:
@@ -236,7 +243,11 @@ func _physics_process(delta: float) -> void:
 		# Standing aboard keeps ordinary walking so the deck body supports the
 		# capsule; only the seated state takes over movement.
 	if world != null:
+		var was_swimming := swimming
 		swimming = world.contains_water(global_position + Vector3.UP * (0.65 if swimming else 0.85))
+		if swimming != was_swimming:
+			if audio != null and is_instance_valid(audio):
+				audio.play_water_transition("water_enter" if swimming else "water_exit", 0.42, 0.10)
 		head_submerged = world.contains_water(camera.global_position)
 		_water_tint.visible = head_submerged
 	if not is_controlling():
