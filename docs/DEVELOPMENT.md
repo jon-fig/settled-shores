@@ -298,3 +298,27 @@ godot --headless --path . --script res://tests/run_round6_tests.gd
 
 Developer console: `chunks` reports total, rendered and collision chunk counts,
 and `draw_distance [low|medium|high|very_high]` changes the distance live.
+
+## Survival balance and timed actions
+
+All survival pacing lives in `scripts/survival/survival_balance.gd`: harvest
+durations and tool effectiveness, crafting durations, farm strokes and the
+nutrition table with each item's gradual restoration period. Change a value
+there rather than in the player, villager or interface code.
+
+`scripts/survival/timed_action.gd` is the shared timing core. New sustained
+interactions should extend it (or wrap it) and perform their atomic transaction
+only when `advance_timed()` returns `completed`, after revalidating the target.
+Player actions run from `BuildingTool._physics_process`; villager actions run from
+`VillagerTasks.tick`. Never add a second real-time timer for the same action.
+
+Focused checks for this layer:
+
+```text
+godot --headless --path . --script res://tests/run_tests.gd
+```
+
+The relevant suites are `tests/test_survival.gd` and
+`tests/test_survival_actions.gd`; the scene-level pacing is covered by
+`tests/survival_smoke.gd`, `tests/hud_smoke.gd`, `tests/farm_smoke.gd` and
+`tests/bed_smoke.gd`.

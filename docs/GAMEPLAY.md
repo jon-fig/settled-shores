@@ -36,13 +36,42 @@ Controls use physical key codes registered in `scripts/core/input_actions.gd`. T
 
 ## Survival and gathering
 
-The HUD shows satiety, hydration and energy from 0 to 100. Their baseline hourly costs are 1.6, 2.4 and 1.8 points in simulated time. Movement adds 0.45 energy per simulated hour and active harvesting adds 1.2 in place of that movement surcharge. Sprinting requires all three reserves above 12. Berries restore 45 satiety. A full water flask restores 55 hydration and leaves an empty flask, which can be refilled beside a reachable spring or pond. Standing still on firm ground restores 6 energy per simulated hour through the inventory **Rest** action; movement interrupts it. Proper bed sleep recovers 12 energy per simulated hour.
+The HUD shows satiety, hydration and energy from 0 to 100. Their baseline hourly costs are 1.6, 2.4 and 1.8 points in simulated time. Movement adds 0.45 energy per simulated hour and active harvesting adds 1.2 in place of that movement surcharge. Sprinting requires all three reserves above 12. Standing still on firm ground restores 6 energy per simulated hour through the inventory **Rest** action; movement interrupts it. Proper bed sleep recovers 12 energy per simulated hour.
 
-Hold left click on a visible block to work until it breaks. Punch trunks for logs. Gather a loose stone cluster with bare hands to collect three stone. Mining solid stone requires an equipped pickaxe. A faster matching tool reduces the work time. Player harvests leave collectible ground items. Walking near a pile transfers as much as fits in the bag, and remaining piles persist through saves. Built and natural resources follow different recovery and NPC gathering rules.
+Food and water restore their meters **gradually** over a few seconds. Eating and drinking keep their existing interaction, animation and sound; the points then drip in while the reserve keeps working normally. Until they arrive the meter draws a subtle secondary segment, and saving preserves the pending amount.
+
+| Food | Satiety | Hydration | Delivery |
+| --- | ---: | ---: | ---: |
+| Wild berries | 4 | 3 | 5 s |
+| Carrot | 8 | 3 | 6 s |
+| Tomato | 6 | 7 | 6 s |
+| Potato | 12 | 1 | 7 s |
+| Coconut | 15 | 20 | 8 s |
+| Wheat | 3 | 0 | 5 s |
+| Full water flask | 0 | 30 | 4 s |
+
+A full flask leaves its empty container and refills beside a reachable spring or pond. Restoration never passes 100: an item eaten at a nearly full meter restores only the headroom that is left. Wheat, potatoes, tomatoes and carrots remain plantable exactly as before.
+
+Gathering and terrain work are sustained interactions. Hold left click until the action completes; releasing it, aiming at something else, walking out of reach, swapping the selected tool or opening a menu cancels the work with no reward. A compact bar below the crosshair shows the current action and its completion, and the block fracture effect keeps its existing stages.
+
+| Action | Bare hands | Matching tool |
+| --- | ---: | ---: |
+| Berry gathering | 0.6 s | — |
+| Harvesting a farmed crop | 0.8 s | — |
+| Loose stick collection (reeds) | 0.5 s | — |
+| Loose stone deposit | 0.7 s | — |
+| Sand removal | 1.5 s | — |
+| Dirt or grass removal | 2.0 s | — |
+| Tree chopping | 10 s | Axe: 3.5 s |
+| Stone mining | No yield | Pickaxe: 4 s |
+| Cobblestone mining | No yield | Pickaxe: 3 s |
+| Soil tilling | — | Hoe: 1.2 s |
+
+Solid stone and cobblestone still refuse to yield anything without a pickaxe, so the opening progression is unchanged: reeds provide sticks and loose stone deposits provide stone by hand, and a hand-chopped trunk still provides the first log. Player harvests leave collectible ground items. Walking near a pile transfers as much as fits in the bag, and remaining piles persist through saves. Built and natural resources follow different recovery and NPC gathering rules. A completed action and a destroyed target cannot award the same resource twice.
 
 ## Inventory and crafting
 
-The player bag has 24 real slots. Slots 0–7 form the hotbar. The inventory supports picking up, merging, swapping, splitting and transferring stacks with mouse or keyboard. Shift-click moves between the hotbar and backpack. Direct recipe crafting shows ingredients, missing quantities and batch output, and commits an atomic inventory exchange. The plank recipe yields four from one log, and sticks yield four from two planks. Stone axes and pickaxes each cost three stone and two sticks. A stone hoe costs two stone and two sticks. An empty bucket costs three planks; a wooden boat costs five planks. Harvesting tall grass and flowers supplies the first seeds and plantable food; see [Agriculture](AGRICULTURE.md). Villagers gather logs, craft planks and sticks, and collect exposed stone clusters to make their first pickaxe. Generation version 4 adds these clusters to new worlds. Depletion is saved as a block edit. Legacy crafting tables remain loadable but do not unlock recipes.
+The player bag has 24 real slots. Slots 0–7 form the hotbar. The inventory supports picking up, merging, swapping, splitting and transferring stacks with mouse or keyboard. Shift-click moves between the hotbar and backpack. Direct recipe crafting shows ingredients, missing quantities and batch output, and commits an atomic inventory exchange. Crafting is sustained as well: **Craft** runs a timer with its own progress meter inside the panel, about a second for simple recipes and 2.5–5 seconds for tools and equipment. Leaving the panel or losing the ingredients cancels the craft without spending anything, and every ingredient is debited only when the timer completes. The plank recipe yields four from one log, and sticks yield four from two planks. Stone axes and pickaxes each cost three stone and two sticks. A stone hoe costs two stone and two sticks. An empty bucket costs three planks; a wooden boat costs five planks. Harvesting tall grass and flowers supplies the first seeds and plantable food; see [Agriculture](AGRICULTURE.md). Villagers gather logs, craft planks and sticks, and collect exposed stone clusters to make their first pickaxe. Generation version 4 adds these clusters to new worlds. Depletion is saved as a block edit. Legacy crafting tables remain loadable but do not unlock recipes.
 
 Craft a **Bed** from four planks and two sticks. Select it in the hotbar and right-click a solid floor. Both cells of the bed need support, clear headroom and room around actors. Aim at a nearby bed and press **E** to sleep. The screen darkens and energy recovers over simulated world time at about 12 points per in-game hour, so substantial recovery takes 5–8 hours. Changing simulation speed changes real sleeping time consistently. The player wakes automatically at full energy or immediately with **E** or **Esc**; removing the bed also wakes them safely. Hold left click to remove the bed, then collect its single pickup. A villager may already have reserved a shared bed.
 
