@@ -36,6 +36,12 @@ const DEFINITIONS := {
 	# A placeable processing station, not a voxel block: the world registry owns
 	# its cell, contents and orientation.
 	"furnace": {"name": "Stone furnace", "category": "station", "stack": 4},
+	"campfire": {"name": "Campfire", "category": "station", "stack": 4},
+	"spent_campfire": {"name": "Spent campfire", "category": "station", "stack": 4},
+	"torch": {"name": "Unlit torch", "category": "torch", "stack": 32},
+	"lit_torch": {"name": "Lit torch", "category": "torch", "stack": 1},
+	"used_torch": {"name": "Extinguished torch", "category": "torch", "stack": 1},
+	"spent_torch": {"name": "Spent torch", "category": "torch", "stack": 1},
 	"carrot": {"name": "Carrot", "category": "food", "stack": 16},
 	"potato": {"name": "Potato", "category": "food", "stack": 16},
 	"tomato_seed": {"name": "Tomato seeds", "category": "seed", "stack": 32},

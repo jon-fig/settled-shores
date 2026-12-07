@@ -33,6 +33,8 @@ const STATION_REMOVE_SECONDS := 1.0
 const CRAFT_SECONDS := {
 	"cobblestone": 1.0,
 	"furnace": 5.0,
+	"campfire": 5.0,
+	"torch": 2.0,
 	"plank": 1.2,
 	"stick": 1.0,
 	"bucket_empty": 2.5,

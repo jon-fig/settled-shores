@@ -50,6 +50,8 @@ var beds := BedSites.new()
 ## Placed processing stations (furnaces). Data is authoritative here; visuals
 ## follow chunk residency and never hold simulation state.
 var stations := ProcessingStations.new()
+## Authoritative campfire state remains alive when streamed visuals are culled.
+var fire_sources := FireSources.new()
 ## Placed player boats. Boats move, so they are a small list rather than cells.
 var boats: Array[Boat] = []
 var _next_boat_id := 1
@@ -739,7 +741,7 @@ const PickupArt := preload("res://scripts/player/tool_model.gd")
 func drop_landing(cell: Vector3i, item: String) -> Vector3i:
 	while cell.y > 0 and get_block(cell + Vector3i.DOWN) == Blocks.AIR:
 		var below := cell + Vector3i.DOWN
-		if beds.footprint.has(below):
+		if beds.footprint.has(below) or stations.footprint.has(below) or fire_sources.footprint.has(below):
 			break
 		if drops.has(below):
 			var pile: Node = drops[below]
@@ -774,6 +776,38 @@ func spawn_drop(cell: Vector3i, id: String, count := 1) -> void:
 	node.scale = Vector3.ONE * 0.1
 	node.create_tween().tween_property(node, "scale", Vector3.ONE, 0.15)
 
+func spawn_torch_drop(cell: Vector3i, id: String, remaining: float) -> bool:
+	if id not in ["lit_torch", "used_torch", "spent_torch"] or not is_finite(remaining):
+		return false
+	var landing := FireSources.NO_CELL
+	for step in range(0, 12):
+		var probe := cell + Vector3i.UP * step
+		if not is_inside(probe):
+			break
+		if not drops.has(probe):
+			landing = probe
+			break
+		landing = FireSources.NO_CELL
+	if landing == FireSources.NO_CELL or (not drops.has(landing) and drops.size() >= DROP_LIMIT):
+		return false
+	spawn_drop(landing, id, 1)
+	var node: Node = drops[landing]
+	node.set_meta("burn_remaining", remaining)
+	return true
+
+func spawn_fire_drop(cell: Vector3i, id: String) -> bool:
+	for step in range(0, 12):
+		var landing := cell + Vector3i.UP * step
+		if not is_inside(landing):
+			break
+		if drops.has(landing):
+			continue
+		if drops.size() >= DROP_LIMIT:
+			return false
+		spawn_drop(landing, id)
+		return true
+	return false
+
 ## Picks up reachable ground piles. Returns the number of units collected so
 ## callers can play a single pickup sound per successful collection.
 func collect_near(feet: Vector3, bag: Inventory) -> int:
@@ -792,6 +826,12 @@ func collect_near(feet: Vector3, bag: Inventory) -> int:
 					continue
 				var id: String = node.get_meta("item")
 				var count := int(node.get_meta("count"))
+				if node.has_meta("burn_remaining") and id in ["lit_torch", "used_torch"]:
+					var remaining := float(node.get_meta("burn_remaining"))
+					if bag.add_torch_instance("used_torch" if id == "lit_torch" else id, remaining, _take_drop.bind(cell, count - 1)) == "":
+						stacks += 1
+						units += 1
+					continue
 				var amount := mini(count, bag.space_for(id))
 				if amount > 0:
 					if bag.exchange_with_edit({}, {id: amount}, _take_drop.bind(cell, count - amount)) == "":
@@ -830,6 +870,7 @@ func clear() -> void:
 	_clear_boats()
 	beds.clear()
 	stations.clear()
+	fire_sources.clear()
 	for node: Node in drops.values():
 		_destroy_node(node)
 	drops.clear()
@@ -1004,7 +1045,8 @@ func fell_tree(cell: Vector3i) -> bool:
 
 func place_bed(cell: Vector3i, facing: int) -> bool:
 	for part: Vector3i in [cell, cell + BedSites.DIRECTIONS[posmod(facing, 4)]]:
-		if stations.footprint.has(part):
+		if (stations.footprint.has(part) or stations.footprint.has(part + Vector3i.UP)
+			or fire_sources.footprint.has(part) or fire_sources.footprint.has(part + Vector3i.UP) or fire_sources.footprint.has(part + Vector3i.DOWN)):
 			return false
 	if not beds.place(self, cell, facing):
 		return false
@@ -1032,6 +1074,29 @@ func aimed_station(origin: Vector3, direction: Vector3, reach: float) -> Vector3
 	if stations.entries.is_empty():
 		return ProcessingStations.NO_CELL
 	return raycast_blocks(origin, direction, reach, false, true).get("station", ProcessingStations.NO_CELL)
+
+func aimed_campfire(origin: Vector3, direction: Vector3, reach: float) -> Vector3i:
+	if fire_sources.entries.is_empty():
+		return FireSources.NO_CELL
+	var cell: Vector3i = raycast_blocks(origin, direction, reach, false, false, true).get("fire_source", FireSources.NO_CELL)
+	return cell if fire_sources.kind_at(cell) == "campfire" else FireSources.NO_CELL
+
+func aimed_fire_source(origin: Vector3, direction: Vector3, reach: float) -> Vector3i:
+	if fire_sources.entries.is_empty():
+		return FireSources.NO_CELL
+	return raycast_blocks(origin, direction, reach, false, false, true).get("fire_source", FireSources.NO_CELL)
+
+func place_campfire(cell: Vector3i, facing := 0, initial_fuel := FireBalance.CAMPFIRE_INITIAL_BURN) -> bool:
+	return fire_sources.place(self, cell, facing, initial_fuel)
+
+func place_torch(cell: Vector3i, facing: int, lit: bool, remaining: float) -> bool:
+	return fire_sources.place_torch(self, cell, facing, lit, remaining)
+
+func remove_campfire(cell: Vector3i) -> bool:
+	return fire_sources.remove(self, cell)
+
+func refuel_campfire(cell: Vector3i, bag: Inventory, slot: int) -> String:
+	return fire_sources.refuel_with_inventory(cell, bag, slot)
 
 ## Places a Stone Furnace from its item. Facing follows the player's view when
 ## supplied; the registry validates the cell before anything is written.
@@ -1067,6 +1132,8 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 		# A station owns its cell. Digging out the support beneath it is also
 		# refused, so a furnace can never be left floating or half-detached.
 		if stations.footprint.has(world_pos) or (not Blocks.is_solid(block_id) and stations.footprint.has(world_pos + Vector3i.UP)):
+			return false
+		if fire_sources.footprint.has(world_pos) or (not Blocks.is_solid(block_id) and fire_sources.footprint.has(world_pos + Vector3i.UP)):
 			return false
 		# Water may share a cell with a ground item so flow cannot be dammed by
 		# a pickup; other block placement still leaves drops alone.
@@ -1927,12 +1994,14 @@ func _build_stream_chunk(chunk_pos: Vector2i) -> void:
 			profiler.add_count("stream_water_requests", 1)
 	node.visible = true
 	stations.on_chunk_resident(self, chunk_pos)
+	fire_sources.on_chunk_resident(self, chunk_pos)
 	_stream_built += 1
 
 func _release_chunk_visual(chunk_pos: Vector2i) -> void:
 	# Only the station's visual leaves with the chunk; its data and progress
 	# stay in the registry and keep ticking.
 	stations.on_chunk_released(chunk_pos)
+	fire_sources.on_chunk_released(chunk_pos)
 	terrain_jobs.invalidate(chunk_pos)
 	_terrain_collision_cache.erase(chunk_pos)
 	var node: ChunkNode = chunk_nodes.get(chunk_pos)
@@ -2017,7 +2086,7 @@ func _near_focus_point(chunk_pos: Vector2i, radius: int) -> bool:
 
 ## Amanatides & Woo voxel traversal from [param origin] along [param direction].
 ## Returns {} or {position: Vector3i, normal: Vector3i, block_id: int, distance: float}.
-func raycast_blocks(origin: Vector3, direction: Vector3, max_distance: float, include_beds := false, include_stations := false) -> Dictionary:
+func raycast_blocks(origin: Vector3, direction: Vector3, max_distance: float, include_beds := false, include_stations := false, include_fires := false) -> Dictionary:
 	if direction.length_squared() < 0.000001:
 		return {}
 
@@ -2053,6 +2122,8 @@ func raycast_blocks(origin: Vector3, direction: Vector3, max_distance: float, in
 				return {"bed": bed, "distance": origin.distance_to(hit)}
 		if include_stations and stations.footprint.has(cell):
 			return {"station": cell, "distance": distance}
+		if include_fires and fire_sources.footprint.has(cell):
+			return {"fire_source": cell, "distance": distance}
 		var block_id := get_block(cell)
 		if block_id != Blocks.AIR:
 			return {
@@ -2093,7 +2164,7 @@ func can_place_structure(template_id: String, origin: Vector3i, rotation := 0, a
 		var world_pos: Vector3i = origin + entry["offset"]
 		if not is_inside(world_pos):
 			return {"ok": false, "error": "structure does not fit inside the world here"}
-		if beds.footprint.has(world_pos) or beds.footprint.has(world_pos - Vector3i.UP) or stations.footprint.has(world_pos):
+		if beds.footprint.has(world_pos) or beds.footprint.has(world_pos - Vector3i.UP) or stations.footprint.has(world_pos) or fire_sources.footprint.has(world_pos) or fire_sources.footprint.has(world_pos - Vector3i.UP):
 			return {"ok": false, "error": "structure would overlap a bed"}
 		if avoid.has_volume() and block_intersects_aabb(world_pos, avoid):
 			return {"ok": false, "error": "structure would overlap the player"}
@@ -2185,9 +2256,21 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 			var key := "%d,%d" % [chunk_pos.x, chunk_pos.y]
 			if not payload.chunks.has(key):
 				payload.chunks[key] = Marshalls.raw_to_base64(chunks[chunk_pos].blocks)
+	payload.campfires = fire_sources.save_data()
+	for row: Dictionary in payload.campfires:
+		var coords: Array = row.cell
+		var fire_cell := Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
+		for part: Vector3i in [fire_cell, fire_cell + Vector3i.DOWN, fire_cell + Vector3i.UP]:
+			var chunk_pos := WorldConfig.world_to_chunk(part)
+			var key := "%d,%d" % [chunk_pos.x, chunk_pos.y]
+			if not payload.chunks.has(key):
+				payload.chunks[key] = Marshalls.raw_to_base64(chunks[chunk_pos].blocks)
 	payload.ground_items = []
 	for cell: Vector3i in drops:
-		payload.ground_items.append([cell.x, cell.y, cell.z, drops[cell].get_meta("item"), drops[cell].get_meta("count")])
+		var row := [cell.x, cell.y, cell.z, drops[cell].get_meta("item"), drops[cell].get_meta("count")]
+		if drops[cell].has_meta("burn_remaining"):
+			row.append(drops[cell].get_meta("burn_remaining"))
+		payload.ground_items.append(row)
 	payload.agriculture = farm.save_data()
 	payload.clock = clock.save_data()
 	var player_state := actor if actor != null else SurvivalState.new(Inventory.PLAYER_CAPACITY)
@@ -2242,12 +2325,15 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 	var station_error := ProcessingStations.validate_saved(payload, loaded)
 	if station_error != "":
 		return station_error
+	var fire_world_error := FireSources.validate_saved_world(payload, loaded)
+	if fire_world_error != "":
+		return fire_world_error
 	var saved_drops := {}
 	var rows: Variant = payload.get("ground_items", [])
 	if not rows is Array or rows.size() > DROP_LIMIT:
 		return "invalid ground items"
 	for row: Variant in rows:
-		if not row is Array or row.size() not in [4, 5] or not Items.DEFINITIONS.has(row[3]):
+		if not row is Array or row.size() not in [4, 5, 6] or not Items.DEFINITIONS.has(row[3]):
 			return "invalid ground item"
 		if not Items.whole(row[0], 0, int(payload.chunks_x) * CHUNK_SIZE - 1) or not Items.whole(row[2], 0, int(payload.chunks_z) * CHUNK_SIZE - 1) or not Items.whole(row[1], 0, WorldConfig.WORLD_HEIGHT - 1):
 			return "invalid ground item position"
@@ -2257,13 +2343,21 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 		var quantity: Variant = row[4] if row.size() == 5 else 1
 		if not Items.whole(quantity, 1, Items.DEFINITIONS[row[3]].stack):
 			return "invalid ground item count"
+		if row[3] in ["lit_torch", "used_torch"]:
+			if row.size() != 6 or quantity != 1 or not (row[5] is int or row[5] is float) or not is_finite(float(row[5])) or float(row[5]) <= FireState.EPSILON or float(row[5]) > FireBalance.TORCH_BURN_SECONDS:
+				return "invalid ground torch fuel"
+		elif row[3] == "spent_torch":
+			if row.size() != 6 or quantity != 1 or not (row[5] is int or row[5] is float) or float(row[5]) != 0.0:
+				return "invalid spent torch state"
+		elif row.size() == 6:
+			return "unexpected ground item state"
 		var terrain: PackedByteArray = loaded.get(WorldConfig.world_to_chunk(location), PackedByteArray())
 		var terrain_id := int(terrain[WorldConfig.chunk_index(WorldConfig.local_from_world(location))]) if not terrain.is_empty() else Blocks.AIR
 		# Ground items may share a cell with water: runtime flow explicitly keeps
 		# those pickups from damming the simulation. Solid terrain is still invalid.
 		if terrain.is_empty() or (terrain_id != Blocks.AIR and not Blocks.is_water(terrain_id)):
 			return "ground item intersects terrain"
-		saved_drops[location] = [row[3], int(quantity)]
+		saved_drops[location] = [row[3], int(quantity), float(row[5]) if row.size() == 6 else -1.0]
 	var protected_cells := {}
 	for coords: Array in payload.get("placed_resources", []):
 		var cell := Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
@@ -2305,7 +2399,10 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 
 	farm.restore(payload.get("agriculture", []))
 	for location: Vector3i in saved_drops:
-		spawn_drop(location, saved_drops[location][0], saved_drops[location][1])
+		var saved_item: Array = saved_drops[location]
+		spawn_drop(location, saved_item[0], saved_item[1])
+		if saved_item[2] >= 0.0:
+			drops[location].set_meta("burn_remaining", saved_item[2])
 	_clear_boats()
 	for entry: Variant in payload.get("boats", []):
 		if not entry is Dictionary:
@@ -2320,6 +2417,9 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 	var station_restore := stations.restore(self, payload.get("stations", []))
 	if station_restore != "":
 		return station_restore
+	var fire_restore := fire_sources.restore(self, payload.get("campfires", []))
+	if fire_restore != "":
+		return fire_restore
 	placed_resources = protected_cells
 	clock = SimulationClock.new()
 	if int(payload.format_version) >= 3:
