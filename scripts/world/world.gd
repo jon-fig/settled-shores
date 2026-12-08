@@ -944,7 +944,7 @@ func get_block(world_pos: Vector3i) -> int:
 	return chunk.get_block(WorldConfig.local_from_world(world_pos))
 
 ## True when an NPC-sized entity can stand in this cell: the cell and the one
-## above it are air and the block below is solid.
+## above it are air and the block below is solid ground (not a cactus).
 func is_walkable(world_pos: Vector3i) -> bool:
 	if not is_inside(world_pos):
 		return false
@@ -957,7 +957,12 @@ func is_walkable(world_pos: Vector3i) -> bool:
 	# Decorations (grass, flowers, bushes) are walk-through.
 	if not Blocks.is_passable(get_block(world_pos)) or not Blocks.is_passable(get_block(world_pos + Vector3i.UP)):
 		return false
-	return Blocks.is_solid(get_block(world_pos + Vector3i.DOWN))
+	var support := get_block(world_pos + Vector3i.DOWN)
+	# Cacti block movement, but their narrow trunk collision is not a safe
+	# standing surface for villagers. Treating their marker as ordinary solid
+	# support lets grid paths send actors onto the cactus top, where the narrow
+	# collider can leave them perched and unable to follow a ground route.
+	return Blocks.is_solid(support) and support != Blocks.NATURAL_CACTUS
 
 ## Lightweight water rendering statistics for the developer console. Counts
 ## existing meshes; nothing is rebuilt or scanned per frame.

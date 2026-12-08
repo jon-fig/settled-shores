@@ -7,11 +7,34 @@ extends RefCounted
 const SEEDS := [4242, 99, 2026, 777]
 
 func run(tf: TestFramework) -> void:
+	_cactus_support_navigation(tf)
 	_water_propagation(tf)
 	_lake_generation(tf)
 	_profiler(tf)
 	_boat_flotation(tf)
 	_persistence_fields(tf)
+
+func _cactus_support_navigation(tf: TestFramework) -> void:
+	tf.begin_suite("NPC navigation around cactus")
+	var world := _world()
+	_floor(world, 5)
+	_put(world, Vector3i(5, 6, 7), Blocks.NATURAL_CACTUS)
+	var cactus_top := Vector3i(5, 7, 7)
+	tf.check(
+		not world.is_walkable(cactus_top),
+		"a cactus marker cannot support an NPC standing cell"
+	)
+	var route := VoxelNavigation.find_path(world, Vector3i(4, 6, 7), Vector3i(6, 6, 7))
+	tf.check(bool(route["ok"]), "an NPC can route around a cactus")
+	var path: Array[Vector3i] = route["path"]
+	tf.check(not path.has(cactus_top), "the route never sends an NPC onto a cactus")
+	var recovery := VoxelNavigation.find_path(world, cactus_top, Vector3i(6, 6, 7))
+	tf.check(bool(recovery["ok"]), "a villager already on a cactus can replan to nearby ground")
+	tf.check(
+		recovery["start"] != cactus_top,
+		"replanning snaps a cactus-perched villager to valid nearby ground"
+	)
+	world.free()
 
 func run_live_tree_checks(tf: TestFramework) -> void:
 	_boat_geometry(tf)
