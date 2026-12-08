@@ -62,6 +62,16 @@ func _discover(npc: Villager) -> void:
 			known.append(cell)
 	candidate_count = known.size()
 	last_probe_count = 0
+	if preferred == BedSites.NONE:
+		var home := npc.world.home_settlement(npc.npc_id)
+		if not home.is_empty():
+			var hearth: Variant = home.get("cell", [])
+			if hearth is Array and hearth.size() == 3:
+				var hearth_cell := Vector3i(int(hearth[0]), int(hearth[1]), int(hearth[2]))
+				for bed: Vector3i in known:
+					if absf(hearth_cell.distance_to(bed)) <= int(home.get("radius", 0)):
+						preferred = bed
+						break
 	known.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
 		if a == preferred or b == preferred:
 			return a == preferred and b != preferred

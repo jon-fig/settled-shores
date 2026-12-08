@@ -6,7 +6,7 @@ const CELLS := ["stone_pickaxe", "stone_axe", "food", "water", "empty_flask",
 	"sand", "gravel", "crafting_table", "bed",
 	"bucket_empty", "bucket_water", "boat", "stone_hoe", "wheat_seed", "wheat", "carrot", "potato", "tomato_seed", "tomato",
 	"coconut", "furnace", "charcoal", "campfire", "torch", "lit_torch", "spent_torch", "used_torch",
-	"wooden_bowl", "baked_potato", "bread", "vegetable_soup", "hearty_vegetable_stew"]
+	"wooden_bowl", "baked_potato", "bread", "vegetable_soup", "hearty_vegetable_stew", "unused", "settlement_hearth"]
 const CONSUMABLE_CELLS := {"food": true, "water": true, "empty_flask": true, "carrot": true, "potato": true, "tomato": true, "coconut": true,
 	"wooden_bowl": true, "baked_potato": true, "bread": true, "vegetable_soup": true, "hearty_vegetable_stew": true}
 const PIXEL := 0.036
@@ -45,7 +45,7 @@ static func icon(id: String) -> Texture2D:
 	return _icons[id]
 
 static func has_model(id: String) -> bool:
-	return Items.is_equippable(id) or CONSUMABLE_CELLS.has(id) or id in ["bucket_empty", "bucket_water", "wheat_seed", "tomato_seed", "wheat", "torch", "lit_torch", "used_torch", "spent_torch"]
+	return Items.is_equippable(id) or CONSUMABLE_CELLS.has(id) or id in ["bucket_empty", "bucket_water", "wheat_seed", "tomato_seed", "wheat", "torch", "lit_torch", "used_torch", "spent_torch", "settlement_hearth"]
 
 func equip(id: String) -> void:
 	visible = has_model(id)

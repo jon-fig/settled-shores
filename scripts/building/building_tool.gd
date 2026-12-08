@@ -302,7 +302,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					cancel_harvest()
 					_campfire_target = aimed_fire
 					_campfire_remaining = 1.0
-					_action_label = "Dismantling campfire"
+					_action_label = "Dismantling settlement hearth" if world.fire_sources.kind_at(aimed_fire) == "hearth" else "Dismantling campfire"
 					get_viewport().set_input_as_handled()
 					return
 				var hit := _current_target()
@@ -426,6 +426,14 @@ func _use_active_item() -> void:
 				player.play_sfx("seed_plant", 0.55)
 		feedback.emit(error if error != "" else {"till": "Soil tilled.", "water": "Soil watered.", "plant": "Crop planted."}[action])
 		return
+	if FireBalance.REFUEL_SECONDS.has(item):
+		var fire_cell := world.aimed_fire_source(player.get_camera().global_position, -player.get_camera().global_basis.z, REACH)
+		if fire_cell == FireSources.NO_CELL or world.fire_sources.kind_at(fire_cell) not in ["campfire", "hearth"]:
+			feedback.emit("Aim at a campfire or settlement hearth to refuel it.")
+			return
+		error = world.fire_sources.refuel_with_inventory(fire_cell, bag, bag.selected_slot)
+		feedback.emit("Fire refueled." if error == "" else error)
+		return
 	if item == "bucket_empty":
 		var target := WaterActions.NONE
 		if hit.has("position"):
@@ -459,6 +467,9 @@ func _use_active_item() -> void:
 		return
 	if item == "furnace":
 		_place_furnace(bag)
+		return
+	if item == "settlement_hearth":
+		_place_settlement_hearth(bag)
 		return
 	if item in ["campfire", "spent_campfire"]:
 		_place_campfire(bag)
@@ -543,6 +554,32 @@ func _place_furnace(bag: Inventory) -> void:
 	player.viewmodel.play_swing("place")
 	player.play_sfx("block_place", 0.65)
 	feedback.emit("Stone furnace placed.")
+
+## Places a Settlement Hearth on the aimed floor. The item is consumed only
+## after the world registry accepts the cell.
+func _place_settlement_hearth(bag: Inventory) -> void:
+	var hit := _current_target()
+	if hit.is_empty() or hit.get("normal") != Vector3i.UP:
+		feedback.emit("Aim at clear, solid ground to place the settlement hearth.")
+		return
+	var cell: Vector3i = hit.position + Vector3i.UP
+	var forward: Vector3 = -player.global_basis.z
+	var facing := posmod(roundi(atan2(forward.x, forward.z) / (PI * 0.5)), 4)
+	var check := world.fire_sources.can_place(world, cell)
+	if not bool(check.ok):
+		feedback.emit(String(check.error))
+		return
+	if world.block_intersects_aabb(cell, _player_avoid_box()) or _villager_in_bounds(AABB(Vector3(cell), Vector3.ONE)):
+		feedback.emit("Something is in the way.")
+		return
+	var error := bag.exchange_with_edit({"settlement_hearth": 1}, {}, world.place_settlement_hearth.bind(cell, facing), bag.selected_slot)
+	if error != "":
+		feedback.emit(error)
+		return
+	cancel_harvest()
+	player.viewmodel.play_swing("place")
+	player.play_sfx("block_place", 0.65)
+	feedback.emit("Settlement hearth placed.")
 
 func _place_campfire(bag: Inventory) -> void:
 	var hit := _current_target()
@@ -781,14 +818,15 @@ func _physics_process(delta: float) -> void:
 		return
 	if _campfire_target != FireSources.NO_CELL:
 		var camera: Camera3D = player.get_camera()
-		if not _is_active() or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or not world.fire_sources.entries.has(_campfire_target) or world.aimed_campfire(camera.global_position, -camera.global_basis.z, REACH) != _campfire_target:
+		if not _is_active() or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or not world.fire_sources.entries.has(_campfire_target) or world.aimed_fire_source(camera.global_position, -camera.global_basis.z, REACH) != _campfire_target:
 			cancel_harvest()
 			return
 		_campfire_remaining -= delta
 		if _campfire_remaining <= 0.0:
-			var removed := world.remove_campfire(_campfire_target)
+			var is_hearth := world.fire_sources.kind_at(_campfire_target) == "hearth"
+			var removed := world.remove_settlement_hearth(_campfire_target) if is_hearth else world.remove_campfire(_campfire_target)
 			cancel_harvest()
-			feedback.emit("Recovered spent campfire." if removed else "Collect ground items before dismantling more.")
+			feedback.emit(("Recovered settlement hearth and fuel." if is_hearth else "Recovered spent campfire.") if removed else "Collect ground items before dismantling more.")
 		return
 	if _bed_target != BedSites.NONE:
 		var camera: Camera3D = player.get_camera()

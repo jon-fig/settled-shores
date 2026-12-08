@@ -9,6 +9,7 @@ const DEFINITIONS := {
 	# Eight cobblestones and a long craft make the furnace an early milestone.
 	"furnace": {"cost": {"cobblestone": 8}, "yield": 1},
 	"campfire": {"cost": {"cobblestone": 4, "log": 3}, "yield": 1},
+	"settlement_hearth": {"cost": {"cobblestone": 12, "log": 6}, "yield": 1},
 	"torch": {"cost": {"stick": 1, "charcoal": 1}, "yield": 1},
 	"plank": {"cost": {"log": 1}, "yield": 4},
 	"stick": {"cost": {"plank": 2}, "yield": 4},

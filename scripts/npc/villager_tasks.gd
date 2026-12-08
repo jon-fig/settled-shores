@@ -143,6 +143,30 @@ static func validate_request(raw: Variant) -> String:
 						return "Invalid fire coordinate."
 			if raw.has("recipe") and (not raw.recipe is String or not ProcessingRecipes.supports_station(String(raw.recipe), ProcessingRecipes.STATION_CAMPFIRE)):
 				return "Unknown campfire recipe."
+		"return_home":
+			pass
+		"tend_hearth":
+			allowed.append("fire")
+			if raw.has("fire"):
+				var coords: Variant = raw.fire
+				if not coords is Array or coords.size() != 3:
+					return "Expected three coordinates for fire."
+				for axis: Variant in coords:
+					if not Items.whole(axis, 0, 65535):
+						return "Invalid fire coordinate."
+		"assign_home":
+			allowed.append("settlement")
+			if raw.has("settlement"):
+				if not raw.settlement is String or String(raw.settlement).strip_edges() == "":
+					return "Invalid settlement id."
+		"name_settlement":
+			allowed.append_array(["settlement", "name"])
+			if not raw.has("settlement") or not raw.has("name"):
+				return "name_settlement needs a settlement id and a name."
+			if not raw.settlement is String or String(raw.settlement).strip_edges() == "":
+				return "Invalid settlement id."
+			if not raw.name is String or String(raw.name).strip_edges() == "":
+				return "Invalid settlement name."
 		"eat", "drink", "rest", "fill_bucket":
 			pass
 		_:
@@ -420,7 +444,94 @@ func tick(npc: Villager, delta: float) -> void:
 		"tend_campfire":
 			_tend_campfire(npc, request)
 			return
+		"return_home":
+			var home := npc.world.home_settlement(npc.npc_id)
+			if home.is_empty():
+				error = "No home settlement is assigned."
+			else:
+				var home_goal := SettlementRegistry.home_target_cell(npc.world, home, npc.npc_id)
+				if home_goal == Vector3i.ZERO:
+					error = "No reachable home position is available."
+				elif _phase == "":
+					if npc.get_cell() == home_goal:
+						error = ""
+					elif not npc.move_to_cell(home_goal):
+						error = "Home position is unreachable."
+					else:
+						_phase = "walking_home"
+						return
+				elif npc.is_walking():
+					return
+				elif npc.get_cell() != home_goal:
+					error = "Home position became unreachable."
+		"assign_home":
+			var assign_settlement := String(request.get("settlement", ""))
+			if not npc.world.settlements.has(assign_settlement):
+				_finish(npc, "failed", "Unknown settlement.")
+				return
+			var assign_error := npc.world.assign_villager_home(npc.npc_id, assign_settlement)
+			if assign_error != "":
+				_finish(npc, "failed", assign_error)
+				return
+		"name_settlement":
+			var rename_id := String(request.get("settlement", ""))
+			if not npc.world.settlements.has(rename_id):
+				_finish(npc, "failed", "Unknown settlement.")
+				return
+			var rename_error := npc.world.settlements.rename(rename_id, String(request.get("name", "")))
+			if rename_error != "":
+				_finish(npc, "failed", rename_error)
+				return
+		"tend_hearth":
+			_tend_hearth(npc, request)
+			return
 	_finish(npc, "completed" if error == "" else "failed", error)
+
+## Tending a settlement hearth: add carried fuel first, then ignite or relight
+## the hearth when fuel is available.
+func _tend_hearth(npc: Villager, request: Dictionary) -> void:
+	var world := npc.world
+	var home := world.home_settlement(npc.npc_id)
+	if home.is_empty():
+		_finish(npc, "failed", "This villager has no home hearth.")
+		return
+	var home_coords: Array = home.get("cell", [])
+	if home_coords.size() != 3:
+		_finish(npc, "failed", "The home hearth record is invalid.")
+		return
+	var cell := Vector3i(int(home_coords[0]), int(home_coords[1]), int(home_coords[2]))
+	if request.has("fire"):
+		var coords: Array = request.fire
+		var requested_cell := Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
+		if requested_cell != cell:
+			_finish(npc, "failed", "Villagers only tend their assigned home hearth.")
+			return
+	if world.fire_sources.kind_at(cell) != "hearth":
+		_finish(npc, "failed", "The home hearth is missing.")
+		return
+	var bag := npc.survival.inventory
+	var state: FireState = world.fire_sources.get_state(cell)
+	var fuel_left := state.stored_fuel + state.burn_remaining
+	if fuel_left <= SurvivalBalance.HEARTH_REFUEL_AT_SECONDS:
+		var minimum_reserve := {"stick": 2, "plank": 4, "log": 3, "charcoal": 1}
+		for item: String in ["stick", "plank", "log", "charcoal"]:
+			if bag.count(item) <= int(minimum_reserve[item]):
+				continue
+			var slot := -1
+			for candidate in range(bag.capacity):
+				if String(bag.slot_at(candidate).get("item", "")) == item:
+					slot = candidate
+					break
+			if slot < 0:
+				continue
+			var refuel_error := world.fire_sources.refuel_with_inventory(cell, bag, slot)
+			if refuel_error == "":
+				break
+	if not world.fire_sources.is_burning(cell):
+		if not world.fire_sources.ignite(cell):
+			_finish(npc, "failed", "The hearth has no fuel to ignite.")
+			return
+	_finish(npc, "completed", "")
 
 ## Foundational station work: walk to a reachable side of a furnace, then use
 ## the same validated deposit/collect paths the player interface uses. This is

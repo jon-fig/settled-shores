@@ -37,6 +37,7 @@ const DEFINITIONS := {
 	# its cell, contents and orientation.
 	"furnace": {"name": "Stone furnace", "category": "station", "stack": 4},
 	"campfire": {"name": "Campfire", "category": "station", "stack": 4},
+	"settlement_hearth": {"name": "Settlement hearth", "category": "station", "stack": 1},
 	"spent_campfire": {"name": "Spent campfire", "category": "station", "stack": 4},
 	"torch": {"name": "Unlit torch", "category": "torch", "stack": 32},
 	"lit_torch": {"name": "Lit torch", "category": "torch", "stack": 1},

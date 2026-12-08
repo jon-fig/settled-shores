@@ -80,6 +80,10 @@ var rest_decision := "not evaluated"
 var replan_count := 0
 var home_cell := Vector3i.ZERO
 var debug_visible := false
+## True while a villager with a home settlement is walking back to it.
+var _home_returning := false
+var _home_retry_cooldown := 0.0
+var _home_failure_seen := false
 
 var _path_index := 0
 var _path_valid := true
@@ -335,9 +339,14 @@ func _physics_process(delta: float) -> void:
 	simulate_step(delta)
 
 func simulate_step(delta: float) -> void:
+	_home_retry_cooldown = maxf(0.0, _home_retry_cooldown - delta)
 	var tick_started := Time.get_ticks_usec() if world.profiler.enabled else 0
 	if state != STATE_INTERACTING:
+		# Pick a home-return goal before the task system starts low-energy rest.
+		# Critical food and water needs still interrupt this task in _check_needs.
+		_maybe_return_home()
 		tasks.tick(self, delta)
+		_maybe_return_home()
 		if tasks.current.is_empty() and controller != null:
 			controller.update(self, delta)
 
@@ -381,6 +390,48 @@ func simulate_step(delta: float) -> void:
 		_tick_stuck(delta)
 	if world.profiler.enabled:
 		world.profiler.record("npc_tick", Time.get_ticks_usec() - tick_started)
+
+## Home-return behavior for villagers with an assigned home settlement. A
+## villager walks to a reachable destination near its home hearth when its
+## energy drops below the shared threshold or during its evening/night routine.
+## Urgent critical needs take priority and cancel the walk.
+func _maybe_return_home() -> void:
+	if world == null or state == STATE_INTERACTING:
+		return
+	if not tasks.current.is_empty():
+		_home_returning = false
+		return
+	if String(tasks.last_result.get("action", "")) == "return_home" and String(tasks.last_result.get("status", "")) == "failed" and not _home_failure_seen:
+		_home_failure_seen = true
+		_home_retry_cooldown = 30.0
+	if tasks.rest.phase in ["entering", "sleeping", "waking"]:
+		_home_returning = false
+		return
+	var home := world.home_settlement(npc_id)
+	if home.is_empty():
+		_home_returning = false
+		return
+	var target := SettlementRegistry.home_target_cell(world, home, npc_id)
+	if target == Vector3i.ZERO:
+		return
+	if get_cell() == target:
+		_home_returning = false
+		return
+	if _home_returning:
+		return
+	if _home_retry_cooldown > 0.0:
+		return
+	var routine := DailyRoutine.phase(world.clock, npc_id)
+	if minf(survival.needs.satiety, minf(survival.needs.hydration, survival.needs.energy)) <= SurvivalState.CRITICAL_RESERVE:
+		return
+	if not (survival.needs.energy < SurvivalBalance.HOME_RETURN_ENERGY or routine in SurvivalBalance.HOME_RETURN_ROUTINE_PHASES):
+		return
+	var result := tasks.submit(self, {"action": "return_home"})
+	if String(result.get("status", "")) == "pending":
+		_home_returning = true
+		_home_failure_seen = false
+	else:
+		_home_retry_cooldown = 30.0
 
 func _tick_walk(delta: float) -> void:
 	if not _path_valid:

@@ -145,6 +145,13 @@ from Pause → Settings. See [audio](AUDIO.md) for behaviour and asset provenanc
 
 The developer console is a player UI with a registry of explicit, validated commands. It calls ordinary gameplay APIs and cannot execute arbitrary scripts. NPC controllers receive structured task requests and results through `VillagerTasks`; movement, collision, inventory and world edits remain engine controlled. The social system can deliver observations without automatically changing work. Alternative deterministic or external controllers use this same boundary and cannot bypass world validation.
 
+Settlement identity is held in `SettlementRegistry`, separately from the
+`FireSources` ignition/fuel state and visual residency. Saves validate the
+one-to-one hearth association and unique membership before applying data;
+older payloads without settlement records remain valid. The registry owns
+stable IDs and member references, while home destinations and hearth visuals
+are resolved from authoritative world cells.
+
 Developer tooling sits on the same boundary. `DevApi` holds the structured operations behind the console text, so `npc_action` and its external equivalent build a request dictionary and submit it to `Villager.request_task`; they never teleport an actor or edit an inventory. `NpcManualControl` swaps one villager's decision layer for a controller that requests nothing, cancels its in-flight job through the executor and marks `VillagerTasks.manual_control` so automatic need interruptions stay suspended; disabling restores the previous controller object. `NpcSpectator` owns a generic `ThirdPersonCamera` that follows any `Node3D` and shortens its boom in front of authoritative voxel data, and it restores the player camera when the target is removed or the world reloads.
 
 `DevBridge` is a localhost-only, opt-in socket that reuses the console's registry and `DevApi`. It requires a per-session token, accepts only commands in an explicit allowlist, caps request size and connection count, and writes only into the ignored `.godot/dev_screenshots` directory. Spectating, manual control, the bridge and its token are session state: they are absent from saves and are cleared on teardown or reload, so a save can never restore developer control.

@@ -263,6 +263,12 @@ static func validate_payload(payload: Dictionary) -> String:
 	var fire_error := FireSources.validate_saved(payload.get("campfires", []), int(payload.chunks_x), int(payload.chunks_z))
 	if fire_error != "":
 		return fire_error
+	var settlement_error := SettlementRegistry.validate_fire_associations(payload.get("settlements", []), payload.get("campfires", []))
+	if settlement_error != "":
+		return settlement_error
+	var membership_error := SettlementRegistry.validate_members(payload.get("settlements", []), payload.get("npcs", []))
+	if membership_error != "":
+		return membership_error
 	return ""
 
 static func _valid_vector(value: Variant, length: int) -> bool:

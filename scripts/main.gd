@@ -515,6 +515,7 @@ func _ai_snapshot() -> Dictionary:
 		"credentials": {
 			"groq": LlmConfig.credential_available("groq"),
 			"nvidia": LlmConfig.credential_available("nvidia"),
+			"gemini": LlmConfig.credential_available("gemini"),
 			"mock": true,
 		},
 		"villagers": villagers,
@@ -1275,6 +1276,13 @@ func _process(delta: float) -> void:
 		var fire := "E — Light campfire (hold)" if not world.fire_sources.is_burning(campfire) else "E — Extinguish campfire"
 		hud.set_interaction_prompt("%s · F — Cook" % fire)
 		return
+	var hearth := world.aimed_hearth(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
+	if hearth != FireSources.NO_CELL:
+		var home := world.settlement_at_cell(hearth)
+		var label := String(home.get("name", "Settlement"))
+		var fire := "E — Light hearth (hold)" if not world.fire_sources.is_burning(hearth) else "E — Extinguish hearth"
+		hud.set_interaction_prompt("%s · %s" % [label, fire])
+		return
 	var fire_cell := world.aimed_fire_source(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
 	if fire_cell != FireSources.NO_CELL and world.fire_sources.kind_at(fire_cell) == "torch" and world.fire_sources.is_burning(fire_cell):
 		hud.set_interaction_prompt("E — Extinguish torch")
@@ -1380,7 +1388,8 @@ func _advance_fire_interaction(delta: float) -> void:
 		_fire_action_elapsed = 0.0
 		return
 	var camera := player.get_camera()
-	if world.aimed_campfire(camera.global_position, -camera.global_basis.z, INTERACT_RANGE) != _fire_action_cell:
+	var aimed_fire := world.aimed_fire_source(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
+	if aimed_fire != _fire_action_cell or world.fire_sources.kind_at(aimed_fire) not in ["campfire", "hearth"]:
 		_fire_action_cell = FireSources.NO_CELL
 		_fire_action_elapsed = 0.0
 		return
@@ -1391,9 +1400,9 @@ func _advance_fire_interaction(delta: float) -> void:
 	_fire_action_cell = FireSources.NO_CELL
 	_fire_action_elapsed = 0.0
 	if world.fire_sources.ignite(cell):
-		hud.show_message("Campfire lit.")
+		hud.show_message("Hearth lit." if world.fire_sources.kind_at(cell) == "hearth" else "Campfire lit.")
 	else:
-		hud.show_message("The campfire needs fuel.")
+		hud.show_message("The hearth needs fuel." if world.fire_sources.kind_at(cell) == "hearth" else "The campfire needs fuel.")
 
 func _try_interact() -> void:
 	if world != null and world.sim_speed > 1:
@@ -1473,6 +1482,16 @@ func _try_interact() -> void:
 			_fire_action_cell = campfire
 			_fire_action_elapsed = 0.0
 			hud.show_message("Hold E to light the campfire.")
+		return
+	var hearth := world.aimed_hearth(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
+	if hearth != FireSources.NO_CELL:
+		if world.fire_sources.is_burning(hearth):
+			world.fire_sources.extinguish(hearth)
+			hud.show_message("Hearth extinguished. Its remaining fuel is preserved.")
+		else:
+			_fire_action_cell = hearth
+			_fire_action_elapsed = 0.0
+			hud.show_message("Hold E to light the hearth.")
 		return
 	var placed_torch := world.aimed_fire_source(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
 	if placed_torch != FireSources.NO_CELL and world.fire_sources.kind_at(placed_torch) == "torch" and world.fire_sources.is_burning(placed_torch):

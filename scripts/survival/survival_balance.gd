@@ -28,12 +28,20 @@ const BOAT_RECOVER_SECONDS := 0.6
 ## Dismantling a furnace returns the item and its contents as ground items.
 const STATION_REMOVE_SECONDS := 1.0
 
+# --- Settlement home-return ------------------------------------------------
+## A villager with an assigned home walks back once its energy drops below
+## this value. Night triggers the same return; urgent critical needs do not.
+const HOME_RETURN_ENERGY := 40.0
+const HOME_RETURN_ROUTINE_PHASES := ["evening", "night"]
+const HEARTH_REFUEL_AT_SECONDS := 90.0
+
 # --- Crafting ---------------------------------------------------------------
 ## Simple recipes take about a second; tools and equipment take 2.5-5 seconds.
 const CRAFT_SECONDS := {
 	"cobblestone": 1.0,
 	"furnace": 5.0,
 	"campfire": 5.0,
+	"settlement_hearth": 8.0,
 	"torch": 2.0,
 	"plank": 1.2,
 	"stick": 1.0,

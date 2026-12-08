@@ -54,6 +54,9 @@ var stations := ProcessingStations.new()
 var fire_sources := FireSources.new()
 ## Cooking state for campfires. Fuel and visuals stay in FireSources.
 var campfire_cooking := CampfireCooking.new()
+## Authoritative settlement registry. Hearth fire state lives in
+## [FireSources]; this registry only records identity and home membership.
+var settlements := SettlementRegistry.new()
 ## Placed player boats. Boats move, so they are a small list rather than cells.
 var boats: Array[Boat] = []
 var _next_boat_id := 1
@@ -876,6 +879,7 @@ func clear() -> void:
 	stations.clear()
 	campfire_cooking.clear()
 	fire_sources.clear()
+	settlements.clear()
 	for node: Node in drops.values():
 		_destroy_node(node)
 	drops.clear()
@@ -1086,6 +1090,12 @@ func aimed_campfire(origin: Vector3, direction: Vector3, reach: float) -> Vector
 	var cell: Vector3i = raycast_blocks(origin, direction, reach, false, false, true).get("fire_source", FireSources.NO_CELL)
 	return cell if fire_sources.kind_at(cell) == "campfire" else FireSources.NO_CELL
 
+func aimed_hearth(origin: Vector3, direction: Vector3, reach: float) -> Vector3i:
+	if fire_sources.entries.is_empty():
+		return FireSources.NO_CELL
+	var cell: Vector3i = raycast_blocks(origin, direction, reach, false, false, true).get("fire_source", FireSources.NO_CELL)
+	return cell if fire_sources.kind_at(cell) == "hearth" else FireSources.NO_CELL
+
 func aimed_fire_source(origin: Vector3, direction: Vector3, reach: float) -> Vector3i:
 	if fire_sources.entries.is_empty():
 		return FireSources.NO_CELL
@@ -1113,6 +1123,60 @@ func remove_campfire(cell: Vector3i) -> bool:
 	campfire_cooking.remove(cell)
 	_refresh_structure_vegetation(cell)
 	return true
+
+## Places a Settlement Hearth from its crafted item. The cell is validated by
+## the fire source rules; the hearth registers a FireSources entry of kind
+## "hearth" with the initial settlement fuel and creates the matching
+## settlement registry entry.
+func place_settlement_hearth(cell: Vector3i, facing := 0) -> bool:
+	if settlements.count() >= SettlementRegistry.LIMIT:
+		return false
+	var check := fire_sources.can_place(self, cell)
+	if not check.ok:
+		return false
+	if not fire_sources.place(self, cell, facing, FireBalance.HEARTH_INITIAL_FUEL, "hearth"):
+		return false
+	if settlements.create(cell) == "":
+		fire_sources.remove(self, cell, [], false)
+		return false
+	_refresh_structure_vegetation(cell)
+	return true
+
+## Removes the settlement whose hearth sits at `cell`. Remaining hearth fuel
+## is recovered as wood items. Home memberships are cleared.
+func remove_settlement_hearth(cell: Vector3i) -> bool:
+	var data := _settlement_at_cell(cell)
+	if data.is_empty():
+		return false
+	var state: FireState = fire_sources.get_state(cell)
+	var recovery: Array = []
+	if state != null:
+		recovery = FireBalance.items_for_seconds(state.stored_fuel + state.burn_remaining)
+	recovery.append({"item": "settlement_hearth", "count": 1})
+	if not fire_sources.remove(self, cell, recovery, false):
+		return false
+	settlements.remove(String(data.get("id", "")))
+	_refresh_structure_vegetation(cell)
+	return true
+
+func _settlement_at_cell(cell: Vector3i) -> Dictionary:
+	for data: Dictionary in settlements.get_all():
+		var saved: Variant = data.get("cell", [])
+		if saved is Array and Vector3i(int(saved[0]), int(saved[1]), int(saved[2])) == cell:
+			return data
+	return {}
+
+## Assigns a villager to a settlement. Returns "" or a reason.
+func assign_villager_home(villager_id: String, settlement_id: String) -> String:
+	return settlements.assign(villager_id, settlement_id)
+
+## Returns the settlement a villager is a home member of, or an empty dict.
+func home_settlement(villager_id: String) -> Dictionary:
+	return settlements.home_of(villager_id)
+
+## Settlement id lookup by hearth cell, for diagnostics and actions.
+func settlement_at_cell(cell: Vector3i) -> Dictionary:
+	return _settlement_at_cell(cell)
 
 ## Cooking station for a campfire. Created lazily and always bound to the
 ## campfire's authoritative FireState.
@@ -2288,6 +2352,7 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 				payload.chunks[key] = Marshalls.raw_to_base64(chunks[chunk_pos].blocks)
 	payload.campfires = fire_sources.save_data()
 	payload.campfire_cooking = campfire_cooking.save_data()
+	payload.settlements = settlements.save_data()
 	for row: Dictionary in payload.campfires:
 		var coords: Array = row.cell
 		var fire_cell := Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
@@ -2457,6 +2522,10 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 	var cooking_restore := campfire_cooking.restore(fire_sources, payload.get("campfire_cooking", []))
 	if cooking_restore != "":
 		return cooking_restore
+	var settlement_rows: Variant = payload.get("settlements", [])
+	var settlement_restore := settlements.restore(settlement_rows)
+	if settlement_restore != "":
+		return settlement_restore
 	placed_resources = protected_cells
 	clock = SimulationClock.new()
 	if int(payload.format_version) >= 3:

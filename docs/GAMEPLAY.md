@@ -260,3 +260,32 @@ Walking or jumping beyond a boat's deck automatically releases its interaction
 state in place. No extra E press is required and leaving physically never pulls
 the player back toward the hull. Paddle strokes stop when rowing input ends or
 the player stands up, even while the boat is still coasting.
+
+## Settlement hearths and registry
+
+A settlement is a permanent hearth. The `settlement_hearth` item (recipe:
+12 cobblestone, 6 logs, 8 craft seconds) is placed on clear ground with the
+building tool; the hearth registers a fire source of kind `hearth` with 360
+seconds of initial stored fuel and a 900 second fuel capacity. Hearths start
+unlit and use the shared fire state, so fuel, ignition and extinguishing work
+like any other fire source.
+
+The registry (`world.settlements`) stores each settlement id, name, hearth
+cell and radius 24, plus member villager ids. Assign a villager with
+`world.assign_villager_home(villager_id, settlement_id)`. A villager may have
+at most one home settlement. Villagers with a home walk back near the hearth
+when their energy drops below `SurvivalBalance.HOME_RETURN_ENERGY` or during
+the evening/night routine; urgent critical needs take priority and cancel the
+walk.
+
+For a simple in-game setup, open the developer console with **`** and use
+`settlement_list` to find the generated ID, `settlement_name ID NAME...` to
+name it, and `settlement_assign VILLAGER_ID SETTLEMENT_ID` to assign a home.
+The hearth prompt displays the settlement name. Right-click a valid fuel item
+while aiming at a campfire or hearth to refuel it; **E** lights or extinguishes
+the hearth. Hearth cooking is deferred; ordinary campfires retain the cooking
+panel.
+
+Removing a hearth with `world.remove_settlement_hearth(cell)` recovers the
+remaining hearth fuel as wood items and clears the settlement and any home
+memberships.

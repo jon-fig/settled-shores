@@ -200,3 +200,16 @@ surface. The rendered model receives a blended 0.85 m downward offset and a
 the head just above it. A smaller offset left an upright villager hovering over
 the lake. Both offsets are visual-only and do not change collision, shoreline
 exits, the shared skeleton or model proportions.
+
+## Settlement home membership
+
+A settlement registry records each settlement's id, name, hearth cell, radius
+and member villager ids. A villager may be a member of at most one
+settlement; `world.assign_villager_home(villager_id, settlement_id)` assigns
+membership and the assignment persists in the save data.
+
+Villagers with a home settlement walk back to a reachable cell near the
+hearth when their energy drops below the shared `HOME_RETURN_ENERGY`
+threshold or when night begins. Rest prefers an accessible, unoccupied bed
+within the home settlement radius; without one the villager rests at its
+current location.

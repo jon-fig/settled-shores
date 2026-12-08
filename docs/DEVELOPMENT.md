@@ -1,5 +1,11 @@
 # Development
 
+For settlement test worlds, the in-game developer console provides
+`settlement_list`, `settlement_name SETTLEMENT_ID NAME...`, and
+`settlement_assign VILLAGER_ID SETTLEMENT_ID`. These commands validate through
+the world registry and persist with the next save. The LLM setup and diagnostics
+are in [LLM integration](LLM_INTEGRATION.md).
+
 Settled Shores uses the standard Godot 4.7.x build, GDScript and the Compatibility renderer. Open the repository root as a Godot project or launch it with `godot --path .`. On Windows, use the installed Godot executable path if `godot` is absent from PATH. Linux installations may expose `godot4`. No external service is needed for the deterministic simulation.
 
 ## Python tooling environment

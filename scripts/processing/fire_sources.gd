@@ -67,18 +67,32 @@ func can_place(world: VoxelWorld, cell: Vector3i) -> Dictionary:
 		return {"ok": false, "error": "A campfire needs solid, dry ground."}
 	return {"ok": true, "error": ""}
 
-func place(world: VoxelWorld, cell: Vector3i, facing := 0, initial_fuel := FireBalance.CAMPFIRE_INITIAL_BURN) -> bool:
+func place(world: VoxelWorld, cell: Vector3i, facing := 0, initial_fuel := FireBalance.CAMPFIRE_INITIAL_BURN, kind := "campfire") -> bool:
 	var check := can_place(world, cell)
 	if not check.ok:
 		return false
 	var state := FireState.new()
-	state.setup(FireBalance.CAMPFIRE_FUEL_CAPACITY, initial_fuel, false)
-	var id := "campfire_%d" % _next_id
+	state.setup(capacity_for_kind(kind), initial_fuel, false)
+	var id := "%s_%d" % [kind, _next_id]
 	_next_id += 1
-	_register(cell, {"id": id, "kind": "campfire", "facing": posmod(facing, 4), "state": state})
+	_register(cell, {"id": id, "kind": kind, "facing": posmod(facing, 4), "state": state})
 	_sync_visual(world, cell)
 	changed.emit(cell)
 	return true
+
+## Capacity in seconds for a supported fire source kind.
+static func capacity_for_kind(kind: String) -> float:
+	if kind == "campfire":
+		return FireBalance.CAMPFIRE_FUEL_CAPACITY
+	if kind == "hearth":
+		return FireBalance.HEARTH_FUEL_CAPACITY
+	if kind == "torch":
+		return FireBalance.TORCH_BURN_SECONDS
+	return 0.0
+
+## Supported fire source kinds.
+static func kinds() -> Array[String]:
+	return ["campfire", "hearth", "torch"]
 
 func place_torch(world: VoxelWorld, cell: Vector3i, facing: int, lit: bool, remaining: float) -> bool:
 	var check := can_place(world, cell)
@@ -168,7 +182,7 @@ func refuel_with_inventory(cell: Vector3i, bag: Inventory, slot: int) -> String:
 ## ingredients and products so dismantling never deletes stored items. Every
 ## stack gets its own landing cell and the whole recovery is planned before any
 ## state changes, so a full ground fails without losing the campfire either.
-func remove(world: VoxelWorld, cell: Vector3i, extra_recovery: Array = []) -> bool:
+func remove(world: VoxelWorld, cell: Vector3i, extra_recovery: Array = [], as_spent := true) -> bool:
 	if not entries.has(cell):
 		return false
 	var entry: Dictionary = entries[cell]
@@ -187,7 +201,8 @@ func remove(world: VoxelWorld, cell: Vector3i, extra_recovery: Array = []) -> bo
 	for stack: Variant in extra_recovery:
 		if stack is Dictionary and Items.DEFINITIONS.has(stack.get("item")) and Items.whole(stack.get("count"), 1, Items.DEFINITIONS[stack.item].stack):
 			recovery.append({"item": String(stack.item), "count": int(stack.count)})
-	recovery.append({"item": "spent_campfire", "count": 1})
+	if as_spent:
+		recovery.append({"item": "spent_campfire", "count": 1})
 	recovery.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return String(a.item) < String(b.item))
 	var landings: Array[Vector3i] = []
 	var planned := {}
@@ -239,6 +254,7 @@ static func validate_saved(raw: Variant, chunks_x: int, chunks_z: int) -> String
 	if not raw is Array or raw.size() > LIMIT:
 		return "invalid saved campfires"
 	var seen := {}
+	var seen_ids := {}
 	for entry: Variant in raw:
 		if not entry is Dictionary or not entry.get("id") is String or String(entry.id).strip_edges() == "":
 			return "invalid saved campfire"
@@ -251,12 +267,15 @@ static func validate_saved(raw: Variant, chunks_x: int, chunks_z: int) -> String
 		if seen.has(cell):
 			return "duplicate saved campfire"
 		seen[cell] = true
+		if seen_ids.has(String(entry.id)):
+			return "duplicate saved fire source identity"
+		seen_ids[String(entry.id)] = true
 		if not Items.whole(entry.get("facing"), 0, 3):
 			return "invalid saved campfire facing"
 		var kind := String(entry.get("kind", "campfire"))
-		if kind not in ["campfire", "torch"]:
+		if not FireSources.kinds().has(kind):
 			return "invalid saved fire source type"
-		var capacity := FireBalance.CAMPFIRE_FUEL_CAPACITY if kind == "campfire" else FireBalance.TORCH_BURN_SECONDS
+		var capacity := capacity_for_kind(kind)
 		var error := FireState.validate(entry.get("fire"), capacity)
 		if error != "":
 			return error
@@ -303,6 +322,7 @@ static func validate_saved_world(payload: Dictionary, chunks: Dictionary) -> Str
 	return ""
 
 func restore(world: VoxelWorld, raw: Array) -> String:
+	_next_id = 1
 	for entry: Dictionary in raw:
 		var coords: Array = entry.cell
 		var cell := Vector3i(coords[0], coords[1], coords[2])
@@ -310,11 +330,14 @@ func restore(world: VoxelWorld, raw: Array) -> String:
 		if not check.ok:
 			return "saved campfire placement is invalid"
 		var kind := String(entry.get("kind", "campfire"))
-		var capacity := FireBalance.CAMPFIRE_FUEL_CAPACITY if kind == "campfire" else FireBalance.TORCH_BURN_SECONDS
+		var capacity := capacity_for_kind(kind)
 		var state := FireState.new()
 		state.setup(capacity)
 		state.restore(entry.fire)
 		_register(cell, {"id": entry.id, "kind": kind, "facing": int(entry.facing), "state": state})
+		var suffix := String(entry.id).get_slice("_", 1)
+		if suffix.is_valid_int():
+			_next_id = maxi(_next_id, int(suffix) + 1)
 		_sync_visual(world, cell)
 	return ""
 
@@ -365,6 +388,9 @@ func _sync_visual(world: VoxelWorld, cell: Vector3i) -> void:
 	if kind_at(cell) == "torch":
 		model = TorchWorldModel.new()
 		model.setup(is_burning(cell), int(entries[cell].facing))
+	elif kind_at(cell) == "hearth":
+		model = HearthModel.new()
+		model.setup(is_burning(cell))
 	else:
 		model = CampfireModel.new()
 		model.setup(is_burning(cell))
@@ -377,6 +403,8 @@ func _update_visual(cell: Vector3i) -> void:
 	if visual != null and is_instance_valid(visual):
 		if visual is CampfireModel:
 			(visual as CampfireModel).set_active(is_burning(cell))
+		elif visual is HearthModel:
+			(visual as HearthModel).set_active(is_burning(cell))
 		elif visual is TorchWorldModel:
 			(visual as TorchWorldModel).set_lit(is_burning(cell))
 

@@ -180,6 +180,26 @@ func npc_list() -> Dictionary:
 		})
 	return {"ok": true, "error": "", "villagers": entries}
 
+func settlement_list() -> Dictionary:
+	if main == null or not main.is_playing():
+		return _result("No active world.")
+	return {"ok": true, "error": "", "settlements": main.world.settlements.get_all()}
+
+func settlement_assign(villager_id: String, settlement_id: String) -> Dictionary:
+	if main == null or not main.is_playing():
+		return _result("No active world.")
+	var manager := _manager()
+	if manager == null or manager.get_by_id(villager_id) == null:
+		return _result("Unknown villager. Use npc_list to list IDs.")
+	var error: String = main.world.assign_villager_home(villager_id, settlement_id)
+	return _result(error) if error != "" else {"ok": true, "error": "", "villager_id": villager_id, "settlement_id": settlement_id}
+
+func settlement_name(settlement_id: String, display_name: String) -> Dictionary:
+	if main == null or not main.is_playing():
+		return _result("No active world.")
+	var error: String = main.world.settlements.rename(settlement_id, display_name)
+	return _result(error) if error != "" else {"ok": true, "error": "", "settlement_id": settlement_id, "name": display_name.strip_edges()}
+
 func npc_status(target_id: String) -> Dictionary:
 	var manager := _manager()
 	if manager == null:

@@ -116,4 +116,5 @@
 <polygon points="14,48 50,48 44,54 20,54" fill="#4f3524"/>
 <polygon points="25,46 38,45 41,49 28,51" fill="#8a5b36"/>
 </g>
+<g transform="translate(192 384)"><polygon points="5,39 14,29 24,34 32,29 42,34 51,28 59,39 55,51 47,57 17,57 8,51" fill="#756f68"/><polygon points="5,39 14,29 24,34 18,43 8,47" fill="#b2a49b"/><polygon points="24,34 32,29 42,34 36,43 18,43" fill="#9b8f88"/><polygon points="42,34 51,28 59,39 55,47 36,43" fill="#675f5d"/><polygon points="10,47 19,43 32,48 45,43 55,47 52,54 14,54" fill="#534b49"/><polygon points="21,41 25,30 31,22 34,30 39,40 34,45 28,43" fill="#e18432"/><polygon points="27,40 29,30 33,24 34,34 37,40 33,45" fill="#ffca58"/><polygon points="30,38 33,31 35,38 33,42" fill="#fff0a2"/></g>
 </svg>

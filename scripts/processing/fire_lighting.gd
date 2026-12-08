@@ -59,8 +59,9 @@ func _candidates() -> Array[Dictionary]:
 	for cell: Vector3i in world.fire_sources.entries:
 		if world.fire_sources.is_burning(cell) and world.fire_sources.visual_for(cell) != null:
 			var at := Vector3(cell) + Vector3(0.5, 0.43, 0.5)
-			var torch := world.fire_sources.kind_at(cell) == "torch"
-			result.append({"key": "%s:%d,%d,%d" % ["torch" if torch else "campfire", cell.x, cell.y, cell.z], "position": at, "range": FireBalance.TORCH_LIGHT_RANGE if torch else FireBalance.CAMPFIRE_LIGHT_RANGE, "distance": _focus_position().distance_squared_to(at)})
+			var kind := world.fire_sources.kind_at(cell)
+			var is_torch := kind == "torch"
+			result.append({"key": "%s:%d,%d,%d" % [kind, cell.x, cell.y, cell.z], "position": at, "range": FireBalance.TORCH_LIGHT_RANGE if is_torch else FireBalance.CAMPFIRE_LIGHT_RANGE, "distance": _focus_position().distance_squared_to(at)})
 	for cell: Vector3i in world.stations.entries:
 		var station: ProcessingStation = world.stations.entries[cell]
 		if station.is_active() and world.stations.owns_visual(cell):

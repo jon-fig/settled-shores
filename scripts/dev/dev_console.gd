@@ -243,6 +243,9 @@ func _register_commands() -> void:
 	registry.register("npc_status", "npc_status ID", "Show one villager's controller, task, needs and failure reason", 1, 1, _cmd_npc_status)
 	registry.register("npc_actions", "npc_actions", "List the actions npc_action accepts and their arguments", 0, 0, _cmd_npc_actions)
 	registry.register("npc_action", "npc_action ID ACTION [ARGS]", "Dispatch a validated action to one villager, e.g. npc_action vlg_1 gather wood 2", 2, 8, _cmd_npc_action)
+	registry.register("settlement_list", "settlement_list", "List settlement IDs, names, hearth cells, radius and members", 0, 0, _cmd_settlement_list)
+	registry.register("settlement_assign", "settlement_assign NPC_ID SETTLEMENT_ID", "Assign a villager to one persistent home settlement", 2, 2, _cmd_settlement_assign)
+	registry.register("settlement_name", "settlement_name SETTLEMENT_ID NAME...", "Name or rename a settlement", 2, 8, _cmd_settlement_name)
 	registry.register("npc_cancel", "npc_cancel ID", "Cancel the selected villager's current action", 1, 1, _cmd_npc_cancel)
 	registry.register("npc_control", "npc_control ID on|off", "Take manual control of one villager, or hand it back to its controller", 2, 2, _cmd_npc_control)
 	registry.register("spectate", "spectate ID|off", "Follow a villager with the third-person spectator camera", 1, 1, _cmd_spectate)
@@ -763,6 +766,30 @@ func _cmd_npc_action(args: PackedStringArray) -> String:
 		detail += " %s" % str(request["destination"])
 	var suffix := "" if bool(result["manual"]) else " Manual control is off, so the villager's own controller may take over afterwards (npc_control ID on)."
 	return "%s started %s.%s" % [String(result["npc_id"]), detail, suffix]
+
+func _cmd_settlement_list(_args: PackedStringArray) -> String:
+	var result := api.settlement_list()
+	if not bool(result.get("ok", false)):
+		return "Error: " + String(result.get("error", "No active world."))
+	var settlements: Array = result.get("settlements", [])
+	if settlements.is_empty():
+		return "No settlements have been established."
+	var lines: Array[String] = ["Settlements:"]
+	for settlement: Dictionary in settlements:
+		var members := PackedStringArray()
+		for member: Variant in settlement.get("members", []):
+			members.append(String(member))
+		lines.append("  %s  %s  hearth=%s  radius=%d  members=%s" % [String(settlement.id), String(settlement.name), str(settlement.cell), int(settlement.radius), ", ".join(members)])
+	return "\n".join(lines)
+
+func _cmd_settlement_assign(args: PackedStringArray) -> String:
+	var result := api.settlement_assign(String(args[0]), String(args[1]))
+	return "Error: " + String(result.error) if not bool(result.ok) else "%s now belongs to %s." % [String(result.villager_id), String(result.settlement_id)]
+
+func _cmd_settlement_name(args: PackedStringArray) -> String:
+	var display_name := " ".join(args.slice(1)).strip_edges()
+	var result := api.settlement_name(String(args[0]), display_name)
+	return "Error: " + String(result.error) if not bool(result.ok) else "Settlement %s is now named %s." % [String(result.settlement_id), String(result.name)]
 
 func _cmd_npc_cancel(args: PackedStringArray) -> String:
 	var result: Dictionary = api.npc_cancel(String(args[0]))
