@@ -226,25 +226,41 @@ func _furnace_interface() -> void:
 	tf.check(world.place_furnace(cell, 0), "the furnace places beside the player")
 	var station := world.stations.get_station(cell)
 	var bag := player.survival.inventory
-	bag.add("log", 2)
+	bag.add("log", 1)
 	bag.add("stick", 1)
 
 	tf.equal(ui.open(player, world, station), "", "the furnace interface opens")
 	tf.check(ui.is_open and ui.visible, "the interface is visible while open")
 	ui.select_recipe("charcoal")
 	tf.equal(ui._recipe_label.text, "1 × Wood log  →  1 × Charcoal", "furnace recipe details show the full ingredient and output")
-	ui.select_player_slot(_bag_slot(bag, "log"))
-	ui.insert_selected(1)
+	var log_slot := _bag_slot(bag, "log")
+	var log_drag := ui._drag_payload(null, "player", "", log_slot)
+	tf.check(not log_drag.is_empty(), "a processing inventory stack provides drag data")
+	tf.check(ui._can_drop_on_slot(null, log_drag, "station", ProcessingStation.SLOT_INPUT, 0), "a log can be dropped on furnace ingredients")
+	ui._drop_on_slot(null, log_drag, "station", ProcessingStation.SLOT_INPUT, 0)
 	tf.equal(station.input.count("log"), 1, "the interface inserts wood into the input slot")
+	bag.add("log", 1)
+	var fuel_drag := ui._drag_payload(null, "player", "", log_slot)
+	tf.check(ui._can_drop_on_slot(null, fuel_drag, "station", ProcessingStation.SLOT_FUEL, 0), "a log can be explicitly dropped on furnace fuel")
+	ui._drop_on_slot(null, fuel_drag, "station", ProcessingStation.SLOT_FUEL, 0)
+	tf.equal(station.fuel.count("log"), 1, "dropping on fuel routes the log to fuel, not ingredients")
+	tf.equal(bag.count("log"), 0, "successful drag transfers debit the source bag")
 
 	bag.add("cobblestone", 1)
 	ui.select_player_slot(_bag_slot(bag, "cobblestone"))
 	tf.check(ui._insert_button.disabled, "the interface disables inserting an invalid item")
+	var invalid_drag := ui._drag_payload(null, "player", "", _bag_slot(bag, "cobblestone"))
+	tf.check(not ui._can_drop_on_slot(null, invalid_drag, "station", ProcessingStation.SLOT_INPUT, 0), "an incompatible item is rejected by a processing drop target")
+	# The dragged log already occupies the furnace's single fuel slot.
+	var bag_logs_before_take := bag.count("log")
+	ui.select_station_stack(ProcessingStation.SLOT_FUEL, 0)
+	ui.take_selected(1)
+	tf.equal(bag.count("log"), bag_logs_before_take + 1, "selection-based Take retrieves the original dragged fuel")
 	ui.select_player_slot(_bag_slot(bag, "stick"))
 	ui._destination_select.select(1)
 	ui._destination_select.item_selected.emit(1)
 	ui.insert_selected(1)
-	tf.equal(station.fuel.count("stick"), 1, "the interface inserts a valid fuel")
+	tf.equal(station.fuel.count("stick"), 1, "selection-based Insert routes valid fuel into the available fuel slot")
 
 	ui.close()
 	tf.check(not ui.is_open and not ui.visible, "closing the interface hides it")
@@ -258,9 +274,17 @@ func _furnace_interface() -> void:
 	tf.equal(station.output.count("charcoal"), 1, "processing continues after the interface closes")
 
 	tf.equal(ui.open(player, world, station), "", "the interface reopens during processing")
-	ui.select_station_slot("output")
-	ui.take_selected(1)
-	tf.equal(bag.count("charcoal"), 1, "finished charcoal can be taken from the output slot")
+	# A direct station-to-bag drop respects the hovered player slot and updates
+	# both inventories together through the same inventory transaction layer.
+	var charcoal_index := _first_empty_slot(bag)
+	var output_index := _bag_slot(station.output, "charcoal")
+	if output_index >= 0:
+		var output_drag := ui._drag_payload(null, "station", ProcessingStation.SLOT_OUTPUT, output_index)
+		tf.check(ui._can_drop_on_slot(null, output_drag, "player", "", charcoal_index), "a completed output can be dropped onto an empty bag slot")
+		ui._drop_on_slot(null, output_drag, "player", "", charcoal_index)
+		tf.equal(bag.count("charcoal"), 1, "dragging completed charcoal retrieves it from the output slot")
+	else:
+		tf.check(false, "the completed charcoal is available for drag retrieval")
 	tf.check(ui.get_status().has("fuel_remaining"), "the interface reports remaining fuel")
 	ui.close()
 
@@ -287,14 +311,48 @@ func _furnace_interface() -> void:
 		"wrapped campfire details show every ingredient and returned container")
 	tf.equal(campfire_ui._recipe_label.autowrap_mode, TextServer.AUTOWRAP_WORD_SMART,
 		"long recipe details wrap instead of hiding quantities")
+	for item: String in ["carrot", "tomato", "bucket_water", "wooden_bowl"]:
+		bag.add(item, 1)
+	var previous_soup_count := bag.count("vegetable_soup")
+	var previous_bucket_count := bag.count("bucket_empty")
+	campfire_ui.select_recipe("vegetable_soup")
+	for item: String in ["carrot", "tomato", "bucket_water", "wooden_bowl"]:
+		var source_index := _bag_slot(bag, item)
+		var drag := campfire_ui._drag_payload(null, "player", "", source_index)
+		var input_index := ["carrot", "tomato", "bucket_water", "wooden_bowl"].find(item)
+		tf.check(campfire_ui._can_drop_on_slot(null, drag, "station", ProcessingStation.SLOT_INPUT, input_index), "%s can be dropped into the campfire recipe" % item)
+		campfire_ui._drop_on_slot(null, drag, "station", ProcessingStation.SLOT_INPUT, input_index)
+	var campfire_log_slot := _bag_slot(bag, "log")
+	var campfire_invalid := campfire_ui._drag_payload(null, "player", "", campfire_log_slot)
+	tf.check(not campfire_ui._can_drop_on_slot(null, campfire_invalid, "station", ProcessingStation.SLOT_INPUT, 0), "the campfire rejects furnace fuel as an ingredient")
+	tf.check(world.fire_sources.ignite(campfire_cell), "the test campfire can be lit")
+	campfire_station.advance(20.0)
+	tf.equal(campfire_station.output.count("vegetable_soup"), 1, "the campfire completes the dragged soup recipe")
+	var soup_output := _bag_slot(campfire_station.output, "vegetable_soup")
+	var soup_drag := campfire_ui._drag_payload(null, "station", ProcessingStation.SLOT_OUTPUT, soup_output)
+	var bag_target := _first_empty_slot(bag)
+	campfire_ui._drop_on_slot(null, soup_drag, "player", "", bag_target)
+	tf.equal(bag.count("vegetable_soup"), previous_soup_count + 1, "drag-and-drop retrieves the cooked campfire meal")
+	var bucket_output := _bag_slot(campfire_station.output, "bucket_empty")
+	var bucket_drag := campfire_ui._drag_payload(null, "station", ProcessingStation.SLOT_OUTPUT, bucket_output)
+	campfire_ui._drop_on_slot(null, bucket_drag, "player", "", _first_empty_slot(bag))
+	tf.equal(bag.count("bucket_empty"), previous_bucket_count + 1, "drag-and-drop retrieves the returned cooking container")
 	campfire_ui.close()
 	tf.check(world.remove_campfire(campfire_cell), "the campfire interface test removes its temporary fire")
 	if world.drops.has(campfire_cell):
 		world._take_drop(campfire_cell, 0)
+	for item: String in ["vegetable_soup", "bucket_empty", "carrot", "tomato", "bucket_water", "wooden_bowl"]:
+		bag.remove(item, bag.count(item))
 
 func _bag_slot(bag: Inventory, item: String) -> int:
 	for index in range(bag.capacity):
 		if String(bag.slot_at(index).get("item", "")) == item:
+			return index
+	return -1
+
+func _first_empty_slot(bag: Inventory) -> int:
+	for index in range(bag.capacity):
+		if bag.slot_at(index).is_empty():
 			return index
 	return -1
 

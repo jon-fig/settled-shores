@@ -333,6 +333,54 @@ func transfer_from_slot(other: Inventory, id: String, quantity: Variant, source_
 	other.changed.emit()
 	return ""
 
+## Moves up to [param quantity] items between explicit slots in one atomic
+## inventory transaction. Used by processing drag-and-drop so dropping onto a
+## player slot respects that slot instead of silently choosing another one.
+func transfer_slot_to(other: Inventory, source_index: int, target_index: int, quantity: Variant) -> String:
+	if other == null or other == self:
+		return "Choose another inventory."
+	if not _valid_slot(source_index) or not other._valid_slot(target_index):
+		return "That slot is no longer available."
+	if not Items.whole(quantity, 1, 32768):
+		return "Choose a positive quantity."
+	var source: Dictionary = _slots[source_index]
+	if source.is_empty():
+		return "That slot is empty."
+	var id := String(source.get("item", ""))
+	var amount := mini(int(quantity), int(source.get("count", 0)))
+	var destination: Dictionary = other._slots[target_index]
+	if not destination.is_empty() and String(destination.get("item", "")) != id:
+		return "That inventory slot holds another item."
+	var stack_limit := int(Items.DEFINITIONS.get(id, {}).get("stack", 1))
+	var room := stack_limit - int(destination.get("count", 0))
+	if amount > room:
+		amount = room
+	if amount <= 0:
+		return "That inventory slot is full."
+	# Stateful torch instances are not valid processing products, but preserving
+	# their metadata here keeps this inventory primitive safe for general use.
+	if _is_torch_instance(id):
+		if amount != 1 or not destination.is_empty():
+			return "A torch must be moved into an empty slot by itself."
+		other._slots[target_index] = source.duplicate(true)
+		_slots[source_index] = {}
+	else:
+		var next_source: Array[Dictionary] = _slots.duplicate(true)
+		var next_target: Array[Dictionary] = other._slots.duplicate(true)
+		_debit(next_source, source_index, amount)
+		if destination.is_empty():
+			next_target[target_index] = {"item": id, "count": amount}
+		else:
+			next_target[target_index]["count"] = int(destination.count) + amount
+		_apply(next_source)
+		other._apply(next_target)
+		changed.emit()
+		other.changed.emit()
+		return ""
+	changed.emit()
+	other.changed.emit()
+	return ""
+
 ## Replaces one fresh or extinguished torch with an individual burning instance.
 ## Unlit fresh torches remain stackable; stateful torches never merge.
 func ignite_torch(slot_index: int) -> String:

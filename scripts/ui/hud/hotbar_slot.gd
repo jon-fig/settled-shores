@@ -15,6 +15,10 @@ var selected := false
 var _icon: ItemIcon
 var _key_label: Label
 var _count_label: Label
+var drag_data_provider: Callable
+var drop_validator: Callable
+var drop_handler: Callable
+var _drop_state := 0
 
 func setup(p_index: int) -> void:
 	slot_index = p_index
@@ -133,6 +137,43 @@ func _gui_input(event: InputEvent) -> void:
 			activated.emit(slot_index, event.alt_pressed, event.shift_pressed)
 			accept_event()
 
+func _get_drag_data(_at_position: Vector2) -> Variant:
+	if not interactive or not drag_data_provider.is_valid():
+		return null
+	var payload: Variant = drag_data_provider.call(self)
+	if not payload is Dictionary or payload.is_empty():
+		return null
+	var preview := HotbarSlot.new()
+	preview.interactive = false
+	preview.custom_minimum_size = Vector2(48, 48)
+	preview.setup(slot_index)
+	if item_id != "":
+		preview.set_item(item_id, int(payload.get("count", count)))
+	set_drag_preview(preview)
+	return payload
+
+func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
+	_drop_state = 0
+	if interactive and drop_validator.is_valid() and data is Dictionary:
+		_drop_state = 1 if bool(drop_validator.call(self, data)) else -1
+	_apply_style()
+	return _drop_state == 1
+
+func _drop_data(_at_position: Vector2, data: Variant) -> void:
+	_drop_state = 0
+	_apply_style()
+	if interactive and drop_handler.is_valid() and data is Dictionary:
+		drop_handler.call(self, data)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_DRAG_END:
+		_drop_state = 0
+		_apply_style()
+
 func _apply_style() -> void:
 	var highlighted := interactive and (has_focus() or Rect2(Vector2.ZERO, size).has_point(get_local_mouse_position()))
-	add_theme_stylebox_override("panel", HudTheme.slot_style(selected, equipped, highlighted))
+	var style := HudTheme.slot_style(selected, equipped, highlighted)
+	if _drop_state != 0:
+		style.border_color = HudTheme.GOOD if _drop_state > 0 else HudTheme.BAD
+		style.set_border_width_all(3)
+	add_theme_stylebox_override("panel", style)

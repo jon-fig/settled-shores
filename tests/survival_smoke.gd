@@ -306,10 +306,11 @@ func _inventory_and_input() -> void:
 	tf.equal(world.get_block(cell), Blocks.AIR, "collected log is absent from authoritative terrain")
 	_press("inventory")
 	var ui: InventoryPanel = main.inventory_ui
+	var plank_count_before := bag.count("plank")
 	ui.select_recipe("plank")
 	ui._craft()
 	ui.advance_craft(SurvivalBalance.craft_seconds("plank") + 0.1)
-	tf.equal(bag.count("plank"), 4, "inventory recipe button crafts into the player's bag")
+	tf.equal(bag.count("plank"), plank_count_before + 4, "inventory recipe button adds four planks to the player's bag")
 	tf.check(ui._slots.filter(func(slot: HotbarSlot) -> bool: return slot.item_id != "").size() == bag.stacks().size(), "visible inventory reflects the resulting stacks")
 	player.survival.needs.energy = 20.0
 	ui.rest_requested.emit()

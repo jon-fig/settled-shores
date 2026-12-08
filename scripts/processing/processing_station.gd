@@ -444,7 +444,7 @@ func deposit_target(item: String) -> String:
 	return ""
 
 ## Moves items from the player bag into ingredients or fuel. Returns an error.
-func deposit(bag: Inventory, player_slot: int, quantity: Variant, destination := "") -> String:
+func deposit(bag: Inventory, player_slot: int, quantity: Variant, destination := "", target_stack := -1) -> String:
 	if bag == null:
 		return "No inventory."
 	var stack := bag.slot_at(player_slot)
@@ -463,13 +463,15 @@ func deposit(bag: Inventory, player_slot: int, quantity: Variant, destination :=
 	amount = mini(amount, slot(target).space_for(item))
 	if amount <= 0:
 		return "Station full."
+	if target_stack >= 0:
+		return bag.transfer_slot_to(slot(target), player_slot, target_stack, amount)
 	return bag.transfer(slot(target), item, amount)
 
 ## Moves items from a station slot back to the player. The output slot yields
 ## completed goods; ingredients and fuel can be taken back before they are used.
 ## [param stack_index] selects an absolute inventory slot and defaults to the
 ## first. Absolute indices stay stable while other stacks are emptied.
-func withdraw(bag: Inventory, slot_name: String, quantity: Variant, stack_index := 0) -> String:
+func withdraw(bag: Inventory, slot_name: String, quantity: Variant, stack_index := 0, bag_slot := -1) -> String:
 	if bag == null:
 		return "No inventory."
 	var inventory := slot(slot_name)
@@ -484,6 +486,8 @@ func withdraw(bag: Inventory, slot_name: String, quantity: Variant, stack_index 
 		return "That slot is empty."
 	var item := String(stack.item)
 	var amount := mini(int(quantity), int(stack.count))
+	if bag_slot >= 0:
+		return inventory.transfer_slot_to(bag, stack_index, bag_slot, amount)
 	if bag.space_for(item) < amount:
 		return "Inventory is full."
 	return inventory.transfer_from_slot(bag, item, amount, stack_index)

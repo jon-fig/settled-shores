@@ -185,6 +185,7 @@ func _build() -> void:
 		slot.setup(index)
 		grid.add_child(slot)
 		slot.activated.connect(_on_player_slot_activated)
+		_bind_drag_slot(slot, "player", "", index)
 		_player_slots.append(slot)
 
 	var status := PanelContainer.new()
@@ -227,7 +228,7 @@ func _build() -> void:
 	_feedback.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
-	_label(layout, "Click a slot to select it · Insert moves ingredients in · Take moves them back · Esc closes", 11, HudTheme.MUTED)
+	_label(layout, "Drag items between your bag and compatible station slots · Alt-drag one item · Green/red outlines show validity · Insert/Take also work · Esc closes", 11, HudTheme.MUTED)
 
 func _configure_destinations() -> void:
 	_destination_select.clear()
@@ -266,6 +267,7 @@ func _rebuild_station_slots() -> void:
 			slot.setup(index)
 			grid.add_child(slot)
 			slot.activated.connect(_on_station_slot_activated.bind(name, index))
+			_bind_drag_slot(slot, "station", name, index)
 			slots.append(slot)
 		_station_slots[name] = slots
 
@@ -504,6 +506,94 @@ func _take_selected() -> void:
 		var error := station.withdraw(_bag, _selection_slot, int(_quantity.value), _selection_index)
 		_set_feedback(error if error != "" else "Moved to your bag.", "warning" if error != "" else "success")
 		_refresh()
+
+func _bind_drag_slot(slot: HotbarSlot, side: String, slot_name: String, index: int) -> void:
+	slot.drag_data_provider = Callable(self, "_drag_payload").bind(side, slot_name, index)
+	slot.drop_validator = Callable(self, "_can_drop_on_slot").bind(side, slot_name, index)
+	slot.drop_handler = Callable(self, "_drop_on_slot").bind(side, slot_name, index)
+
+func _drag_payload(_slot: HotbarSlot, side: String, slot_name: String, index: int) -> Dictionary:
+	if not is_open or station == null or _bag == null or _target_error() != "":
+		return {}
+	var inventory := _bag if side == "player" else station.slot(slot_name)
+	if inventory == null:
+		return {}
+	var stack := inventory.slot_at(index)
+	if stack.is_empty():
+		return {}
+	return {
+		"panel_id": get_instance_id(),
+		"source_side": side,
+		"source_slot": slot_name,
+		"source_index": index,
+		"item": String(stack.get("item", "")),
+		"count": 1 if Input.is_key_pressed(KEY_ALT) else int(stack.get("count", 0)),
+	}
+
+func _can_drop_on_slot(_slot: HotbarSlot, data: Dictionary, target_side: String, target_name: String, target_index: int) -> bool:
+	if not is_open or station == null or _bag == null or _target_error() != "":
+		return false
+	if int(data.get("panel_id", 0)) != get_instance_id():
+		return false
+	var item := String(data.get("item", ""))
+	var source_side := String(data.get("source_side", ""))
+	var source_name := String(data.get("source_slot", ""))
+	var source_index := int(data.get("source_index", -1))
+	if item == "" or source_index < 0:
+		return false
+	var source_inventory := _bag if source_side == "player" else station.slot(source_name)
+	if source_inventory == null or source_inventory.slot_at(source_index).get("item", "") != item:
+		return false
+	if source_side == target_side:
+		return false
+	if source_side == "player" and target_side == "station":
+		if target_name not in [ProcessingStation.SLOT_INPUT, ProcessingStation.SLOT_FUEL]:
+			return false
+		var target_inventory := station.slot(target_name)
+		if target_inventory == null or target_index < 0 or target_index >= target_inventory.capacity:
+			return false
+		var destination := target_inventory.slot_at(target_index)
+		if not destination.is_empty() and String(destination.get("item", "")) != item:
+			return false
+		if int(destination.get("count", 0)) >= int(Items.DEFINITIONS.get(item, {}).get("stack", 1)):
+			return false
+		return station.can_accept(target_name, item) == ""
+	if source_side == "station" and target_side == "player":
+		if source_name not in [ProcessingStation.SLOT_INPUT, ProcessingStation.SLOT_FUEL, ProcessingStation.SLOT_OUTPUT]:
+			return false
+		if target_index < 0 or target_index >= _bag.capacity:
+			return false
+		var destination := _bag.slot_at(target_index)
+		if not destination.is_empty() and String(destination.get("item", "")) != item:
+			return false
+		return int(destination.get("count", 0)) < int(Items.DEFINITIONS.get(item, {}).get("stack", 1))
+	return false
+
+func _drop_on_slot(slot: HotbarSlot, data: Dictionary, target_side: String, target_name: String, target_index: int) -> void:
+	if not _can_drop_on_slot(slot, data, target_side, target_name, target_index):
+		_set_feedback("That transfer is no longer valid.", "warning")
+		return
+	var amount := mini(int(data.get("count", 0)), int(_source_stack(data).get("count", 0)))
+	var error := ""
+	if String(data.source_side) == "player":
+		# Destination section is explicit: an item dropped on FUEL never falls
+		# through to automatic ingredient selection, even when both accept it.
+		var target_inventory := station.slot(target_name)
+		var destination := target_inventory.slot_at(target_index)
+		var limit := int(Items.DEFINITIONS.get(String(data.item), {}).get("stack", 1))
+		amount = mini(amount, limit - int(destination.get("count", 0)))
+		error = station.deposit(_bag, int(data.source_index), amount, target_name, target_index)
+	else:
+		error = station.withdraw(_bag, String(data.source_slot), amount, int(data.source_index), target_index)
+	_set_feedback(error if error != "" else "Moved %s." % Items.label(String(data.item)), "warning" if error != "" else "success")
+	_refresh()
+
+func _source_stack(data: Dictionary) -> Dictionary:
+	if station == null or _bag == null:
+		return {}
+	var inventory := _bag if String(data.get("source_side", "")) == "player" else station.slot(String(data.get("source_slot", "")))
+	var index := int(data.get("source_index", -1))
+	return inventory.slot_at(index) if inventory != null and index >= 0 and index < inventory.capacity else {}
 
 func _on_recipe_selected(index: int) -> void:
 	if station == null:

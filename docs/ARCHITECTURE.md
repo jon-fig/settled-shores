@@ -78,8 +78,21 @@ processing runs independent of the interface and resident visuals. A campfire
 station points at its existing persistent `FireState`; cooking advances only
 while it burns and never owns or consumes fuel separately. The normal fire tick
 continues burning while cooking is active. Furnace and campfire panels share
-validated deposit/withdraw methods. Dismantling recovers all station stacks
-through ground pickups and refuses removal if drops cannot safely fit.
+validated deposit/withdraw methods. Dragging from the bag into the ingredients
+or fuel area calls the same station deposit transaction as Insert; dragging a
+station stack back to a bag slot uses an atomic explicit-slot inventory
+transfer. Every drop revalidates the current stack, station and target
+capacity, so a processing tick or NPC transfer during a drag cannot duplicate
+or erase items. Alt-drag transfers one item; ordinary drag transfers up to the
+whole source stack and destination capacity. The selection-based Insert/Take
+controls remain available. Dismantling recovers all station stacks through
+ground pickups and refuses removal if drops cannot safely fit.
+
+Furnaces, campfires, torches and settlement hearths require solid dry support.
+The supporting terrain cell is reserved while the structure exists, so a
+player or villager terrain edit cannot leave a supported object suspended.
+Remove the structure first; its recoverable state is then emitted as ground
+pickups. Bed footprints use the same terrain-edit protection.
 Furnace rows keep the optional station payload, now including recipe selection
 and multiple stacks; campfire cooking is an optional payload associated with
 the fire cell. Earlier single-input furnace rows default to automatic recipe
