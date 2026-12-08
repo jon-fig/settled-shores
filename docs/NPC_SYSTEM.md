@@ -70,6 +70,10 @@ A one-block rise is still climbed with a single step impulse, but the impulse is
 applied only when the body is not already rising and at most once per 0.35 s.
 Previously it was rewritten every tick, cancelling gravity and launching the
 villager about two blocks up; in a one-deep crossing this happened 65 times.
+Wading contact also enables the bank-exit impulse. For 0.70 s after that
+impulse, buoyancy yields to gravity so the hop keeps its vertical arc instead
+of being pressed back to the water surface. A bounded real-physics regression
+crosses a one-block-deep channel and reaches a bank one block above its surface.
 Water waypoints compare against the real water surface, so flowing levels below
 the integer cell top are accepted. `npc_tick`, `npc_replans` and
 `npc_stuck_strikes` are available in `profile report` for spike attribution.
