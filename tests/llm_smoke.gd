@@ -23,6 +23,9 @@ func run(tf: TestFramework, main: Node) -> void:
 	_world = main.world
 	_manager = main.npc_manager
 	_player = main.player
+	var ai_snapshot: Dictionary = main._ai_snapshot()
+	_tf.check((ai_snapshot.get("credentials", {}) as Dictionary).has("gemini"),
+		"AI settings expose Gemini credential availability")
 	_ada = _manager.get_by_id("vlg_1")
 	if _ada == null or _world == null:
 		tf.check(false, "Ada and a world are available for the LLM scene test")

@@ -7,6 +7,8 @@ func run(tf: TestFramework, main: Node) -> void:
 	var tree: SceneTree = main.get_tree()
 	await _item_commands(tf, main)
 	await _exchange(tf, main, tree)
+	await _settlement_commands(tf, main)
+	_home_return_priority(tf, main)
 	await _persistence(tf, main)
 	await _search_report(tf, main)
 
@@ -224,6 +226,93 @@ func _persistence(tf: TestFramework, main: Node) -> void:
 	if restored != null:
 		tf.equal(restored.survival.inventory.count("plank"), expected,
 			"an exchanged villager stack survives save and reload")
+		tf.equal(String(main.world.home_settlement(npc_id).get("id", "")), "settlement_1", "villager home membership survives save and reload")
+
+func _settlement_commands(tf: TestFramework, main: Node) -> void:
+	tf.begin_suite("Round 6 settlement setup commands")
+	var world: VoxelWorld = main.world
+	var x := floori(world.spawn_position.x) + 4
+	var z := floori(world.spawn_position.z)
+	var y := -1
+	for probe in range(WorldConfig.WORLD_HEIGHT - 1, 0, -1):
+		if Blocks.is_solid(world.get_block(Vector3i(x, probe, z))):
+			y = probe + 1
+			break
+	tf.check(y > 0, "the settlement setup test found supported terrain")
+	if y <= 0:
+		return
+	var cell := Vector3i(x, y, z)
+	tf.check(world.place_settlement_hearth(cell), "the world API places a test settlement hearth")
+	var settlements := world.settlements.get_all()
+	if settlements.is_empty() or main.npc_manager.npcs.is_empty():
+		tf.check(false, "the setup test created a settlement and villager")
+		return
+	var id := String(settlements[0].id)
+	var villager: Villager = main.npc_manager.npcs[0]
+	var console: DevConsole = main.dev_console
+	tf.check(console.execute("settlement_list").contains(id), "players can identify the settlement ID in the console")
+	tf.check(console.execute("settlement_name %s Hearth Village" % id).contains("Hearth Village"), "players can name a settlement")
+	tf.check(console.execute("settlement_assign %s %s" % [villager.npc_id, id]).contains("now belongs"), "players can assign a villager home")
+	tf.equal(String(world.home_settlement(villager.npc_id).get("id", "")), id, "the assignment updates the authoritative registry")
+
+func _home_return_priority(tf: TestFramework, main: Node) -> void:
+	tf.begin_suite("Round 6 home-return priority")
+	var world: VoxelWorld = main.world
+	if main.npc_manager.npcs.is_empty() or world.settlements.get_all().is_empty():
+		tf.check(false, "the home-return test has a villager and settlement")
+		return
+	var npc: Villager = main.npc_manager.npcs[0]
+	npc._set_state(Villager.STATE_IDLE)
+	npc.tasks.current.clear()
+	npc.tasks.suspended.clear()
+	npc.tasks.rest.reset(npc)
+	npc.tasks._reset_execution()
+	npc.stop_moving()
+	npc.set_controller(null)
+	npc._home_returning = false
+	npc.survival.needs.energy = 70.0
+	npc.survival.needs.satiety = 100.0
+	npc.survival.needs.hydration = 100.0
+	npc.survival.pending = {"satiety": [], "hydration": []}
+	var home := world.home_settlement(npc.npc_id)
+	var home_cell := SettlementRegistry._cell_of(home)
+	for dx in range(-12, 13):
+		for dz in range(-12, 13):
+			var candidate := home_cell + Vector3i(dx, 0, dz)
+			if Vector2i(dx, dz).length() > 5.0 and world.is_walkable(candidate):
+				npc.global_position = VoxelNavigation.center_of(candidate)
+				break
+		if npc.get_cell().distance_to(home_cell) > 5:
+			break
+	var target := SettlementRegistry.home_target_cell(world, home, npc.npc_id)
+	tf.check(target != Vector3i.ZERO, "the hearth has a reachable home destination in generated terrain")
+	for phase: Array in [[20, "evening"], [0, "night"]]:
+		npc._set_state(Villager.STATE_IDLE)
+		world.clock.set_time(int(phase[0]), 0)
+		npc._home_retry_cooldown = 0.0
+		npc._home_failure_seen = false
+		npc._home_returning = false
+		npc.tasks.last_result.clear()
+		npc.simulate_step(1.0 / 60.0)
+		var current_action := String(npc.tasks.current.get("request", {}).get("action", ""))
+		var last_action := String(npc.tasks.last_result.get("action", ""))
+		tf.check(current_action == "return_home" or last_action == "return_home",
+			"%s home return is scheduled before automatic rest (state=%s, task=%s, last=%s, home=%s, target=%s, cell=%s, routine=%s, energy=%.1f, rest=%s)" % [String(phase[1]), npc.get_state_name(), current_action, last_action, String(world.home_settlement(npc.npc_id).get("id", "")), str(target), str(npc.get_cell()), DailyRoutine.phase(world.clock, npc.npc_id), npc.survival.needs.energy, npc.tasks.rest.phase])
+		npc.tasks.current.clear()
+		npc.tasks.suspended.clear()
+		npc.tasks.rest.reset(npc)
+		npc.tasks._reset_execution()
+		npc.stop_moving()
+	npc.survival.needs.hydration = SurvivalState.CRITICAL_RESERVE
+	npc._home_returning = false
+	npc._home_retry_cooldown = 0.0
+	npc.tasks.last_result.clear()
+	world.clock.set_time(20, 0)
+	npc._maybe_return_home()
+	tf.check(npc.tasks.current.is_empty(), "a critical hydration need takes priority over returning home")
+	npc.survival.needs.hydration = 100.0
+	world.clock.set_time(12, 0)
+	npc.survival.needs.energy = 100.0
 
 # ---------------------------------------------------------------------------
 # Search diagnostics
