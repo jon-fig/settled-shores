@@ -1269,23 +1269,24 @@ func _process(delta: float) -> void:
 		hud.set_interaction_prompt("E — Board boat")
 		return
 	if world.aimed_station(camera.global_position, -camera.global_basis.z, INTERACT_RANGE) != ProcessingStations.NO_CELL:
-		hud.set_interaction_prompt("E — Use stone furnace")
+		hud.set_interaction_prompt("E — Use furnace · Hold left click — Dismantle")
 		return
 	var campfire := world.aimed_campfire(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
 	if campfire != FireSources.NO_CELL:
 		var fire := "E — Light campfire (hold)" if not world.fire_sources.is_burning(campfire) else "E — Extinguish campfire"
-		hud.set_interaction_prompt("%s · F — Cook" % fire)
+		hud.set_interaction_prompt("%s · F — Cook · Hold left click — Dismantle" % fire)
 		return
 	var hearth := world.aimed_hearth(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
 	if hearth != FireSources.NO_CELL:
 		var home := world.settlement_at_cell(hearth)
 		var label := String(home.get("name", "Settlement"))
 		var fire := "E — Light hearth (hold)" if not world.fire_sources.is_burning(hearth) else "E — Extinguish hearth"
-		hud.set_interaction_prompt("%s · %s" % [label, fire])
+		hud.set_interaction_prompt("%s · %s · Hold left click — Dismantle" % [label, fire])
 		return
 	var fire_cell := world.aimed_fire_source(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
-	if fire_cell != FireSources.NO_CELL and world.fire_sources.kind_at(fire_cell) == "torch" and world.fire_sources.is_burning(fire_cell):
-		hud.set_interaction_prompt("E — Extinguish torch")
+	if fire_cell != FireSources.NO_CELL and world.fire_sources.kind_at(fire_cell) == "torch":
+		var torch_action := "E — Extinguish torch · " if world.fire_sources.is_burning(fire_cell) else ""
+		hud.set_interaction_prompt("%sHold left click — Dismantle torch" % torch_action)
 		return
 	if player.aimed_sleeping_place(INTERACT_RANGE) != BedSites.NONE:
 		hud.set_interaction_prompt("E — Sleep in bed")

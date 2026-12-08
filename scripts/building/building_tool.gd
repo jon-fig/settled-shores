@@ -302,7 +302,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					cancel_harvest()
 					_campfire_target = aimed_fire
 					_campfire_remaining = 1.0
-					_action_label = "Dismantling settlement hearth" if world.fire_sources.kind_at(aimed_fire) == "hearth" else "Dismantling campfire"
+					_action_label = _fire_dismantle_label(aimed_fire)
 					get_viewport().set_input_as_handled()
 					return
 				var hit := _current_target()
@@ -769,8 +769,18 @@ func action_label() -> String:
 	if _station_target != ProcessingStations.NO_CELL:
 		return "Dismantling furnace"
 	if _campfire_target != FireSources.NO_CELL:
-		return "Dismantling campfire"
+		return _fire_dismantle_label(_campfire_target)
 	return ""
+
+func _fire_dismantle_label(cell: Vector3i) -> String:
+	if world == null:
+		return "Dismantling fire source"
+	match world.fire_sources.kind_at(cell):
+		"hearth":
+			return "Dismantling settlement hearth"
+		"torch":
+			return "Dismantling placed torch"
+	return "Dismantling campfire"
 
 func cancel_harvest() -> void:
 	_bed_target = BedSites.NONE
@@ -823,10 +833,17 @@ func _physics_process(delta: float) -> void:
 			return
 		_campfire_remaining -= delta
 		if _campfire_remaining <= 0.0:
-			var is_hearth := world.fire_sources.kind_at(_campfire_target) == "hearth"
-			var removed := world.remove_settlement_hearth(_campfire_target) if is_hearth else world.remove_campfire(_campfire_target)
+			var kind := world.fire_sources.kind_at(_campfire_target)
+			var removed := false
+			if kind == "hearth":
+				removed = world.remove_settlement_hearth(_campfire_target)
+			elif kind == "campfire":
+				removed = world.remove_campfire(_campfire_target)
+			else:
+				removed = world.fire_sources.remove(world, _campfire_target)
 			cancel_harvest()
-			feedback.emit(("Recovered settlement hearth and fuel." if is_hearth else "Recovered spent campfire.") if removed else "Collect ground items before dismantling more.")
+			var recovery_message := "Recovered settlement hearth and fuel." if kind == "hearth" else ("Recovered placed torch." if kind == "torch" else "Recovered spent campfire.")
+			feedback.emit(recovery_message if removed else "Collect ground items before dismantling more.")
 		return
 	if _bed_target != BedSites.NONE:
 		var camera: Camera3D = player.get_camera()

@@ -384,6 +384,7 @@ func _sync_visual(world: VoxelWorld, cell: Vector3i) -> void:
 	if _visuals.has(cell) and is_instance_valid(_visuals[cell]):
 		_update_visual(cell)
 		return
+	var model_started := Time.get_ticks_usec() if world.profiler.enabled else 0
 	var model: Node3D
 	if kind_at(cell) == "torch":
 		model = TorchWorldModel.new()
@@ -394,8 +395,13 @@ func _sync_visual(world: VoxelWorld, cell: Vector3i) -> void:
 	else:
 		model = CampfireModel.new()
 		model.setup(is_burning(cell))
+	if world.profiler.enabled:
+		world.profiler.record("fire_model_init", Time.get_ticks_usec() - model_started)
 	model.position = Vector3(cell)
+	var attach_started := Time.get_ticks_usec() if world.profiler.enabled else 0
 	world.add_child(model)
+	if world.profiler.enabled:
+		world.profiler.record("fire_visual_attach", Time.get_ticks_usec() - attach_started)
 	_visuals[cell] = model
 
 func _update_visual(cell: Vector3i) -> void:

@@ -1102,15 +1102,29 @@ func aimed_fire_source(origin: Vector3, direction: Vector3, reach: float) -> Vec
 	return raycast_blocks(origin, direction, reach, false, false, true).get("fire_source", FireSources.NO_CELL)
 
 func place_campfire(cell: Vector3i, facing := 0, initial_fuel := FireBalance.CAMPFIRE_INITIAL_BURN) -> bool:
+	var started_us := Time.get_ticks_usec() if profiler.enabled else 0
 	if not fire_sources.place(self, cell, facing, initial_fuel):
+		if profiler.enabled:
+			profiler.record("campfire_place", Time.get_ticks_usec() - started_us)
 		return false
+	var vegetation_started := Time.get_ticks_usec() if profiler.enabled else 0
 	_refresh_structure_vegetation(cell)
+	if profiler.enabled:
+		profiler.record("structure_vegetation_queue", Time.get_ticks_usec() - vegetation_started)
+		profiler.record("campfire_place", Time.get_ticks_usec() - started_us)
 	return true
 
 func place_torch(cell: Vector3i, facing: int, lit: bool, remaining: float) -> bool:
+	var started_us := Time.get_ticks_usec() if profiler.enabled else 0
 	if not fire_sources.place_torch(self, cell, facing, lit, remaining):
+		if profiler.enabled:
+			profiler.record("torch_place", Time.get_ticks_usec() - started_us)
 		return false
+	var vegetation_started := Time.get_ticks_usec() if profiler.enabled else 0
 	_refresh_structure_vegetation(cell)
+	if profiler.enabled:
+		profiler.record("structure_vegetation_queue", Time.get_ticks_usec() - vegetation_started)
+		profiler.record("torch_place", Time.get_ticks_usec() - started_us)
 	return true
 
 ## Dismantles a campfire, recovering its stored cooking ingredients, processed
@@ -1129,6 +1143,7 @@ func remove_campfire(cell: Vector3i) -> bool:
 ## "hearth" with the initial settlement fuel and creates the matching
 ## settlement registry entry.
 func place_settlement_hearth(cell: Vector3i, facing := 0) -> bool:
+	var started_us := Time.get_ticks_usec() if profiler.enabled else 0
 	if settlements.count() >= SettlementRegistry.LIMIT:
 		return false
 	var check := fire_sources.can_place(self, cell)
@@ -1139,7 +1154,11 @@ func place_settlement_hearth(cell: Vector3i, facing := 0) -> bool:
 	if settlements.create(cell) == "":
 		fire_sources.remove(self, cell, [], false)
 		return false
+	var vegetation_started := Time.get_ticks_usec() if profiler.enabled else 0
 	_refresh_structure_vegetation(cell)
+	if profiler.enabled:
+		profiler.record("structure_vegetation_queue", Time.get_ticks_usec() - vegetation_started)
+		profiler.record("hearth_place", Time.get_ticks_usec() - started_us)
 	return true
 
 ## Removes the settlement whose hearth sits at `cell`. Remaining hearth fuel
@@ -1189,9 +1208,16 @@ func refuel_campfire(cell: Vector3i, bag: Inventory, slot: int) -> String:
 ## Places a Stone Furnace from its item. Facing follows the player's view when
 ## supplied; the registry validates the cell before anything is written.
 func place_furnace(cell: Vector3i, facing: int) -> bool:
+	var started_us := Time.get_ticks_usec() if profiler.enabled else 0
 	if stations.place(self, cell, facing) == null:
+		if profiler.enabled:
+			profiler.record("furnace_place", Time.get_ticks_usec() - started_us)
 		return false
+	var vegetation_started := Time.get_ticks_usec() if profiler.enabled else 0
 	_refresh_structure_vegetation(cell)
+	if profiler.enabled:
+		profiler.record("structure_vegetation_queue", Time.get_ticks_usec() - vegetation_started)
+		profiler.record("furnace_place", Time.get_ticks_usec() - started_us)
 	return true
 
 ## Removes a station and recovers it plus its contents as ground items. The

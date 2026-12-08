@@ -92,13 +92,22 @@ func can_place(world: VoxelWorld, cell: Vector3i, facing: int) -> Dictionary:
 ## Places a furnace after validating the cell. The returned station is the new
 ## authoritative record.
 func place(world: VoxelWorld, cell: Vector3i, facing: int) -> ProcessingStation:
+	var validation_started := Time.get_ticks_usec() if world.profiler.enabled else 0
 	var check := can_place(world, cell, facing)
+	if world.profiler.enabled:
+		world.profiler.record("placement_validate", Time.get_ticks_usec() - validation_started)
 	if not bool(check.ok):
 		return null
 	var station := ProcessingStation.new()
+	var registry_started := Time.get_ticks_usec() if world.profiler.enabled else 0
 	station.setup(_allocate_id(), ProcessingRecipes.STATION_FURNACE, cell, facing)
 	_register(station)
+	if world.profiler.enabled:
+		world.profiler.record("placement_registry", Time.get_ticks_usec() - registry_started)
+	var visual_started := Time.get_ticks_usec() if world.profiler.enabled else 0
 	_sync_visual(world, station)
+	if world.profiler.enabled:
+		world.profiler.record("placement_visual", Time.get_ticks_usec() - visual_started)
 	revision += 1
 	placed.emit(cell, station)
 	return station
@@ -223,10 +232,16 @@ func _sync_visual(world: VoxelWorld, station: ProcessingStation) -> void:
 		existing.set_active(station.is_active())
 		return
 	var model := FurnaceModel.new()
+	var model_started := Time.get_ticks_usec() if world.profiler.enabled else 0
 	model.setup(station.facing)
+	if world.profiler.enabled:
+		world.profiler.record("structure_model_init", Time.get_ticks_usec() - model_started)
 	model.position = Vector3(station.cell)
 	model.set_active(station.is_active())
+	var attach_started := Time.get_ticks_usec() if world.profiler.enabled else 0
 	world.add_child(model)
+	if world.profiler.enabled:
+		world.profiler.record("structure_visual_attach", Time.get_ticks_usec() - attach_started)
 	_visuals[station.cell] = model
 
 func _free_visual(cell: Vector3i) -> void:

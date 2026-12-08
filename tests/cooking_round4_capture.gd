@@ -2,7 +2,7 @@ extends SceneTree
 ## Windowed Round 5 walkthrough and bounded Compatibility timing sample.
 ## Run: godot --path . --resolution 1280x720 --windowed --script res://tests/cooking_round4_capture.gd
 
-const OUT_BASE := "res://.godot/round5"
+const OUT_BASE := "res://.godot/final-stabilization"
 const WARMUP_FRAMES := 120
 const SAMPLE_FRAMES := 180
 
@@ -71,9 +71,78 @@ func _run() -> void:
 	await _press_key(KEY_I)
 
 	var furnace_cell: Vector3i = _free_cell(world, player, [])
-	if furnace_cell == Vector3i(-1, -1, -1) or not world.place_furnace(furnace_cell, 0):
+	if furnace_cell == Vector3i(-1, -1, -1):
 		_fail("Could not place a furnace for the walkthrough.")
 		return
+	if bag.add("furnace", 1) != "":
+		_fail("Could not prepare the furnace item for the player placement walkthrough.")
+		return
+	var furnace_item_slot := _find_inventory_slot(bag, "furnace")
+	if furnace_item_slot < 0:
+		_fail("The placed furnace item could not be found in the player inventory.")
+		return
+	if furnace_item_slot >= Inventory.HOTBAR_SIZE:
+		var empty_hotbar := -1
+		for index in range(Inventory.HOTBAR_SIZE):
+			if bag.slot_at(index).is_empty():
+				empty_hotbar = index
+				break
+		if empty_hotbar < 0:
+			_fail("No hotbar slot is available for the furnace placement.")
+			return
+		bag.click_slot(furnace_item_slot)
+		bag.click_slot(empty_hotbar)
+		furnace_item_slot = empty_hotbar
+	bag.select_hotbar(furnace_item_slot)
+	player.set_mouse_captured(true)
+	player.camera.look_at(Vector3(furnace_cell) + Vector3(0.5, -0.12, 0.5))
+	await _frames(2)
+	var place_hit := world.raycast_blocks(player.camera.global_position, -player.camera.global_basis.z, 6.0, true)
+	if place_hit.get("position", Vector3i(-1, -1, -1)) != furnace_cell + Vector3i.DOWN or place_hit.get("normal") != Vector3i.UP:
+		_fail("The Compatibility walkthrough could not aim at the first furnace support cell: %s" % place_hit)
+		return
+	world.profiler.set_enabled(true)
+	var cold_start_us := Time.get_ticks_usec()
+	var place_click := InputEventMouseButton.new()
+	place_click.button_index = MOUSE_BUTTON_RIGHT
+	place_click.pressed = true
+	Input.parse_input_event(place_click)
+	await process_frame
+	var cold_until_next_frame_us := Time.get_ticks_usec() - cold_start_us
+	place_click.pressed = false
+	Input.parse_input_event(place_click)
+	await process_frame
+	if not world.stations.has_station(furnace_cell) or bag.count("furnace") != 0:
+		_fail("Could not place a furnace for the walkthrough.")
+		return
+	var cold_stats: Dictionary = world.profiler.summary().sections
+	print("STABILIZATION_FURNACE pid=%d first_process_api_ms=%.3f placement_to_next_frame_ms=%.3f frame_worst_ms=%.3f sections=%s" % [
+		OS.get_process_id(),
+		float(cold_stats.get("furnace_place", {}).get("last_ms", 0.0)),
+		float(cold_until_next_frame_us) / 1000.0,
+		world.profiler.summary().worst_frame_ms,
+		JSON.stringify({
+			"validate": world.profiler.section_stats("placement_validate"),
+			"registry": world.profiler.section_stats("placement_registry"),
+			"visual": world.profiler.section_stats("placement_visual"),
+			"model_init": world.profiler.section_stats("structure_model_init"),
+			"visual_attach": world.profiler.section_stats("structure_visual_attach"),
+			"vegetation_queue": world.profiler.section_stats("structure_vegetation_queue"),
+		}),
+	])
+	var warm_cell: Vector3i = _free_cell(world, player, [furnace_cell])
+	var warm_start_us := Time.get_ticks_usec()
+	var warm_placed := warm_cell != Vector3i(-1, -1, -1) and world.place_furnace(warm_cell, 0)
+	var warm_call_us := Time.get_ticks_usec() - warm_start_us
+	if warm_placed:
+		await process_frame
+		print("STABILIZATION_FURNACE repeated_api_ms=%.3f placement_to_next_frame_ms=%.3f frame_worst_ms=%.3f" % [
+			float(warm_call_us) / 1000.0,
+			float(Time.get_ticks_usec() - warm_start_us) / 1000.0,
+			world.profiler.summary().worst_frame_ms,
+		])
+		world.remove_furnace(warm_cell)
+	world.profiler.set_enabled(false)
 	player.camera.look_at(Vector3(furnace_cell) + Vector3(0.5, 0.45, 0.5))
 	bag.add("log", 2)
 	await _press_key(KEY_E)
@@ -83,10 +152,26 @@ func _run() -> void:
 	await _frames(2)
 	var furnace_ui: FurnacePanel = main.furnace_ui
 	var furnace: ProcessingStation = world.stations.get_station(furnace_cell)
+	print("STABILIZATION_DRAG_LAYOUT player=%s fuel=%s panel=%s viewport=%s" % [
+		str(furnace_ui._player_slots[0].get_global_rect()),
+		str(furnace_ui._station_slots[ProcessingStation.SLOT_FUEL][0].get_global_rect()),
+		str(furnace_ui.get_global_rect()), str(root.get_visible_rect()),
+	])
+	await _capture("00_furnace_panel_open.png")
+	var cancel_log_slot := _find_inventory_slot(bag, "log")
+	if cancel_log_slot >= 0:
+		var cancel_count := bag.count("log")
+		await _cancel_drag(furnace_ui._player_slots[cancel_log_slot])
+		if bag.count("log") != cancel_count or furnace.input.count("log") != 0 or furnace.fuel.count("log") != 0:
+			_fail("Cancelling a live processing drag changed an inventory.")
+			return
+		await _capture("00_processing_drag_cancelled.png")
 	await _choose_recipe(furnace_ui, "baked_potato")
-	await _insert(furnace_ui, bag, "log", ProcessingStation.SLOT_FUEL)
+	if not await _insert(furnace_ui, bag, "log", ProcessingStation.SLOT_FUEL, true):
+		return
 	await _choose_recipe(furnace_ui, "charcoal")
-	await _insert(furnace_ui, bag, "log", ProcessingStation.SLOT_INPUT)
+	if not await _insert(furnace_ui, bag, "log", ProcessingStation.SLOT_INPUT, true):
+		return
 	if furnace.input.count("log") != 1 or furnace.burn_remaining <= ProcessingStation.EPSILON:
 		_fail("The GUI did not route the ingredient log and keep the furnace fueled.")
 		return
@@ -103,8 +188,10 @@ func _run() -> void:
 		return
 	bag.add("potato", 1)
 	await _choose_recipe(furnace_ui, "baked_potato")
-	await _insert(furnace_ui, bag, "potato", ProcessingStation.SLOT_INPUT)
-	await _insert(furnace_ui, bag, "charcoal", ProcessingStation.SLOT_FUEL)
+	if not await _insert(furnace_ui, bag, "potato", ProcessingStation.SLOT_INPUT):
+		return
+	if not await _insert(furnace_ui, bag, "charcoal", ProcessingStation.SLOT_FUEL):
+		return
 	await _wait_seconds(10.5)
 	if furnace.output.count("baked_potato") != 1:
 		_fail("The furnace did not cook the prepared potato.")
@@ -112,11 +199,60 @@ func _run() -> void:
 	await _capture("04_furnace_baked_potato_ready.png")
 	await _take(furnace_ui, ProcessingStation.SLOT_OUTPUT, _find_station_slot(furnace.output, "baked_potato"))
 	furnace_ui.close()
+	# Exercise the existing hold-left-click recovery using the real structure
+	# ray target. Release early once to prove cancellation leaves it in place.
+	player.camera.look_at(Vector3(furnace_cell) + Vector3(0.5, 0.45, 0.5))
+	await _frames(2)
+	if world.aimed_station(player.camera.global_position, -player.camera.global_basis.z, 6.0) != furnace_cell:
+		_fail("The dismantling walkthrough could not target the furnace structure.")
+		return
+	var dismantle := InputEventMouseButton.new()
+	dismantle.button_index = MOUSE_BUTTON_LEFT
+	dismantle.pressed = true
+	Input.parse_input_event(dismantle)
+	await _frames(15)
+	dismantle.pressed = false
+	Input.parse_input_event(dismantle)
+	await _frames(2)
+	if not world.stations.has_station(furnace_cell):
+		_fail("Cancelling the furnace dismantle removed the structure.")
+		return
+	dismantle.pressed = true
+	Input.parse_input_event(dismantle)
+	await _frames(75)
+	dismantle.pressed = false
+	Input.parse_input_event(dismantle)
+	await _frames(3)
+	if world.stations.has_station(furnace_cell):
+		_fail("Holding the targeted dismantle did not remove the furnace.")
+		return
+	var recovered_furnace := bag.count("furnace") > 0
+	if not recovered_furnace:
+		for drop_cell: Vector3i in world.drops:
+			var pile: Node = world.drops[drop_cell]
+			if String(pile.get_meta("item", "")) == "furnace":
+				recovered_furnace = true
+				break
+	if not recovered_furnace:
+		_fail("Dismantling did not return the furnace to inventory or a world drop.")
+		return
+	await _capture("05_furnace_dismantled.png")
 
 	var used: Array[Vector3i] = [furnace_cell]
+	var hearth_cell: Vector3i = _free_cell(world, player, used)
+	if hearth_cell == Vector3i(-1, -1, -1):
+		_fail("Could not find a clear cell for the hearth placement timing sample.")
+		return
+	if not await _profile_placement("hearth", world.place_settlement_hearth.bind(hearth_cell)):
+		return
+	if not world.remove_settlement_hearth(hearth_cell):
+		_fail("Could not clean up the settlement hearth timing sample.")
+		return
 	var campfire_cell: Vector3i = _free_cell(world, player, used)
-	if campfire_cell == Vector3i(-1, -1, -1) or not world.place_campfire(campfire_cell):
+	if campfire_cell == Vector3i(-1, -1, -1):
 		_fail("Could not place a campfire for the walkthrough.")
+		return
+	if not await _profile_placement("campfire", world.place_campfire.bind(campfire_cell)):
 		return
 	used.append(campfire_cell)
 	player.camera.look_at(Vector3(campfire_cell) + Vector3(0.5, 0.4, 0.5))
@@ -132,8 +268,18 @@ func _run() -> void:
 	await _frames(2)
 	var camp_ui: FurnacePanel = main.campfire_ui
 	await _choose_recipe(camp_ui, "vegetable_soup")
+	if _find_inventory_slot(bag, "log") < 0:
+		bag.add("log", 1)
+	var invalid_log_slot := _find_inventory_slot(bag, "log")
+	if invalid_log_slot >= 0:
+		var invalid_log_count := bag.count("log")
+		await _drag_controls(bag_panel_slot(camp_ui, invalid_log_slot), camp_ui._station_slots[ProcessingStation.SLOT_INPUT][0])
+		if bag.count("log") != invalid_log_count or camp_station.input.count("log") != 0:
+			_fail("The campfire accepted a furnace fuel item as a cooking ingredient.")
+			return
 	for item: String in ["carrot", "tomato", "bucket_water", "wooden_bowl"]:
-		await _insert(camp_ui, bag, item)
+		if not await _insert(camp_ui, bag, item):
+			return
 	if camp_station.input.count("carrot") != 1 or camp_station.input.count("bucket_water") != 1:
 		_fail("Campfire UI did not accept multiple soup ingredients.")
 		return
@@ -194,8 +340,9 @@ func _run() -> void:
 	bag.select_hotbar(refuel_slot)
 	var fire_state: FireState = world.fire_sources.get_state(campfire_cell)
 	var fuel_before: float = fire_state.stored_fuel
+	var logs_before_refuel := bag.count("log")
 	await _right_click()
-	if bag.count("log") != 0 or fire_state.stored_fuel <= fuel_before:
+	if bag.count("log") != logs_before_refuel - 1 or fire_state.stored_fuel <= fuel_before:
 		_fail("Right-click did not transfer a hotbar log into campfire fuel.")
 		return
 	await _capture("05b_campfire_refueled.png")
@@ -267,7 +414,7 @@ func _run() -> void:
 	player.survival.needs.satiety = 10.0
 	player.survival.needs.hydration = 10.0
 	await _click_control(main.inventory_ui._use_button)
-	if bag.count("wooden_bowl") != 2 or player.survival.pending_gain("satiety") <= 0.0:
+	if bag.count("wooden_bowl") != 1 or player.survival.pending_gain("satiety") <= 0.0:
 		_fail("Eating soup did not return the bowl and queue restoration.")
 		return
 	await _press_key(KEY_I)
@@ -281,9 +428,10 @@ func _run() -> void:
 	await _capture("11_restoration_complete.png")
 	world.fire_sources.extinguish(campfire_cell)
 	var torch_cell: Vector3i = _free_cell(world, player, used)
-	if (torch_cell == Vector3i(-1, -1, -1)
-		or not world.place_torch(torch_cell, 0, false, 5.0)):
+	if torch_cell == Vector3i(-1, -1, -1):
 		_fail("Could not place an unlit torch for the held-torch walkthrough.")
+		return
+	if not await _profile_placement("torch", world.place_torch.bind(torch_cell, 0, false, 5.0)):
 		return
 	player.camera.look_at(Vector3(torch_cell) + Vector3(0.5, 0.48, 0.5))
 	await _capture("12_placed_torch_unlit.png")
@@ -355,6 +503,43 @@ func _run() -> void:
 		_fail("The placed torch could not be ignited from the held torch.")
 		return
 	await _capture("14_placed_torch_flame.png")
+	# Verify the shared timed dismantle path also recovers a lit placed torch.
+	var torch_items_before := {
+		"lit_torch": bag.count("lit_torch"),
+		"used_torch": bag.count("used_torch"),
+		"spent_torch": bag.count("spent_torch"),
+	}
+	var left_click := InputEventMouseButton.new()
+	left_click.button_index = MOUSE_BUTTON_LEFT
+	left_click.pressed = true
+	Input.parse_input_event(left_click)
+	await _frames(15)
+	left_click.pressed = false
+	Input.parse_input_event(left_click)
+	await _frames(2)
+	if not world.fire_sources.entries.has(torch_cell):
+		_fail("Cancelling the placed torch dismantle removed it early.")
+		return
+	left_click.pressed = true
+	Input.parse_input_event(left_click)
+	await _frames(75)
+	left_click.pressed = false
+	Input.parse_input_event(left_click)
+	await _frames(3)
+	if world.fire_sources.entries.has(torch_cell):
+		_fail("The held dismantle did not remove the aimed placed torch.")
+		return
+	var torch_recovered := false
+	for item: String in torch_items_before:
+		if bag.count(item) > int(torch_items_before[item]):
+			torch_recovered = true
+	for pile: Node in world.drops.values():
+		if String(pile.get_meta("item", "")) in ["lit_torch", "used_torch", "spent_torch"]:
+			torch_recovered = true
+	if not torch_recovered:
+		_fail("Dismantling the placed torch did not recover its remaining torch state.")
+		return
+	await _capture("15_placed_torch_dismantled.png")
 	if not await _walkthrough_simulation(player):
 		return
 	print("CAPTURE_ADAPTER %s" % RenderingServer.get_video_adapter_name())
@@ -390,28 +575,40 @@ func _insert(
 	panel: FurnacePanel,
 	bag: Inventory,
 	item: String,
-	destination := ProcessingStation.SLOT_INPUT
-) -> void:
+	destination := ProcessingStation.SLOT_INPUT,
+	one_item := false
+) -> bool:
 	var index := _find_inventory_slot(bag, item)
 	if index < 0:
 		_fail("The player inventory does not contain %s." % item)
-		return
+		return false
 	var before := bag.count(item)
-	var destination_index := 1 if destination == ProcessingStation.SLOT_FUEL else 0
-	if panel._destination_select.selected != destination_index:
-		await _choose_option(panel._destination_select, destination_index)
-	await _click_control(panel._player_slots[index])
-	panel._quantity.value = 1
-	var profile_label := "first furnace activation" if (
-		panel.station.station_type == ProcessingRecipes.STATION_FURNACE
-		and item == "log" and destination == ProcessingStation.SLOT_INPUT
-	) else ""
-	await _click_control(panel._insert_button, profile_label, panel.station)
-	await process_frame
-	if destination == ProcessingStation.SLOT_FUEL and panel.station.fuel.count(item) != 1:
-		_fail("The GUI did not place %s in the furnace fuel slot." % Items.label(item))
-	if bag.count(item) != before - 1:
-		_fail("Player-facing insertion did not transfer one %s." % Items.label(item))
+	var target_inventory := panel.station.slot(destination)
+	var target_index := -1
+	for slot_index in range(target_inventory.capacity):
+		var stack := target_inventory.slot_at(slot_index)
+		if stack.is_empty() or String(stack.get("item", "")) == item:
+			target_index = slot_index
+			break
+	if target_index < 0:
+		_fail("No compatible %s slot is available." % destination)
+		return false
+	var target_before := target_inventory.count(item)
+	var target_room := int(Items.DEFINITIONS.get(item, {}).get("stack", 1)) - target_before
+	var expected_transfer := mini(1 if one_item else before, target_room)
+	await _drag_controls(panel._player_slots[index], panel._station_slots[destination][target_index],
+		item == "log" and destination == ProcessingStation.SLOT_INPUT and panel.station.station_type == ProcessingRecipes.STATION_FURNACE,
+		one_item)
+	print("STABILIZATION_DRAG_RESULT item=%s target=%s input=%s fuel=%s bag=%d" % [
+		item, destination, str(panel.station.input.stacks()), str(panel.station.fuel.stacks()), bag.count(item),
+	])
+	if target_inventory.count(item) != target_before + expected_transfer:
+		_fail("The GUI did not place the expected quantity of %s in %s." % [Items.label(item), destination])
+		return false
+	if bag.count(item) != before - expected_transfer:
+		_fail("Player-facing insertion did not transfer the expected %s quantity." % Items.label(item))
+		return false
+	return true
 
 func _walkthrough_exchange(player: Player, bag: Inventory) -> bool:
 	if main.npc_manager == null or main.npc_manager.npcs.is_empty():
@@ -585,9 +782,99 @@ func _take(panel: FurnacePanel, slot_name: String, slot_index: int, amount := 1)
 		_fail("Could not find output in %s." % slot_name)
 		return
 	var slots: Array = panel._station_slots[slot_name]
-	await _click_control(slots[slot_index])
-	panel._quantity.value = amount
-	await _click_control(panel._take_button)
+	var item := String(panel.station.slot(slot_name).slot_at(slot_index).get("item", ""))
+	var bag_index := _find_inventory_slot(panel._bag, item)
+	if bag_index < 0:
+		bag_index = _first_empty_inventory_slot(panel._bag)
+	if bag_index < 0:
+		_fail("No player inventory slot is available for %s." % item)
+		return
+	await _drag_controls(slots[slot_index], panel._player_slots[bag_index])
+	if panel._bag.count(item) < amount:
+		_fail("The player could not retrieve %s by dragging it into the bag." % item)
+
+func _drag_controls(source: Control, target: Control, capture_preview := false, one_item := false) -> void:
+	var from := source.get_global_rect().get_center()
+	var to := target.get_global_rect().get_center()
+	var alt := InputEventKey.new()
+	alt.keycode = KEY_ALT
+	alt.physical_keycode = KEY_ALT
+	alt.pressed = true
+	if one_item:
+		Input.parse_input_event(alt)
+	var press := InputEventMouseButton.new()
+	press.position = from
+	press.global_position = from
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.button_mask = MOUSE_BUTTON_MASK_LEFT
+	press.pressed = true
+	root.push_input(press, true)
+	await process_frame
+	var motion := InputEventMouseMotion.new()
+	motion.position = to
+	motion.global_position = to
+	motion.relative = to - from
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	root.push_input(motion, true)
+	await _frames(2)
+	var hovered := root.gui_get_hovered_control()
+	print("STABILIZATION_DRAG active=%s from=%s to=%s hover=%s target=%s" % [
+		str(root.gui_is_dragging()), str(from), str(to),
+		str(hovered.get_path() if hovered != null else "<none>"), str(target.get_path()),
+	])
+	if capture_preview:
+		if not root.gui_is_dragging():
+			_fail("The processing stack did not show an active drag preview.")
+		else:
+			await _capture("00_processing_drag_preview.png")
+	var release := InputEventMouseButton.new()
+	release.position = to
+	release.global_position = to
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.button_mask = 0
+	root.push_input(release, true)
+	await _frames(2)
+	if one_item:
+		alt.pressed = false
+		Input.parse_input_event(alt)
+
+func _cancel_drag(source: Control) -> void:
+	var from := source.get_global_rect().get_center()
+	var press := InputEventMouseButton.new()
+	press.position = from
+	press.global_position = from
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.button_mask = MOUSE_BUTTON_MASK_LEFT
+	press.pressed = true
+	root.push_input(press, true)
+	await process_frame
+	var motion := InputEventMouseMotion.new()
+	motion.position = Vector2(1200.0, 680.0)
+	motion.global_position = motion.position
+	motion.relative = motion.position - from
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	root.push_input(motion, true)
+	await _frames(2)
+	if not root.gui_is_dragging():
+		_fail("The inventory did not enter drag mode before cancellation.")
+		return
+	var release := InputEventMouseButton.new()
+	release.position = motion.position
+	release.global_position = motion.position
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	root.push_input(release, true)
+	await _frames(2)
+
+func bag_panel_slot(panel: FurnacePanel, index: int) -> Control:
+	return panel._player_slots[index]
+
+func _first_empty_inventory_slot(bag: Inventory) -> int:
+	for index in range(bag.capacity):
+		if bag.slot_at(index).is_empty():
+			return index
+	return -1
 
 func _choose_option(option: OptionButton, index: int) -> void:
 	await _click_control(option)
@@ -847,6 +1134,35 @@ func _sample(label: String) -> void:
 		samples[-1], over_33, over_50,
 		_average(draws), main.world.get_node("FireLighting").active_count(),
 	])
+
+func _profile_placement(label: String, operation: Callable) -> bool:
+	main.world.profiler.set_enabled(true)
+	var started := Time.get_ticks_usec()
+	var placed := bool(operation.call())
+	var call_us := Time.get_ticks_usec() - started
+	if not placed:
+		main.world.profiler.set_enabled(false)
+		_fail("The %s placement timing sample failed its placement validation." % label)
+		return false
+	await process_frame
+	var next_frame_us := Time.get_ticks_usec() - started
+	var summary: Dictionary = main.world.profiler.summary().sections
+	print("STABILIZATION_PLACEMENT type=%s api_ms=%.3f placement_to_next_frame_ms=%.3f frame_worst_ms=%.3f sections=%s" % [
+		label, float(call_us) / 1000.0, float(next_frame_us) / 1000.0,
+		main.world.profiler.summary().worst_frame_ms,
+		JSON.stringify({
+			"validate": main.world.profiler.section_stats("placement_validate"),
+			"registry": main.world.profiler.section_stats("placement_registry"),
+			"visual": main.world.profiler.section_stats("placement_visual"),
+			"model_init": main.world.profiler.section_stats("structure_model_init"),
+			"vegetation_queue": main.world.profiler.section_stats("structure_vegetation_queue"),
+			"fire_model_init": main.world.profiler.section_stats("fire_model_init"),
+			"fire_visual_attach": main.world.profiler.section_stats("fire_visual_attach"),
+			"type": summary.get("%s_place" % label, {}),
+		}),
+	])
+	main.world.profiler.set_enabled(false)
+	return true
 
 func _average(values: Array[float]) -> float:
 	var total := 0.0
