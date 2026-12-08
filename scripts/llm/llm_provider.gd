@@ -92,10 +92,15 @@ func parse_response(status: int, body: String, headers := PackedStringArray()) -
 	if not first is Dictionary:
 		return _failure("malformed", "The provider returned an invalid choice.", true, 0.0, status)
 	var message: Variant = first.get("message", {})
+	var finish_reason := String(first.get("finish_reason", "")).to_lower()
+	if finish_reason in ["content_filter", "safety"]:
+		return _failure("safety", "The provider blocked the decision response.", false, 0.0, status)
+	if finish_reason in ["length", "max_tokens"]:
+		return _failure("truncated", "The provider stopped before completing the decision.", false, 0.0, status)
 	var content: Variant = message.get("content", "") if message is Dictionary else ""
 	var text := _content_text(content)
 	if text.strip_edges() == "":
-		return _failure("malformed", "The provider returned an empty decision.", true, 0.0, status)
+		return _failure("empty", "The provider returned an empty decision.", false, 0.0, status)
 	return {
 		"ok": true,
 		"error": "",
@@ -121,15 +126,19 @@ func _content_text(content: Variant) -> String:
 func _usage(payload: Dictionary) -> Dictionary:
 	var usage_value: Variant = payload.get("usage", {})
 	if not usage_value is Dictionary:
-		return {"input": 0, "output": 0, "total": 0, "reported": false}
+		return {"input": 0, "output": 0, "reasoning": 0, "reasoning_reported": false, "total": 0, "reported": false}
 	var usage: Dictionary = usage_value
 	var input_tokens := int(usage.get("prompt_tokens", usage.get("input_tokens", 0)))
 	var output_tokens := int(usage.get("completion_tokens", usage.get("output_tokens", 0)))
 	var total := int(usage.get("total_tokens", input_tokens + output_tokens))
+	var details: Variant = usage.get("completion_tokens_details", {})
+	var reasoning_tokens := int(usage.get("reasoning_tokens", usage.get("thought_tokens", details.get("reasoning_tokens", 0) if details is Dictionary else 0)))
 	var reported: bool = usage.has("prompt_tokens") or usage.has("completion_tokens") or usage.has("total_tokens")
 	return {
 		"input": maxi(0, input_tokens),
 		"output": maxi(0, output_tokens),
+		"reasoning": maxi(0, reasoning_tokens),
+		"reasoning_reported": usage.has("reasoning_tokens") or usage.has("thought_tokens") or (details is Dictionary and details.has("reasoning_tokens")),
 		"total": maxi(0, total),
 		"reported": reported,
 	}
@@ -140,7 +149,7 @@ func _failure(code: String, message: String, retryable: bool, retry_after: float
 		"error": message,
 		"code": code,
 		"text": "",
-		"usage": {"input": 0, "output": 0, "total": 0, "reported": false},
+		"usage": {"input": 0, "output": 0, "reasoning": 0, "reasoning_reported": false, "total": 0, "reported": false},
 		"retryable": retryable,
 		"retry_after": retry_after,
 		"status": status,

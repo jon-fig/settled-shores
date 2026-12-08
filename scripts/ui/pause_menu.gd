@@ -211,7 +211,7 @@ func _build_ai_page(column: VBoxContainer) -> void:
 	_ai_session = _ai_spin("Session token budget (0 = none)", 0, 10000000, 1000, "session_token_budget")
 
 	var note := Label.new()
-	note.text = "Credentials stay outside the game settings. Set GROQ_API_KEY or NVIDIA_API_KEY, or use user://llm.cfg."
+	note.text = "Credentials stay outside the game settings. Set GROQ_API_KEY, NVIDIA_API_KEY or GEMINI_API_KEY, or use user://llm.cfg."
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_theme_font_size_override("font_size", 11)
 	note.add_theme_color_override("font_color", HudTheme.MUTED)
@@ -258,6 +258,7 @@ func _populate_ai(ai: Dictionary, settings: GameSettings) -> void:
 	_ai_credential_flags = ai.get("credentials", {
 		"groq": LlmConfig.credential_available("groq"),
 		"nvidia": LlmConfig.credential_available("nvidia"),
+		"gemini": LlmConfig.credential_available("gemini"),
 		"mock": true,
 	})
 	_update_credential_label()

@@ -6,7 +6,7 @@ extends RefCounted
 ## variable, with an optional per-user `user://llm.cfg` fallback (never a tracked
 ## file). This object only records whether a credential exists.
 
-const PROVIDERS := ["groq", "nvidia", "mock"]
+const PROVIDERS := ["groq", "nvidia", "gemini", "mock"]
 const DEFAULT_PROVIDER := "groq"
 const DEFAULT_MODEL := ""
 const DEFAULT_RPM := 12
@@ -23,11 +23,13 @@ const LOCAL_CONFIG_PATH := "user://llm.cfg"
 const BASE_URLS := {
 	"groq": "https://api.groq.com/openai/v1",
 	"nvidia": "https://integrate.api.nvidia.com/v1",
+	"gemini": "https://generativelanguage.googleapis.com/v1beta/openai/",
 	"mock": "",
 }
 const ENV_VARS := {
 	"groq": "GROQ_API_KEY",
 	"nvidia": "NVIDIA_API_KEY",
+	"gemini": "GEMINI_API_KEY",
 	"mock": "",
 }
 

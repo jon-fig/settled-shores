@@ -39,19 +39,27 @@ func setup(p_manager: NpcManager) -> void:
 
 ## Applies machine settings without ever copying a credential into config.
 func apply_settings(settings: GameSettings) -> void:
+	var previous_provider := config.provider
+	var previous_model := config.model
 	config.load_from_settings(settings)
 	_apply_budgets()
 	_build_provider()
+	if previous_provider != config.provider or previous_model != config.model:
+		_invalidate_all("idle")
 	if not config.enabled:
 		_invalidate_all("idle")
 
 ## Test/console entry point. Credentials still come from the environment.
 func configure(provider_id: String, model_value: String, p_enabled := false) -> void:
+	var previous_provider := config.provider
+	var previous_model := config.model
 	config.provider = provider_id if LlmConfig.is_provider(provider_id) else LlmConfig.DEFAULT_PROVIDER
 	config.model = model_value.strip_edges()
 	config.enabled = p_enabled
 	_apply_budgets()
 	_build_provider()
+	if previous_provider != config.provider or previous_model != config.model:
+		_invalidate_all("idle")
 	if not config.enabled:
 		_invalidate_all("idle")
 
@@ -67,6 +75,8 @@ func _build_provider() -> void:
 	match config.provider:
 		"nvidia":
 			next_provider = NvidiaProvider.new()
+		"gemini":
+			next_provider = GeminiProvider.new()
 		"mock":
 			next_provider = MockLlmProvider.new()
 		_:
@@ -146,6 +156,8 @@ func has_pending(actor_id: String) -> bool:
 	return not (state.get("pending", {}) as Dictionary).is_empty()
 
 func consume_pending(actor_id: String) -> Dictionary:
+	if requests_paused or (manager != null and manager.world != null and manager.world.simulation_paused):
+		return {}
 	var state: Dictionary = _states.get(actor_id, {})
 	if state.is_empty():
 		return {}
@@ -179,6 +191,8 @@ func request_decision(npc: Villager, trigger: String) -> Dictionary:
 	var state := _ensure_state(npc.npc_id)
 	if state.is_empty() or String(state.controller) != "llm":
 		return {"ok": false, "error": "The villager is not using the LLM controller."}
+	if requests_paused or (manager.world != null and (manager.world.simulation_paused or manager.world.sim_speed > 1)):
+		return {"ok": false, "error": "LLM requests are paused with world simulation."}
 	var configuration_error := config.validate()
 	if configuration_error != "":
 		state.error = configuration_error
@@ -336,6 +350,9 @@ func _complete_request(request: Dictionary, result: Dictionary) -> void:
 	scheduler.record_usage(input_tokens, output_tokens, reported)
 	state.last_usage = {
 		"input": input_tokens, "output": output_tokens,
+		"reasoning": int(usage.get("reasoning", 0)),
+		"reasoning_reported": bool(usage.get("reasoning_reported", false)),
+		"total": int(usage.get("total", 0)) if reported else input_tokens + output_tokens,
 		"reported": reported, "source": "provider" if reported else "estimate",
 	}
 
@@ -345,6 +362,8 @@ func _complete_request(request: Dictionary, result: Dictionary) -> void:
 		state.failures = int(state.failures) + 1
 		state.status = "error"
 		scheduler.record_failure()
+		if state.last_error_code == "rate_limit":
+			scheduler.record_rate_limit()
 		_push_history(state, {
 			"action": String(request.get("trigger", "")),
 			"status": "failed",
@@ -682,6 +701,11 @@ func inspector_report(npc_id: String) -> String:
 			int(stats.estimated_input_tokens), int(stats.estimated_output_tokens),
 			int(stats.reported_input_tokens), int(stats.reported_output_tokens),
 		],
+		"Last usage: input %d, output %d, reasoning %s, total %d" % [
+			int(usage.get("input", 0)), int(usage.get("output", 0)),
+			str(int(usage.get("reasoning", 0))) if bool(usage.get("reasoning_reported", false)) else "not reported",
+			int(usage.get("total", 0)),
+		],
 		"Usage source: %s   Error: %s" % [
 			String(usage.get("source", "none")),
 			String(state.error) if String(state.error) != "" else "(none)",
@@ -698,8 +722,8 @@ func inspector_report(npc_id: String) -> String:
 func stats_report() -> String:
 	var stats := scheduler.snapshot()
 	var lines: Array[String] = [
-		"LLM requests: %d total, %d failed, %d active" % [
-			int(stats.total_requests), int(stats.total_failures), int(stats.active),
+		"LLM requests: %d total, %d failed, %d rate-limited, %d active" % [
+			int(stats.total_requests), int(stats.total_failures), int(stats.rate_limit_events), int(stats.active),
 		],
 		"Rate: %d/%d requests/min   %d/%d tokens/min" % [
 			int(stats.requests_last_minute), int(stats.requests_per_minute),

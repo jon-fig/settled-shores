@@ -28,6 +28,8 @@ Actions:
 - {"action":"eat"} / {"action":"drink"} / {"action":"rest"}
 - {"action":"tend_furnace","station":"optional [x,y,z]","recipe":"optional charcoal|baked_potato|bread|vegetable_soup|hearty_vegetable_stew"} — deposit ingredients/fuel, select a recipe and collect products
 - {"action":"tend_campfire","fire":"optional [x,y,z]","recipe":"optional baked_potato|vegetable_soup|hearty_vegetable_stew"} — refuel, or deposit ingredients for a recipe and collect cooked food
+- {"action":"return_home"}
+- {"action":"tend_hearth","fire":"optional hearth cell [x,y,z]"} — add carried fuel to a hearth, or relight it
 - {"action":"speak","text":"short line","target":"optional villager id or player"}
 - {"action":"inspect","target":"optional resource or villager id"}
 - {"action":"wait"} / {"action":"continue"}
@@ -52,6 +54,8 @@ static func action_catalog() -> Array:
 		{"action": "rest", "arguments": {}},
 		{"action": "tend_furnace", "arguments": {"station": "optional furnace cell [x,y,z]", "recipe": ProcessingRecipes.recipes_for(ProcessingRecipes.STATION_FURNACE)}},
 		{"action": "tend_campfire", "arguments": {"fire": "optional campfire cell [x,y,z]", "recipe": ProcessingRecipes.recipes_for(ProcessingRecipes.STATION_CAMPFIRE)}},
+		{"action": "return_home", "arguments": {}},
+		{"action": "tend_hearth", "arguments": {"fire": "optional hearth cell [x,y,z]"}},
 		{"action": "speak", "arguments": {"text": "plain text", "target": "optional actor id"}},
 		{"action": "inspect", "arguments": {"target": "optional resource or actor id"}},
 		{"action": "wait", "arguments": {}},

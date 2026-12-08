@@ -46,6 +46,10 @@ func build() -> Dictionary:
 			"hydration": roundi(float(npc.survival.needs.hydration)),
 			"energy": roundi(float(npc.survival.needs.energy)),
 		},
+		"pending_nutrition": {
+			"satiety": roundi(npc.survival.pending_gain("satiety")),
+			"hydration": roundi(npc.survival.pending_gain("hydration")),
+		},
 		"activity": current,
 		"inventory": _inventory(),
 		"equipped": npc.survival.inventory.equipped,
@@ -54,6 +58,7 @@ func build() -> Dictionary:
 		"remembered_resources": _remembered_resources(),
 		"features": _features(),
 		"farm": _farm(),
+		"settlement": _settlement_info(),
 		"speech": _speech(now_seconds),
 		"recent_events": _other_events(now_seconds),
 		"recent_outcomes": _recent_outcomes(),
@@ -81,6 +86,53 @@ func render(observation: Dictionary) -> String:
 func estimate_text_tokens(text: String) -> int:
 	return LlmConfig.estimate_tokens(text)
 
+## Home settlement identity, home hearth state and nearby home beds.
+func _settlement_info() -> Dictionary:
+	var info := {"home_assigned": false, "nearby_settlements": []}
+	if npc == null or npc.world == null:
+		return info
+	var nearby: Array[Dictionary] = []
+	for candidate: Dictionary in npc.world.settlements.get_all():
+		var candidate_cell := SettlementRegistry._cell_of(candidate)
+		var distance := Vector3(npc.get_cell()).distance_to(Vector3(candidate_cell))
+		if distance <= 24.0:
+			var candidate_fire: FireState = npc.world.fire_sources.get_state(candidate_cell)
+			nearby.append({"id": String(candidate.get("id", "")), "name": String(candidate.get("name", "")), "distance": snappedf(distance, 0.1), "hearth_burning": candidate_fire.is_burning() if candidate_fire != null else false, "hearth_fuel_seconds": roundi(candidate_fire.stored_fuel + candidate_fire.burn_remaining) if candidate_fire != null else 0})
+	nearby.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.distance) < float(b.distance))
+	info.nearby_settlements = nearby.slice(0, 3)
+	var home := npc.world.home_settlement(npc.npc_id)
+	if home.is_empty():
+		return info
+	info.home_assigned = true
+	info["home_settlement"] = {
+		"id": String(home.get("id", "")),
+		"name": String(home.get("name", "")),
+		"radius": int(home.get("radius", 0)),
+	}
+	var cell_value: Variant = home.get("cell", [])
+	if not (cell_value is Array) or cell_value.size() != 3:
+		return info
+	var hearth_cell := Vector3i(int(cell_value[0]), int(cell_value[1]), int(cell_value[2]))
+	info["home_distance"] = snappedf(npc.get_world_position().distance_to(Vector3(hearth_cell) + Vector3.ONE * 0.5), 0.1)
+	var state: FireState = npc.world.fire_sources.get_state(hearth_cell)
+	if state != null:
+		info["home_hearth"] = {
+			"cell": _coords(hearth_cell),
+			"burning": bool(state.is_burning()),
+			"fuel_seconds": roundi(maxf(0.0, state.stored_fuel + state.burn_remaining)),
+		}
+	var beds := []
+	var available_beds := 0
+	for bed_cell: Vector3i in npc.world.beds.entries.keys():
+		if absf(hearth_cell.distance_to(bed_cell)) <= int(home.get("radius", 0)):
+			var available := npc.world.beds.owner(bed_cell) == null
+			if beds.size() < 4:
+				beds.append({"cell": _coords(bed_cell), "available": available})
+			available_beds += int(available)
+	info["home_beds"] = beds
+	info["available_home_beds"] = available_beds
+	return info
+
 func _task_summary() -> Dictionary:
 	var task: Dictionary = npc.tasks.current
 	var request: Dictionary = task.get("request", {})
@@ -92,6 +144,7 @@ func _task_summary() -> Dictionary:
 		"recipe": String(request.get("recipe", "")),
 		"collected": int(task.get("collected", 0)),
 		"quantity": int(request.get("quantity", 1)),
+		"remaining_seconds": roundf(float(task.get("remaining", 0.0)) * 10.0) / 10.0,
 		"maintenance": bool(task.get("maintenance", false)),
 		"rest_phase": npc.tasks.rest.phase,
 	}

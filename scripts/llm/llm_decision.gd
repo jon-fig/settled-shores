@@ -5,7 +5,7 @@ extends RefCounted
 ## This layer never changes the world. It only turns model text into a validated
 ## high-level intention that [VillagerTasks] still re-checks at execution time.
 
-const ALLOWED_ACTIONS := ["gather", "craft", "move", "till", "plant", "water", "harvest", "fill_bucket", "tend_furnace", "tend_campfire", "eat", "drink", "rest", "speak", "inspect", "wait", "continue"]
+const ALLOWED_ACTIONS := ["gather", "craft", "move", "till", "plant", "water", "harvest", "fill_bucket", "tend_furnace", "tend_campfire", "return_home", "tend_hearth", "eat", "drink", "rest", "speak", "inspect", "wait", "continue"]
 const MAX_QUANTITY := 8
 const MAX_BATCH := 4
 const MAX_INTENT := 160
@@ -43,6 +43,10 @@ static func evaluate(text: String, _actor_id: String) -> Dictionary:
 			allowed.append_array(["station", "recipe"])
 		"tend_campfire":
 			allowed.append_array(["fire", "recipe"])
+		"return_home":
+			pass
+		"tend_hearth":
+			allowed.append("fire")
 		"speak":
 			allowed.append_array(["text", "target"])
 		"inspect":
@@ -97,6 +101,18 @@ static func evaluate(text: String, _actor_id: String) -> Dictionary:
 				return _failure(error)
 		"eat", "drink", "rest", "fill_bucket":
 			request = {"action": action}
+		"return_home":
+			request = {"action": "return_home"}
+			var home_error := VillagerTasks.validate_request(request)
+			if home_error != "":
+				return _failure(home_error)
+		"tend_hearth":
+			request = {"action": "tend_hearth"}
+			if raw.has("fire"):
+				request["fire"] = raw.fire
+			var hearth_error := VillagerTasks.validate_request(request)
+			if hearth_error != "":
+				return _failure(hearth_error)
 		"tend_furnace":
 			request = {"action": "tend_furnace"}
 			if raw.has("station"):
