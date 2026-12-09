@@ -47,6 +47,16 @@ var villager_material := StandardMaterial3D.new()
 var edit_profiler := EditProfiler.new()
 var clock := SimulationClock.new()
 var beds := BedSites.new()
+## Placed processing stations (furnaces). Data is authoritative here; visuals
+## follow chunk residency and never hold simulation state.
+var stations := ProcessingStations.new()
+## Authoritative campfire state remains alive when streamed visuals are culled.
+var fire_sources := FireSources.new()
+## Cooking state for campfires. Fuel and visuals stay in FireSources.
+var campfire_cooking := CampfireCooking.new()
+## Authoritative settlement registry. Hearth fire state lives in
+## [FireSources]; this registry only records identity and home membership.
+var settlements := SettlementRegistry.new()
 ## Placed player boats. Boats move, so they are a small list rather than cells.
 var boats: Array[Boat] = []
 var _next_boat_id := 1
@@ -62,6 +72,7 @@ var _sky_minute := -1
 var _texture_quality := GraphicsConfig.TEXTURE_QUALITY_AUTO
 var _vegetation_quality := GameSettings.DEFAULT_VEGETATION_QUALITY
 var _grass_lod_focus := Vector2(INF, INF)
+var _structure_footprint_revision := 0
 
 ## Incremental render preparation. Geometry data is built on the main thread in
 ## bounded slices; no scene-tree or physics work leaves the main thread.
@@ -736,7 +747,7 @@ const PickupArt := preload("res://scripts/player/tool_model.gd")
 func drop_landing(cell: Vector3i, item: String) -> Vector3i:
 	while cell.y > 0 and get_block(cell + Vector3i.DOWN) == Blocks.AIR:
 		var below := cell + Vector3i.DOWN
-		if beds.footprint.has(below):
+		if beds.footprint.has(below) or stations.footprint.has(below) or fire_sources.footprint.has(below):
 			break
 		if drops.has(below):
 			var pile: Node = drops[below]
@@ -771,6 +782,38 @@ func spawn_drop(cell: Vector3i, id: String, count := 1) -> void:
 	node.scale = Vector3.ONE * 0.1
 	node.create_tween().tween_property(node, "scale", Vector3.ONE, 0.15)
 
+func spawn_torch_drop(cell: Vector3i, id: String, remaining: float) -> bool:
+	if id not in ["lit_torch", "used_torch", "spent_torch"] or not is_finite(remaining):
+		return false
+	var landing := FireSources.NO_CELL
+	for step in range(0, 12):
+		var probe := cell + Vector3i.UP * step
+		if not is_inside(probe):
+			break
+		if not drops.has(probe):
+			landing = probe
+			break
+		landing = FireSources.NO_CELL
+	if landing == FireSources.NO_CELL or (not drops.has(landing) and drops.size() >= DROP_LIMIT):
+		return false
+	spawn_drop(landing, id, 1)
+	var node: Node = drops[landing]
+	node.set_meta("burn_remaining", remaining)
+	return true
+
+func spawn_fire_drop(cell: Vector3i, id: String) -> bool:
+	for step in range(0, 12):
+		var landing := cell + Vector3i.UP * step
+		if not is_inside(landing):
+			break
+		if drops.has(landing):
+			continue
+		if drops.size() >= DROP_LIMIT:
+			return false
+		spawn_drop(landing, id)
+		return true
+	return false
+
 ## Picks up reachable ground piles. Returns the number of units collected so
 ## callers can play a single pickup sound per successful collection.
 func collect_near(feet: Vector3, bag: Inventory) -> int:
@@ -789,6 +832,12 @@ func collect_near(feet: Vector3, bag: Inventory) -> int:
 					continue
 				var id: String = node.get_meta("item")
 				var count := int(node.get_meta("count"))
+				if node.has_meta("burn_remaining") and id in ["lit_torch", "used_torch"]:
+					var remaining := float(node.get_meta("burn_remaining"))
+					if bag.add_torch_instance("used_torch" if id == "lit_torch" else id, remaining, _take_drop.bind(cell, count - 1)) == "":
+						stacks += 1
+						units += 1
+					continue
 				var amount := mini(count, bag.space_for(id))
 				if amount > 0:
 					if bag.exchange_with_edit({}, {id: amount}, _take_drop.bind(cell, count - amount)) == "":
@@ -814,6 +863,7 @@ func _take_drop(cell: Vector3i, remaining: int) -> bool:
 
 func clear() -> void:
 	terrain_jobs.cancel()
+	_structure_footprint_revision += 1
 	_terrain_collision_cache.clear()
 	_collision_dirty.clear()
 	if is_instance_valid(_ocean_horizon):
@@ -826,6 +876,10 @@ func clear() -> void:
 	_ao_revision += 1
 	_clear_boats()
 	beds.clear()
+	stations.clear()
+	campfire_cooking.clear()
+	fire_sources.clear()
+	settlements.clear()
 	for node: Node in drops.values():
 		_destroy_node(node)
 	drops.clear()
@@ -890,7 +944,7 @@ func get_block(world_pos: Vector3i) -> int:
 	return chunk.get_block(WorldConfig.local_from_world(world_pos))
 
 ## True when an NPC-sized entity can stand in this cell: the cell and the one
-## above it are air and the block below is solid.
+## above it are air and the block below is solid ground (not a cactus).
 func is_walkable(world_pos: Vector3i) -> bool:
 	if not is_inside(world_pos):
 		return false
@@ -898,10 +952,17 @@ func is_walkable(world_pos: Vector3i) -> bool:
 		return false
 	if beds.footprint.has(world_pos) or beds.footprint.has(world_pos + Vector3i.UP):
 		return false
+	if stations.footprint.has(world_pos):
+		return false
 	# Decorations (grass, flowers, bushes) are walk-through.
 	if not Blocks.is_passable(get_block(world_pos)) or not Blocks.is_passable(get_block(world_pos + Vector3i.UP)):
 		return false
-	return Blocks.is_solid(get_block(world_pos + Vector3i.DOWN))
+	var support := get_block(world_pos + Vector3i.DOWN)
+	# Cacti block movement, but their narrow trunk collision is not a safe
+	# standing surface for villagers. Treating their marker as ordinary solid
+	# support lets grid paths send actors onto the cactus top, where the narrow
+	# collider can leave them perched and unable to follow a ground route.
+	return Blocks.is_solid(support) and support != Blocks.NATURAL_CACTUS
 
 ## Lightweight water rendering statistics for the developer console. Counts
 ## existing meshes; nothing is rebuilt or scanned per frame.
@@ -944,6 +1005,8 @@ func get_world_state() -> Dictionary:
 		"draw_blocks": int(DrawDistance.blocks(draw_distance)),
 		"chunks_visible": _resident.size(),
 		"chunks_collision": _collision_held.size(),
+		"stations": stations.count(),
+		"stations_rendered": stations.rendered_count(),
 	}
 
 # ---------------------------------------------------------------------------
@@ -995,6 +1058,10 @@ func fell_tree(cell: Vector3i) -> bool:
 	return true
 
 func place_bed(cell: Vector3i, facing: int) -> bool:
+	for part: Vector3i in [cell, cell + BedSites.DIRECTIONS[posmod(facing, 4)]]:
+		if (stations.footprint.has(part) or stations.footprint.has(part + Vector3i.UP)
+			or fire_sources.footprint.has(part) or fire_sources.footprint.has(part + Vector3i.UP) or fire_sources.footprint.has(part + Vector3i.DOWN)):
+			return false
 	if not beds.place(self, cell, facing):
 		return false
 	_refresh_bed_grass(cell, facing)
@@ -1016,6 +1083,156 @@ func aimed_bed(origin: Vector3, direction: Vector3, reach: float) -> Vector3i:
 		return BedSites.NONE
 	return raycast_blocks(origin, direction, reach, true).get("bed", BedSites.NONE)
 
+## Cell of the placed processing station under the aim ray, or NO_CELL.
+func aimed_station(origin: Vector3, direction: Vector3, reach: float) -> Vector3i:
+	if stations.entries.is_empty():
+		return ProcessingStations.NO_CELL
+	return raycast_blocks(origin, direction, reach, false, true).get("station", ProcessingStations.NO_CELL)
+
+func aimed_campfire(origin: Vector3, direction: Vector3, reach: float) -> Vector3i:
+	if fire_sources.entries.is_empty():
+		return FireSources.NO_CELL
+	var cell: Vector3i = raycast_blocks(origin, direction, reach, false, false, true).get("fire_source", FireSources.NO_CELL)
+	return cell if fire_sources.kind_at(cell) == "campfire" else FireSources.NO_CELL
+
+func aimed_hearth(origin: Vector3, direction: Vector3, reach: float) -> Vector3i:
+	if fire_sources.entries.is_empty():
+		return FireSources.NO_CELL
+	var cell: Vector3i = raycast_blocks(origin, direction, reach, false, false, true).get("fire_source", FireSources.NO_CELL)
+	return cell if fire_sources.kind_at(cell) == "hearth" else FireSources.NO_CELL
+
+func aimed_fire_source(origin: Vector3, direction: Vector3, reach: float) -> Vector3i:
+	if fire_sources.entries.is_empty():
+		return FireSources.NO_CELL
+	return raycast_blocks(origin, direction, reach, false, false, true).get("fire_source", FireSources.NO_CELL)
+
+func place_campfire(cell: Vector3i, facing := 0, initial_fuel := FireBalance.CAMPFIRE_INITIAL_BURN) -> bool:
+	var started_us := Time.get_ticks_usec() if profiler.enabled else 0
+	if not fire_sources.place(self, cell, facing, initial_fuel):
+		if profiler.enabled:
+			profiler.record("campfire_place", Time.get_ticks_usec() - started_us)
+		return false
+	var vegetation_started := Time.get_ticks_usec() if profiler.enabled else 0
+	_refresh_structure_vegetation(cell)
+	if profiler.enabled:
+		profiler.record("structure_vegetation_queue", Time.get_ticks_usec() - vegetation_started)
+		profiler.record("campfire_place", Time.get_ticks_usec() - started_us)
+	return true
+
+func place_torch(cell: Vector3i, facing: int, lit: bool, remaining: float) -> bool:
+	var started_us := Time.get_ticks_usec() if profiler.enabled else 0
+	if not fire_sources.place_torch(self, cell, facing, lit, remaining):
+		if profiler.enabled:
+			profiler.record("torch_place", Time.get_ticks_usec() - started_us)
+		return false
+	var vegetation_started := Time.get_ticks_usec() if profiler.enabled else 0
+	_refresh_structure_vegetation(cell)
+	if profiler.enabled:
+		profiler.record("structure_vegetation_queue", Time.get_ticks_usec() - vegetation_started)
+		profiler.record("torch_place", Time.get_ticks_usec() - started_us)
+	return true
+
+## Dismantles a campfire, recovering its stored cooking ingredients, processed
+## food, returned containers and the spent campfire itself. Nothing is removed
+## when the planned ground recovery does not fit.
+func remove_campfire(cell: Vector3i) -> bool:
+	var recovered := campfire_cooking.recover_stacks(cell)
+	if not fire_sources.remove(self, cell, recovered):
+		return false
+	campfire_cooking.remove(cell)
+	_refresh_structure_vegetation(cell)
+	return true
+
+## Places a Settlement Hearth from its crafted item. The cell is validated by
+## the fire source rules; the hearth registers a FireSources entry of kind
+## "hearth" with the initial settlement fuel and creates the matching
+## settlement registry entry.
+func place_settlement_hearth(cell: Vector3i, facing := 0) -> bool:
+	var started_us := Time.get_ticks_usec() if profiler.enabled else 0
+	if settlements.count() >= SettlementRegistry.LIMIT:
+		return false
+	var check := fire_sources.can_place(self, cell)
+	if not check.ok:
+		return false
+	if not fire_sources.place(self, cell, facing, FireBalance.HEARTH_INITIAL_FUEL, "hearth"):
+		return false
+	if settlements.create(cell) == "":
+		fire_sources.remove(self, cell, [], false)
+		return false
+	var vegetation_started := Time.get_ticks_usec() if profiler.enabled else 0
+	_refresh_structure_vegetation(cell)
+	if profiler.enabled:
+		profiler.record("structure_vegetation_queue", Time.get_ticks_usec() - vegetation_started)
+		profiler.record("hearth_place", Time.get_ticks_usec() - started_us)
+	return true
+
+## Removes the settlement whose hearth sits at `cell`. Remaining hearth fuel
+## is recovered as wood items. Home memberships are cleared.
+func remove_settlement_hearth(cell: Vector3i) -> bool:
+	var data := _settlement_at_cell(cell)
+	if data.is_empty():
+		return false
+	var state: FireState = fire_sources.get_state(cell)
+	var recovery: Array = []
+	if state != null:
+		recovery = FireBalance.items_for_seconds(state.stored_fuel + state.burn_remaining)
+	recovery.append({"item": "settlement_hearth", "count": 1})
+	if not fire_sources.remove(self, cell, recovery, false):
+		return false
+	settlements.remove(String(data.get("id", "")))
+	_refresh_structure_vegetation(cell)
+	return true
+
+func _settlement_at_cell(cell: Vector3i) -> Dictionary:
+	for data: Dictionary in settlements.get_all():
+		var saved: Variant = data.get("cell", [])
+		if saved is Array and Vector3i(int(saved[0]), int(saved[1]), int(saved[2])) == cell:
+			return data
+	return {}
+
+## Assigns a villager to a settlement. Returns "" or a reason.
+func assign_villager_home(villager_id: String, settlement_id: String) -> String:
+	return settlements.assign(villager_id, settlement_id)
+
+## Returns the settlement a villager is a home member of, or an empty dict.
+func home_settlement(villager_id: String) -> Dictionary:
+	return settlements.home_of(villager_id)
+
+## Settlement id lookup by hearth cell, for diagnostics and actions.
+func settlement_at_cell(cell: Vector3i) -> Dictionary:
+	return _settlement_at_cell(cell)
+
+## Cooking station for a campfire. Created lazily and always bound to the
+## campfire's authoritative FireState.
+func campfire_station(cell: Vector3i) -> ProcessingStation:
+	return campfire_cooking.ensure(self, cell)
+
+func refuel_campfire(cell: Vector3i, bag: Inventory, slot: int) -> String:
+	return fire_sources.refuel_with_inventory(cell, bag, slot)
+
+## Places a Stone Furnace from its item. Facing follows the player's view when
+## supplied; the registry validates the cell before anything is written.
+func place_furnace(cell: Vector3i, facing: int) -> bool:
+	var started_us := Time.get_ticks_usec() if profiler.enabled else 0
+	if stations.place(self, cell, facing) == null:
+		if profiler.enabled:
+			profiler.record("furnace_place", Time.get_ticks_usec() - started_us)
+		return false
+	var vegetation_started := Time.get_ticks_usec() if profiler.enabled else 0
+	_refresh_structure_vegetation(cell)
+	if profiler.enabled:
+		profiler.record("structure_vegetation_queue", Time.get_ticks_usec() - vegetation_started)
+		profiler.record("furnace_place", Time.get_ticks_usec() - started_us)
+	return true
+
+## Removes a station and recovers it plus its contents as ground items. The
+## result is {ok, error, recovered} and nothing changes on failure.
+func remove_furnace(cell: Vector3i) -> Dictionary:
+	var result := stations.remove(self, cell)
+	if bool(result.get("ok", false)):
+		_refresh_structure_vegetation(cell)
+	return result
+
 ## Applies a batch of {"position": Vector3i, "block": int} edits atomically.
 ## All edits are validated first; if any is invalid nothing is written.
 ## Built resources are reserved from NPC harvests. Paid blocks can be recovered by the player.
@@ -1036,6 +1253,12 @@ func set_blocks(edits: Array, built := false, paid := false) -> bool:
 		var world_pos: Vector3i = edit.get("position", Vector3i.ZERO)
 		var block_id := int(edit.get("block", Blocks.AIR))
 		if (block_id != Blocks.AIR and (beds.footprint.has(world_pos) or beds.footprint.has(world_pos - Vector3i.UP))) or (not Blocks.is_solid(block_id) and beds.footprint.has(world_pos + Vector3i.UP)):
+			return false
+		# A station owns its cell. Digging out the support beneath it is also
+		# refused, so a furnace can never be left floating or half-detached.
+		if stations.footprint.has(world_pos) or (not Blocks.is_solid(block_id) and stations.footprint.has(world_pos + Vector3i.UP)):
+			return false
+		if fire_sources.footprint.has(world_pos) or (not Blocks.is_solid(block_id) and fire_sources.footprint.has(world_pos + Vector3i.UP)):
 			return false
 		# Water may share a cell with a ground item so flow cannot be dammed by
 		# a pickup; other block placement still leaves drops alone.
@@ -1523,7 +1746,7 @@ func _rebuild_vegetation(chunk_pos: Vector2i) -> int:
 	if chunk == null or node == null:
 		return 0
 	var started_us := Time.get_ticks_usec()
-	node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos), _plant_material)
+	node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos, _vegetation_exclusions()), _plant_material)
 	_apply_decorative_grass(chunk_pos, node)
 	var markers := Trees.scan(chunks, chunk_pos)
 	node.set_trees(Trees.build_chunk_from(markers), Trees.collision_faces_from(markers))
@@ -1582,7 +1805,7 @@ func _rebuild_chunk(chunk_pos: Vector2i, rebuild_vegetation := false, build_wate
 	timings["vegetation_us"] = 0
 	if rebuild_vegetation:
 		var veg_started := Time.get_ticks_usec()
-		node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos), _plant_material)
+		node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, chunk_pos, _vegetation_exclusions()), _plant_material)
 		timings["vegetation_us"] = Time.get_ticks_usec() - veg_started
 	var grass_started := Time.get_ticks_usec()
 	_apply_decorative_grass(chunk_pos, node)
@@ -1895,9 +2118,15 @@ func _build_stream_chunk(chunk_pos: Vector2i) -> void:
 		if profiler.enabled:
 			profiler.add_count("stream_water_requests", 1)
 	node.visible = true
+	stations.on_chunk_resident(self, chunk_pos)
+	fire_sources.on_chunk_resident(self, chunk_pos)
 	_stream_built += 1
 
 func _release_chunk_visual(chunk_pos: Vector2i) -> void:
+	# Only the station's visual leaves with the chunk; its data and progress
+	# stay in the registry and keep ticking.
+	stations.on_chunk_released(chunk_pos)
+	fire_sources.on_chunk_released(chunk_pos)
 	terrain_jobs.invalidate(chunk_pos)
 	_terrain_collision_cache.erase(chunk_pos)
 	var node: ChunkNode = chunk_nodes.get(chunk_pos)
@@ -1982,7 +2211,7 @@ func _near_focus_point(chunk_pos: Vector2i, radius: int) -> bool:
 
 ## Amanatides & Woo voxel traversal from [param origin] along [param direction].
 ## Returns {} or {position: Vector3i, normal: Vector3i, block_id: int, distance: float}.
-func raycast_blocks(origin: Vector3, direction: Vector3, max_distance: float, include_beds := false) -> Dictionary:
+func raycast_blocks(origin: Vector3, direction: Vector3, max_distance: float, include_beds := false, include_stations := false, include_fires := false) -> Dictionary:
 	if direction.length_squared() < 0.000001:
 		return {}
 
@@ -2016,6 +2245,10 @@ func raycast_blocks(origin: Vector3, direction: Vector3, max_distance: float, in
 			var hit: Variant = BedSites.bounds(bed, beds.entries[bed].facing).intersects_segment(origin, origin + dir * max_distance)
 			if hit is Vector3:
 				return {"bed": bed, "distance": origin.distance_to(hit)}
+		if include_stations and stations.footprint.has(cell):
+			return {"station": cell, "distance": distance}
+		if include_fires and fire_sources.footprint.has(cell):
+			return {"fire_source": cell, "distance": distance}
 		var block_id := get_block(cell)
 		if block_id != Blocks.AIR:
 			return {
@@ -2056,7 +2289,7 @@ func can_place_structure(template_id: String, origin: Vector3i, rotation := 0, a
 		var world_pos: Vector3i = origin + entry["offset"]
 		if not is_inside(world_pos):
 			return {"ok": false, "error": "structure does not fit inside the world here"}
-		if beds.footprint.has(world_pos) or beds.footprint.has(world_pos - Vector3i.UP):
+		if beds.footprint.has(world_pos) or beds.footprint.has(world_pos - Vector3i.UP) or stations.footprint.has(world_pos) or fire_sources.footprint.has(world_pos) or fire_sources.footprint.has(world_pos - Vector3i.UP):
 			return {"ok": false, "error": "structure would overlap a bed"}
 		if avoid.has_volume() and block_intersects_aabb(world_pos, avoid):
 			return {"ok": false, "error": "structure would overlap the player"}
@@ -2136,9 +2369,35 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 			var key := "%d,%d" % [chunk_pos.x, chunk_pos.y]
 			if not payload.chunks.has(key):
 				payload.chunks[key] = Marshalls.raw_to_base64(chunks[chunk_pos].blocks)
+	payload.stations = stations.save_data()
+	# A station's own chunk and its supporting chunk are stored even when they
+	# are otherwise untouched, so a load can validate the placement before the
+	# current session is replaced.
+	for row: Dictionary in payload.stations:
+		var coords: Array = row.cell
+		var station_cell := Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
+		for part: Vector3i in [station_cell, station_cell + Vector3i.DOWN]:
+			var chunk_pos := WorldConfig.world_to_chunk(part)
+			var key := "%d,%d" % [chunk_pos.x, chunk_pos.y]
+			if not payload.chunks.has(key):
+				payload.chunks[key] = Marshalls.raw_to_base64(chunks[chunk_pos].blocks)
+	payload.campfires = fire_sources.save_data()
+	payload.campfire_cooking = campfire_cooking.save_data()
+	payload.settlements = settlements.save_data()
+	for row: Dictionary in payload.campfires:
+		var coords: Array = row.cell
+		var fire_cell := Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
+		for part: Vector3i in [fire_cell, fire_cell + Vector3i.DOWN, fire_cell + Vector3i.UP]:
+			var chunk_pos := WorldConfig.world_to_chunk(part)
+			var key := "%d,%d" % [chunk_pos.x, chunk_pos.y]
+			if not payload.chunks.has(key):
+				payload.chunks[key] = Marshalls.raw_to_base64(chunks[chunk_pos].blocks)
 	payload.ground_items = []
 	for cell: Vector3i in drops:
-		payload.ground_items.append([cell.x, cell.y, cell.z, drops[cell].get_meta("item"), drops[cell].get_meta("count")])
+		var row := [cell.x, cell.y, cell.z, drops[cell].get_meta("item"), drops[cell].get_meta("count")]
+		if drops[cell].has_meta("burn_remaining"):
+			row.append(drops[cell].get_meta("burn_remaining"))
+		payload.ground_items.append(row)
 	payload.agriculture = farm.save_data()
 	payload.clock = clock.save_data()
 	var player_state := actor if actor != null else SurvivalState.new(Inventory.PLAYER_CAPACITY)
@@ -2190,12 +2449,21 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 	var bed_error := BedSites.validate_saved(payload, loaded)
 	if bed_error != "":
 		return bed_error
+	var station_error := ProcessingStations.validate_saved(payload, loaded)
+	if station_error != "":
+		return station_error
+	var fire_world_error := FireSources.validate_saved_world(payload, loaded)
+	if fire_world_error != "":
+		return fire_world_error
+	var cooking_error := CampfireCooking.validate_saved(payload, loaded)
+	if cooking_error != "":
+		return cooking_error
 	var saved_drops := {}
 	var rows: Variant = payload.get("ground_items", [])
 	if not rows is Array or rows.size() > DROP_LIMIT:
 		return "invalid ground items"
 	for row: Variant in rows:
-		if not row is Array or row.size() not in [4, 5] or not Items.DEFINITIONS.has(row[3]):
+		if not row is Array or row.size() not in [4, 5, 6] or not Items.DEFINITIONS.has(row[3]):
 			return "invalid ground item"
 		if not Items.whole(row[0], 0, int(payload.chunks_x) * CHUNK_SIZE - 1) or not Items.whole(row[2], 0, int(payload.chunks_z) * CHUNK_SIZE - 1) or not Items.whole(row[1], 0, WorldConfig.WORLD_HEIGHT - 1):
 			return "invalid ground item position"
@@ -2205,13 +2473,21 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 		var quantity: Variant = row[4] if row.size() == 5 else 1
 		if not Items.whole(quantity, 1, Items.DEFINITIONS[row[3]].stack):
 			return "invalid ground item count"
+		if row[3] in ["lit_torch", "used_torch"]:
+			if row.size() != 6 or quantity != 1 or not (row[5] is int or row[5] is float) or not is_finite(float(row[5])) or float(row[5]) <= FireState.EPSILON or float(row[5]) > FireBalance.TORCH_BURN_SECONDS:
+				return "invalid ground torch fuel"
+		elif row[3] == "spent_torch":
+			if row.size() != 6 or quantity != 1 or not (row[5] is int or row[5] is float) or float(row[5]) != 0.0:
+				return "invalid spent torch state"
+		elif row.size() == 6:
+			return "unexpected ground item state"
 		var terrain: PackedByteArray = loaded.get(WorldConfig.world_to_chunk(location), PackedByteArray())
 		var terrain_id := int(terrain[WorldConfig.chunk_index(WorldConfig.local_from_world(location))]) if not terrain.is_empty() else Blocks.AIR
 		# Ground items may share a cell with water: runtime flow explicitly keeps
 		# those pickups from damming the simulation. Solid terrain is still invalid.
 		if terrain.is_empty() or (terrain_id != Blocks.AIR and not Blocks.is_water(terrain_id)):
 			return "ground item intersects terrain"
-		saved_drops[location] = [row[3], int(quantity)]
+		saved_drops[location] = [row[3], int(quantity), float(row[5]) if row.size() == 6 else -1.0]
 	var protected_cells := {}
 	for coords: Array in payload.get("placed_resources", []):
 		var cell := Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
@@ -2253,7 +2529,10 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 
 	farm.restore(payload.get("agriculture", []))
 	for location: Vector3i in saved_drops:
-		spawn_drop(location, saved_drops[location][0], saved_drops[location][1])
+		var saved_item: Array = saved_drops[location]
+		spawn_drop(location, saved_item[0], saved_item[1])
+		if saved_item[2] >= 0.0:
+			drops[location].set_meta("burn_remaining", saved_item[2])
 	_clear_boats()
 	for entry: Variant in payload.get("boats", []):
 		if not entry is Dictionary:
@@ -2265,6 +2544,19 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 		spawn_boat_at(origin, float(entry.get("heading", 0.0)), String(entry.get("id", "")))
 	for row: Array in payload.get("beds", []):
 		beds.place(self, Vector3i(row[0], row[1], row[2]), int(row[3]))
+	var station_restore := stations.restore(self, payload.get("stations", []))
+	if station_restore != "":
+		return station_restore
+	var fire_restore := fire_sources.restore(self, payload.get("campfires", []))
+	if fire_restore != "":
+		return fire_restore
+	var cooking_restore := campfire_cooking.restore(fire_sources, payload.get("campfire_cooking", []))
+	if cooking_restore != "":
+		return cooking_restore
+	var settlement_rows: Variant = payload.get("settlements", [])
+	var settlement_restore := settlements.restore(settlement_rows)
+	if settlement_restore != "":
+		return settlement_restore
 	placed_resources = protected_cells
 	clock = SimulationClock.new()
 	if int(payload.format_version) >= 3:
@@ -2406,7 +2698,10 @@ func _step_async_terrain(budget_ms: float) -> int:
 	for pos: Vector2i in wanted:
 		if _terrain_collision_cache.has(pos):
 			var cached: Dictionary = _terrain_collision_cache[pos]
-			if terrain_jobs.matches(cached, _chunk_revisions) and cached.job.ao == _ao and cached.job.grass_quality == _effective_grass_quality() and cached.job.bed_revision == beds.revision:
+			if (terrain_jobs.matches(cached, _chunk_revisions) and cached.job.ao == _ao
+				and cached.job.grass_quality == _effective_grass_quality()
+				and cached.job.bed_revision == beds.revision
+				and cached.job.footprint_revision == _structure_footprint_revision):
 				cached["reuse_collision"] = true
 				terrain_jobs.ready[pos] = cached
 				terrain_jobs.pending.erase(pos)
@@ -2471,10 +2766,13 @@ func _step_async_terrain(budget_ms: float) -> int:
 			if profiler.enabled:
 				profiler.record("terrain_mesh_construct_assign", Time.get_ticks_usec() - mesh_started)
 			node.set_trees(Trees.build_chunk_from(markers), PackedVector3Array(), false)
-			node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, pos), _plant_material)
+			node.set_vegetation(Vegetation.build_chunk_vegetation(chunks, pos, _vegetation_exclusions()), _plant_material)
 			var grass_data: Dictionary = job.grass_data
-			if job.grass_quality != _effective_grass_quality() or job.bed_revision != beds.revision:
-				grass_data = GrassCover.build_chunk_data(chunks, pos, _effective_grass_quality(), biome_environment, beds.footprint)
+			if (job.grass_quality != _effective_grass_quality() or job.bed_revision != beds.revision
+				or job.footprint_revision != _structure_footprint_revision):
+				grass_data = GrassCover.build_chunk_data(
+					chunks, pos, _effective_grass_quality(), biome_environment, _vegetation_exclusions()
+				)
 			node.set_decorative_grass(grass_data, _grass_material)
 			node.update_grass_lod(Vector2(stream_focus.x, stream_focus.z), GrassCover.visibility_distance(_effective_grass_quality()))
 			_resident[pos] = true
@@ -2506,7 +2804,8 @@ func _step_async_terrain(budget_ms: float) -> int:
 		water_reservation = maxi(water_reservation, 1)
 	terrain_jobs.dispatch(
 		chunks, _chunk_revisions, _ao, water_reservation,
-		_effective_grass_quality(), biome_environment, beds.footprint.duplicate(), beds.revision
+		_effective_grass_quality(), biome_environment, _vegetation_exclusions(),
+		beds.revision, _structure_footprint_revision
 	)
 	if terrain_jobs.limit == 1 and terrain_jobs.active.size() > active_before:
 		_single_job_terrain_turn = false
@@ -2593,12 +2892,24 @@ func _has_distant_residents(radius: int) -> bool:
 func _effective_grass_quality() -> String:
 	return GraphicsConfig.vegetation_quality(_vegetation_quality, _graphics_preset)
 
+func _vegetation_exclusions() -> Dictionary:
+	var excluded: Dictionary = beds.footprint.duplicate()
+	for footprint: Dictionary in [stations.footprint, fire_sources.footprint]:
+		for cell: Vector3i in footprint:
+			excluded[cell] = true
+			excluded[cell + Vector3i.UP] = true
+	return excluded
+
+func _refresh_structure_vegetation(cell: Vector3i) -> void:
+	_structure_footprint_revision += 1
+	queue_runtime_rebuild(WorldConfig.world_to_chunk(cell), true)
+
 func _apply_decorative_grass(chunk_pos: Vector2i, node: ChunkNode) -> void:
 	var quality := _effective_grass_quality()
 	if quality == GrassCover.QUALITY_OFF:
 		node.set_decorative_grass({}, _grass_material)
 		return
-	var data := GrassCover.build_chunk_data(chunks, chunk_pos, quality, biome_environment, beds.footprint)
+	var data := GrassCover.build_chunk_data(chunks, chunk_pos, quality, biome_environment, _vegetation_exclusions())
 	node.set_decorative_grass(data, _grass_material)
 	node.update_grass_lod(Vector2(stream_focus.x, stream_focus.z), GrassCover.visibility_distance(quality))
 
@@ -2614,7 +2925,7 @@ func _refresh_resident_grass() -> void:
 			node.set_decorative_grass({}, _grass_material)
 		else:
 			node.set_decorative_grass(
-				GrassCover.build_chunk_data(chunks, pos, quality, biome_environment, beds.footprint),
+				GrassCover.build_chunk_data(chunks, pos, quality, biome_environment, _vegetation_exclusions()),
 				_grass_material
 			)
 			node.update_grass_lod(focus_xz, max_dist)

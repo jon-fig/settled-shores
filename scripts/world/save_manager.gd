@@ -257,7 +257,18 @@ static func validate_payload(payload: Dictionary) -> String:
 	if payload.has("height") and not Items.whole(payload.height, WorldConfig.WORLD_HEIGHT, WorldConfig.WORLD_HEIGHT):
 		return "incompatible saved world height"
 	if payload.has("npcs"):
-		return validate_npcs(payload["npcs"], version >= 3)
+		var npc_error := validate_npcs(payload["npcs"], version >= 3)
+		if npc_error != "":
+			return npc_error
+	var fire_error := FireSources.validate_saved(payload.get("campfires", []), int(payload.chunks_x), int(payload.chunks_z))
+	if fire_error != "":
+		return fire_error
+	var settlement_error := SettlementRegistry.validate_fire_associations(payload.get("settlements", []), payload.get("campfires", []))
+	if settlement_error != "":
+		return settlement_error
+	var membership_error := SettlementRegistry.validate_members(payload.get("settlements", []), payload.get("npcs", []))
+	if membership_error != "":
+		return membership_error
 	return ""
 
 static func _valid_vector(value: Variant, length: int) -> bool:

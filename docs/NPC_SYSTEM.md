@@ -70,6 +70,10 @@ A one-block rise is still climbed with a single step impulse, but the impulse is
 applied only when the body is not already rising and at most once per 0.35 s.
 Previously it was rewritten every tick, cancelling gravity and launching the
 villager about two blocks up; in a one-deep crossing this happened 65 times.
+Wading contact also enables the bank-exit impulse. For 0.70 s after that
+impulse, buoyancy yields to gravity so the hop keeps its vertical arc instead
+of being pressed back to the water surface. A bounded real-physics regression
+crosses a one-block-deep channel and reaches a bank one block above its surface.
 Water waypoints compare against the real water surface, so flowing levels below
 the integer cell top are accepted. `npc_tick`, `npc_replans` and
 `npc_stuck_strikes` are available in `profile report` for spike attribution.
@@ -104,11 +108,13 @@ Diagnostic results distinguish `RESOURCE_NOT_FOUND` (area fully scanned, no matc
 
 Aim at a villager, press E to talk, then choose **Trade items…** in the dialogue window. The conversation closes and a two-column window opens: your inventory on the left, the villager's on the right. Click a slot to select it, set the quantity, then use **Give →** (you to villager) or **← Request** (villager to you). Esc or the Close button ends the exchange. The window uses the ordinary HUD theme, slots and item icons and fits 1366×768.
 
-Transfers call `Inventory.transfer`, which plans both sides before publishing either change: the source must hold the full quantity, the destination must have space within its stack limits, and neither side is modified if either check fails. The selected quantity is revalidated against the live inventory at the moment of transfer, the window refreshes when either inventory changes (for example an NPC task consuming a stack), and it closes if the villager is freed or leaves the 3.4 m interaction range. There is no acceptance roll and no currency: for this initial utility the policy is permissive, and it is centralised in the transfer call so a future economy can replace it. The interface is available with deterministic controllers and never requires an LLM provider or network access.
+Transfers call `Inventory.transfer`, which plans both sides before publishing either change: the source must hold the full quantity, the destination must have space within its stack limits, and neither side is modified if either check fails. The selected quantity and source side are revalidated against the live inventory at the moment of transfer, the window refreshes when either inventory changes (for example an NPC task consuming a stack), and it closes if the villager is freed or leaves the 3.4 m interaction range. Give is enabled only for a player-side selection; Request is enabled only for a villager-side selection. Give feedback names the player as giver; Request feedback names the villager as giver. No movement reservation is held during exchange: villagers continue their normal needs and tasks, and the panel closes if its target walks away. A conversation temporarily uses the existing interacting state, preventing that villager from moving until the conversation ends; the rest of the world continues. There is no acceptance roll and no currency: for this initial utility the policy is permissive, and it is centralised in the transfer call so a future economy can replace it. The interface is available with deterministic controllers and never requires an LLM provider or network access.
 
 ## Survival and daily routine
 
-Needs latch below 35 and release at 65. A reserve at 12 or below can interrupt ordinary work. Moderate needs wait for work. A failed need action backs off for 30 seconds. Critical hunger can harvest berries during a meal task, and drinking can refill an empty flask at reachable source or flowing water, including a bank across a swimmable lake. Grounded rest needs floor contact and recovers 6 energy per simulated hour, completing at 80 energy.
+Needs latch below 35. A reserve at 12 or below can interrupt ordinary work. Moderate needs wait for work. A failed need action backs off for 30 seconds. The latch releases once the reserve plus its pending gradual restoration rises above the low threshold, and an actor never starts a second action for a reserve that is already restoring food. One real meal therefore ends the hunt and the villager returns to work instead of emptying the bag. Critical hunger can harvest berries during a meal task, and drinking can refill an empty flask at a reachable source or flowing water, including a bank across a swimmable lake. Grounded rest needs floor contact and recovers 6 energy per simulated hour, completing at 80 energy.
+
+Villagers use the player's timed actions rather than instantaneous equivalents. `HarvestAction` covers gathering and mining, `FarmWork`/`VillagerFarming` cover the farm strokes, and `CraftAction` covers crafting; the executor advances them with its own tick delta, revalidates the target, tool and inventory before completion, and commits the reward once. A villager can therefore never collect a resource an instant earlier than a player would, and two villagers competing for one block cannot both be paid. Food and water use the same `SurvivalBalance` values and the same gradual restoration, delivered by the session loop.
 
 `DailyRoutine` offsets phase boundaries by up to 30 minutes per actor using a stable ID hash. Morning and daytime leave idle villagers available for ordinary activity. Evening favors rest at 50 energy or below; night favors it at 72 or below. Urgent survival needs can interrupt the routine, including critical thirst or hunger during bed sleep. Time of day does not cancel an active job.
 
@@ -150,6 +156,18 @@ and prefers planting material already carried. LLM controllers expose the same
 actions with compact farm observations (nearby plots, maturity, moisture,
 irrigation, tillable cells, materials and tools). See [Agriculture](AGRICULTURE.md).
 
+## Furnace tending
+
+`VillagerTasks` accepts `tend_furnace` with an optional `station` cell. The
+villager finds the nearest station within 24 blocks, walks to a valid
+interaction cell, then tops up the station input (wood logs), adds fuel from
+its own carried fuel items and collects finished charcoal when the output has
+room. NPC service uses the same validated station transfers as the player
+interface, so an NPC can never fill a slot the player already filled and can
+never award output that has no room. LLM controllers expose the same action
+with furnace observations (nearby stations, station state and carried
+materials). See [ARCHITECTURE](ARCHITECTURE.md).
+
 ## Limits
 
 Wandering candidates are accepted only when bounded navigation finds routes both to the candidate and back to the villager's origin. This filters one-way ledges and drops during ordinary wandering. Resource and bed searches use fixed budgets, so distant, disconnected or enclosed sites may fail. A physically enclosed villager may need a terrain edit. Swimming is surface-only: there is no diving, underwater gathering, oxygen or drowning, and villagers do not operate boats. A swimmer that cannot find a shoreline exit reports a blocked route instead of circling indefinitely. Bed preference grants no ownership. Hearing and bubble visibility use distance without wall occlusion. Speech bubbles are presentation only: they are capped, nearby-only and not an off-screen conversation indicator. Social history, inboxes, conversations and bubbles reset on reload. LLM controller assignment and model memory are session state; AI provider/model/budget preferences are machine settings. Live Groq/NVIDIA compatibility is not covered by automated tests, which use the mock provider. External decisions use structured observations while Godot remains responsible for execution and validation.
@@ -157,6 +175,26 @@ Wandering candidates are accepted only when bounded navigation finds routes both
 The eight authored looks live in `scripts/npc/villager_appearance.gd`, keyed by `vlg_1` through `vlg_8`. Add a look by combining a hairstyle, optional facial hair, collar and waist or shoulder accessories with independent skin, hair, fabric, leather and metal colors. Build and height multipliers adjust the visual proportions around the shared pivots. `humanoid_geometry.gd` batches each pivot's geometry into one mesh and uses one shared vertex-color material. Open and closed eye meshes share the head pivot and switch on the existing sleep signal. Unlisted IDs use the same geometry with colors from their saved appearance.
 
 Console commands such as `npc_info vlg_1` and `npc_visit vlg_1` accept canonical IDs and longer legacy aliases. Loading normalizes legacy numeric IDs before checking uniqueness. A saved Fern at slot eight restores as Leo. The old ID strings still seed wandering and routine offsets for those identities.
+
+## Campfire tending
+
+`VillagerTasks` accepts bounded `tend_campfire` requests. It navigates to a
+nearby campfire, adds one compatible carried fuel item when there is room, and
+ignites it when it has fuel but is out. The LLM observation reports up to two
+nearby campfires with burning and fuel state; the optional action parser
+exposes the same validated request. Villagers do not schedule fire maintenance
+automatically, and torch-lighting actions remain player-facing in this round.
+
+With a supported `recipe` field, `tend_furnace` and `tend_campfire` use the
+same validated station transfers to deposit carried ingredients, select that
+recipe and collect completed outputs or returned containers. The action reports
+missing ingredients or unavailable campfire heat. Villagers recognize prepared
+foods through the shared nutrition and gradual-restoration system, prefer a
+meal that better addresses their current needs, and atomically recover a wooden
+bowl when eating soup or stew. The LLM prompt and bounded observations expose
+available recipes and nearby station state; state changes do not increase the
+request schedule. Cooking remains an explicit task request rather than an
+autonomous multi-step plan or persistent job.
 
 ## Swimming alignment
 
@@ -166,3 +204,16 @@ surface. The rendered model receives a blended 0.85 m downward offset and a
 the head just above it. A smaller offset left an upright villager hovering over
 the lake. Both offsets are visual-only and do not change collision, shoreline
 exits, the shared skeleton or model proportions.
+
+## Settlement home membership
+
+A settlement registry records each settlement's id, name, hearth cell, radius
+and member villager ids. A villager may be a member of at most one
+settlement; `world.assign_villager_home(villager_id, settlement_id)` assigns
+membership and the assignment persists in the save data.
+
+Villagers with a home settlement walk back to a reachable cell near the
+hearth when their energy drops below the shared `HOME_RETURN_ENERGY`
+threshold or when night begins. Rest prefers an accessible, unoccupied bed
+within the home settlement radius; without one the villager rests at its
+current location.

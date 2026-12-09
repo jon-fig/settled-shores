@@ -95,6 +95,7 @@ class Job extends RefCounted:
 	var biome_env: Dictionary = {}
 	var excluded_cells: Dictionary = {}
 	var bed_revision := 0
+	var footprint_revision := 0
 	var geometry: Dictionary = {}
 	var grass_data: Dictionary = {}
 	var elapsed_us := 0

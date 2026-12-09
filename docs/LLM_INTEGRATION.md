@@ -17,7 +17,7 @@ The model never receives movement steps, pathfinding output, animation commands,
 | --- | --- |
 | `scripts/llm/llm_config.gd` | Provider/model/budget configuration and credential lookup |
 | `scripts/llm/llm_provider.gd` | Shared OpenAI-compatible request, response, error and redaction logic |
-| `scripts/llm/groq_provider.gd`, `nvidia_provider.gd` | Provider endpoints and credential variables |
+| `scripts/llm/groq_provider.gd`, `nvidia_provider.gd`, `gemini_provider.gd` | Provider endpoints and credential variables |
 | `scripts/llm/mock_provider.gd` | Deterministic scripted decisions, malformed output, errors and delays |
 | `scripts/llm/llm_http_client.gd` | Non-blocking `HTTPRequest` transport with timeouts |
 | `scripts/llm/llm_scheduler.gd` | Concurrency, request-per-minute, token-per-minute and session budgets |
@@ -40,9 +40,10 @@ Both providers share the OpenAI-compatible `/chat/completions` shape.
 | --- | --- | --- |
 | Groq | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` |
 | NVIDIA NIM | `https://integrate.api.nvidia.com/v1` | `NVIDIA_API_KEY` |
+| Gemini | `https://generativelanguage.googleapis.com/v1beta/openai/` | `GEMINI_API_KEY` |
 | Mock | none (no HTTP) | none needed |
 
-The model identifier is configurable and is never hardcoded. JSON mode/structured output is not assumed; the prompt asks for one compact JSON object and the parser tolerates code fences. Provider usage is recorded when returned; otherwise local estimates are clearly labelled.
+The model identifier is configurable and is never hardcoded. Groq and NVIDIA do not assume JSON mode/structured output; the prompt asks for one compact JSON object and the parser tolerates code fences. Gemini uses the same OpenAI-compatible endpoint shape and sets `response_format: {"type": "json_object"}`; the shared request builder adds the Gemini key from `GEMINI_API_KEY`. Provider usage is recorded when returned; otherwise local estimates are clearly labelled.
 
 ## Supplying credentials
 
@@ -74,6 +75,7 @@ The game also reads `user://llm.cfg`, which is outside the repository and is not
 [llm]
 GROQ_API_KEY="..."
 NVIDIA_API_KEY="..."
+GEMINI_API_KEY="..."
 ```
 
 Typical locations are the Godot `user://` directory for the project on each platform. Never commit this file. The AI settings page shows only `key found` / `not set`.
@@ -95,6 +97,41 @@ Pause → **AI settings** exposes:
 - optional session token budget.
 
 The page uses a bounded scroll area and fits 1280 × 720. Machine preferences persist in `user://settings.cfg`. Controller assignments are session-only: loading a save returns every villager to the deterministic controller and starts no requests.
+
+## Gemini gameplay setup
+
+1. Set `GEMINI_API_KEY` in the environment before launching, or add it to
+   `user://llm.cfg` under `[llm]`. Never enter it into the game console or a
+   tracked settings file.
+2. Pause the game, open **AI settings**, choose **Gemini**, enter the model ID
+   available to your account, and enable external AI. The game does not select
+   a model for you.
+3. Switch each villager separately with `npc_controller vlg_1 llm`,
+   `npc_controller vlg_2 llm`, and `npc_controller vlg_3 llm`.
+4. Check `npc_llm_info vlg_1` for request status, last decision, validation,
+   outcome and token usage; `npc_llm_stats` shows shared request and token
+   budgets, failures and rate-limit event count. Usage marked as an estimate
+   means the provider omitted it.
+5. For authentication errors, verify the key name and restart the game after
+   changing an environment variable. A model/endpoint error means the entered
+   model ID is unavailable or unsupported. A rate-limit error appears in the
+   per-villager status; retries are bounded and respect a numeric `Retry-After`
+   header when present. Empty, malformed, truncated or safety-blocked responses
+   are rejected and use deterministic fallback.
+6. Use `npc_controller ID local` to return one villager to deterministic
+   behavior. Pause/resume new external requests with `npc_llm_pause` and
+   `npc_llm_resume`; pause world simulation separately with the game's explicit
+   simulation-pause control. External requests remain opt-in and are never
+   issued by the automated test suite.
+
+Gemini uses Google's OpenAI-compatible
+`/v1beta/openai/chat/completions` endpoint and bearer API key. This adapter
+requests JSON object output, then applies the local action parser and task
+executor. Google documents `json_object` for this endpoint and also documents
+`json_schema`; this client uses JSON mode to keep its request envelope small,
+then relies on strict local validation for allowed actions and arguments. Live
+inference remains unverified until a user-supplied key is tested. See
+[Google's OpenAI compatibility guide](https://ai.google.dev/gemini-api/docs/openai).
 
 Defaults:
 

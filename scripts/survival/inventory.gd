@@ -23,6 +23,7 @@ var _slots: Array[Dictionary] = []
 var _npc_tool := ""
 var _cursor_slot := -1
 var _cursor_count := 0
+var _cursor_metadata: Dictionary = {}
 
 func _init(slots := CAPACITY) -> void:
 	capacity = clampi(slots, 1, PLAYER_CAPACITY)
@@ -50,7 +51,9 @@ func displayed_slot(index: int) -> Dictionary:
 func cursor_stack() -> Dictionary:
 	if _cursor_slot == -1:
 		return {}
-	return {"item": _slots[_cursor_slot].item, "count": _cursor_count}
+	var result := {"item": _slots[_cursor_slot].item, "count": _cursor_count}
+	result.merge(_cursor_metadata, true)
+	return result
 
 func settle_cursor() -> void:
 	if _cursor_slot == -1:
@@ -61,6 +64,7 @@ func settle_cursor() -> void:
 func _clear_cursor() -> void:
 	_cursor_slot = -1
 	_cursor_count = 0
+	_cursor_metadata.clear()
 
 func _valid_slot(index: int) -> bool:
 	return index >= 0 and index < capacity
@@ -98,11 +102,13 @@ func click_slot(index: int, one := false) -> String:
 		_cursor_slot = index
 		var amount := int(_slots[index].count)
 		_cursor_count = ceili(amount / 2.0) if one else amount
+		_cursor_metadata = _metadata_from(_slots[index])
 	elif index == _cursor_slot:
 		_cursor_count -= 1 if one else _cursor_count
 	elif _slots[index].is_empty() or _slots[index].item == _slots[_cursor_slot].item:
 		var id := String(_slots[_cursor_slot].item)
-		var moved := _fill(_slots, index, id, 1 if one else _cursor_count)
+		var held := cursor_stack()
+		var moved := _fill_stack(_slots, index, held, 1 if one else _cursor_count)
 		_debit(_slots, _cursor_slot, moved)
 		_cursor_count -= moved
 	elif not one:
@@ -114,10 +120,13 @@ func click_slot(index: int, one := false) -> String:
 				return "Make room before swapping a split stack."
 		var held := cursor_stack()
 		_debit(_slots, _cursor_slot, _cursor_count)
+		if held.get("item") == "lit_torch":
+			held.item = "used_torch"
 		_slots[index] = held
 		_slots[landing] = displaced
 		_cursor_slot = landing
 		_cursor_count = int(displaced.count)
+		_cursor_metadata = _metadata_from(displaced)
 	if _cursor_count == 0:
 		_clear_cursor()
 	changed.emit()
@@ -130,6 +139,16 @@ func quick_transfer(index: int) -> String:
 		return ""
 	var stack := _slots[index]
 	var targets := range(HOTBAR_SIZE, capacity) if index < HOTBAR_SIZE else range(HOTBAR_SIZE)
+	if _is_torch_instance(String(stack.item)):
+		for target: int in targets:
+			if _slots[target].is_empty():
+				_slots[target] = stack.duplicate(true)
+				if _slots[target].item == "lit_torch":
+					_slots[target].item = "used_torch"
+				_slots[index] = {}
+				changed.emit()
+				return ""
+		return "The destination has no room."
 	var moved := int(stack.count) - _fill_range(_slots, targets, stack.item, stack.count)
 	if moved == 0:
 		return "The destination has no room."
@@ -155,6 +174,33 @@ func _fill(slots: Array[Dictionary], index: int, id: String, amount: int) -> int
 	if moved > 0:
 		slots[index] = {"item": id, "count": count_in_slot + moved}
 	return moved
+
+func _fill_stack(slots: Array[Dictionary], index: int, stack: Dictionary, amount: int) -> int:
+	var id := String(stack.get("item", ""))
+	if id == "" or not Items.DEFINITIONS.has(id):
+		return 0
+	if not slots[index].is_empty():
+		if _is_torch_instance(id) or _metadata_from(stack) != _metadata_from(slots[index]):
+			return 0
+		return _fill(slots, index, id, amount)
+	var moved := mini(amount, int(Items.DEFINITIONS[id].stack))
+	if moved <= 0:
+		return 0
+	var placed := stack.duplicate(true)
+	if placed.get("item") == "lit_torch":
+		placed.item = "used_torch"
+	placed.count = moved
+	slots[index] = placed
+	return moved
+
+func _metadata_from(stack: Dictionary) -> Dictionary:
+	var result := stack.duplicate(true)
+	result.erase("item")
+	result.erase("count")
+	return result
+
+static func _is_torch_instance(id: String) -> bool:
+	return id in ["lit_torch", "used_torch"]
 
 func _debit(slots: Array[Dictionary], index: int, amount: int) -> void:
 	var left := int(slots[index].count) - amount
@@ -237,6 +283,22 @@ func remove(id: String, quantity: Variant = 1) -> String:
 func transfer(other: Inventory, id: String, quantity: Variant) -> String:
 	if other == null or other == self:
 		return "Choose another inventory."
+	if _is_torch_instance(id):
+		if not Items.whole(quantity, 1, 1):
+			return "Choose one torch."
+		for source_index in range(capacity):
+			if _slots[source_index].get("item") != id:
+				continue
+			for target_index in range(other.capacity):
+				if other._slots[target_index].is_empty():
+					other._slots[target_index] = _slots[source_index].duplicate(true)
+					if other._slots[target_index].item == "lit_torch":
+						other._slots[target_index].item = "used_torch"
+					_slots[source_index] = {}
+					changed.emit()
+					other.changed.emit()
+					return ""
+		return "The destination has no room."
 	var debit := _plan({id: quantity}, {})
 	if debit.error != "":
 		return debit.error
@@ -247,6 +309,165 @@ func transfer(other: Inventory, id: String, quantity: Variant) -> String:
 	other._apply(credit.slots)
 	changed.emit()
 	other.changed.emit()
+	return ""
+
+## Moves items out of one explicit slot instead of the last matching stack. The
+## processing interface selects a visible stack, so the transfer must debit the
+## stack the player actually clicked.
+func transfer_from_slot(other: Inventory, id: String, quantity: Variant, source_index: int) -> String:
+	if other == null or other == self:
+		return "Choose another inventory."
+	if not _valid_slot(source_index) or _slots[source_index].get("item") != id:
+		return "That slot is empty."
+	if not Items.whole(quantity, 1, 32768):
+		return "Choose a positive quantity."
+	var amount := mini(int(quantity), int(_slots[source_index].count))
+	var credit := other._plan({}, {id: amount})
+	if credit.error != "":
+		return credit.error
+	var next: Array[Dictionary] = _slots.duplicate(true)
+	_debit(next, source_index, amount)
+	_apply(next)
+	other._apply(credit.slots)
+	changed.emit()
+	other.changed.emit()
+	return ""
+
+## Moves up to [param quantity] items between explicit slots in one atomic
+## inventory transaction. Used by processing drag-and-drop so dropping onto a
+## player slot respects that slot instead of silently choosing another one.
+func transfer_slot_to(other: Inventory, source_index: int, target_index: int, quantity: Variant) -> String:
+	if other == null or other == self:
+		return "Choose another inventory."
+	if not _valid_slot(source_index) or not other._valid_slot(target_index):
+		return "That slot is no longer available."
+	if not Items.whole(quantity, 1, 32768):
+		return "Choose a positive quantity."
+	var source: Dictionary = _slots[source_index]
+	if source.is_empty():
+		return "That slot is empty."
+	var id := String(source.get("item", ""))
+	var amount := mini(int(quantity), int(source.get("count", 0)))
+	var destination: Dictionary = other._slots[target_index]
+	if not destination.is_empty() and String(destination.get("item", "")) != id:
+		return "That inventory slot holds another item."
+	var stack_limit := int(Items.DEFINITIONS.get(id, {}).get("stack", 1))
+	var room := stack_limit - int(destination.get("count", 0))
+	if amount > room:
+		amount = room
+	if amount <= 0:
+		return "That inventory slot is full."
+	# Stateful torch instances are not valid processing products, but preserving
+	# their metadata here keeps this inventory primitive safe for general use.
+	if _is_torch_instance(id):
+		if amount != 1 or not destination.is_empty():
+			return "A torch must be moved into an empty slot by itself."
+		other._slots[target_index] = source.duplicate(true)
+		_slots[source_index] = {}
+	else:
+		var next_source: Array[Dictionary] = _slots.duplicate(true)
+		var next_target: Array[Dictionary] = other._slots.duplicate(true)
+		_debit(next_source, source_index, amount)
+		if destination.is_empty():
+			next_target[target_index] = {"item": id, "count": amount}
+		else:
+			next_target[target_index]["count"] = int(destination.count) + amount
+		_apply(next_source)
+		other._apply(next_target)
+		changed.emit()
+		other.changed.emit()
+		return ""
+	changed.emit()
+	other.changed.emit()
+	return ""
+
+## Replaces one fresh or extinguished torch with an individual burning instance.
+## Unlit fresh torches remain stackable; stateful torches never merge.
+func ignite_torch(slot_index: int) -> String:
+	if not _valid_slot(slot_index):
+		return "Invalid inventory slot."
+	var source := _slots[slot_index]
+	var id := String(source.get("item", ""))
+	if id not in ["torch", "used_torch"]:
+		return "Choose an unlit torch."
+	var remaining := FireBalance.TORCH_BURN_SECONDS if id == "torch" else float(source.get("burn_remaining", 0.0))
+	if remaining <= FireState.EPSILON or remaining > FireBalance.TORCH_BURN_SECONDS:
+		return "That torch has no usable fuel."
+	var destination := slot_index if int(source.count) == 1 else -1
+	if destination == -1:
+		for index in range(capacity):
+			if _slots[index].is_empty():
+				destination = index
+				break
+	if destination == -1:
+		return "Make room to carry the lit torch."
+	var next: Array[Dictionary] = _slots.duplicate(true)
+	_debit(next, slot_index, 1)
+	next[destination] = {"item": "lit_torch", "count": 1, "burn_remaining": remaining}
+	_apply(next)
+	changed.emit()
+	return ""
+
+func extinguish_torch(slot_index: int) -> bool:
+	if not _valid_slot(slot_index) or _slots[slot_index].get("item") != "lit_torch":
+		return false
+	var remaining := float(_slots[slot_index].get("burn_remaining", 0.0))
+	if remaining <= FireState.EPSILON:
+		_slots[slot_index] = {"item": "spent_torch", "count": 1}
+	else:
+		_slots[slot_index] = {"item": "used_torch", "count": 1, "burn_remaining": remaining}
+	changed.emit()
+	return true
+
+func advance_selected_torch(seconds: float) -> bool:
+	if capacity != PLAYER_CAPACITY or not _valid_slot(selected_slot) or seconds <= 0.0:
+		return false
+	var stack := _slots[selected_slot]
+	if stack.get("item") != "lit_torch":
+		return false
+	var remaining := maxf(0.0, float(stack.get("burn_remaining", 0.0)) - seconds)
+	if remaining <= FireState.EPSILON:
+		_slots[selected_slot] = {"item": "spent_torch", "count": 1}
+	else:
+		stack.burn_remaining = remaining
+		_slots[selected_slot] = stack
+	changed.emit()
+	return true
+
+func consume_torch_with_edit(slot_index: int, edit: Callable) -> String:
+	if _cursor_slot != -1:
+		return "Put down the held stack first."
+	if not _valid_slot(slot_index) or _slots[slot_index].get("item") not in ["torch", "lit_torch", "used_torch"]:
+		return "Choose an unspent torch."
+	var previous := _slots
+	var next: Array[Dictionary] = _slots.duplicate(true)
+	_debit(next, slot_index, 1)
+	_slots = next
+	if not bool(edit.call()):
+		_slots = previous
+		return "Torch placement failed."
+	changed.emit()
+	return ""
+
+func add_torch_instance(item: String, remaining: float, edit: Callable) -> String:
+	if item not in ["lit_torch", "used_torch"] or not is_finite(remaining) or remaining <= FireState.EPSILON or remaining > FireBalance.TORCH_BURN_SECONDS:
+		return "Invalid torch state."
+	if _cursor_slot != -1:
+		return "Put down the held stack first."
+	var target := -1
+	for index in range(capacity):
+		if _slots[index].is_empty():
+			target = index
+			break
+	if target == -1:
+		return "Inventory is full."
+	var previous := _slots
+	_slots = _slots.duplicate(true)
+	_slots[target] = {"item": item, "count": 1, "burn_remaining": remaining}
+	if not bool(edit.call()):
+		_slots = previous
+		return "Torch pickup failed."
+	changed.emit()
 	return ""
 
 func _apply(contents: Array[Dictionary]) -> void:
@@ -271,6 +492,18 @@ func stacks() -> Array:
 		if not stack.is_empty():
 			result.append(stack.duplicate())
 	return result
+
+## Opaque copy used to roll a multi-inventory transaction back. Only the owner
+## of the matching inventory may publish it again through [method restore_snapshot].
+func snapshot() -> Array[Dictionary]:
+	return _slots.duplicate(true)
+
+func restore_snapshot(contents: Array[Dictionary]) -> void:
+	if contents.size() != capacity:
+		return
+	_slots = contents.duplicate(true)
+	_clear_cursor()
+	changed.emit()
 
 func save_data() -> Dictionary:
 	if capacity == PLAYER_CAPACITY:
@@ -298,7 +531,17 @@ func restore(raw: Variant, legacy_hotbar: Array = []) -> String:
 		var id: String = stack.item
 		if not Items.whole(stack.get("count"), 1, Items.DEFINITIONS[id].stack):
 			return "Invalid stack quantity."
-		restored.append({"item": id, "count": int(stack.count)})
+		var restored_stack := {"item": id, "count": int(stack.count)}
+		if _is_torch_instance(id):
+			if int(stack.count) != 1 or not (stack.get("burn_remaining") is float or stack.get("burn_remaining") is int):
+				return "Invalid torch fuel state."
+			var remaining := float(stack.burn_remaining)
+			if not is_finite(remaining) or remaining <= FireState.EPSILON or remaining > FireBalance.TORCH_BURN_SECONDS:
+				return "Invalid torch fuel state."
+			restored_stack.burn_remaining = remaining
+		elif stack.has("burn_remaining"):
+			return "Unexpected fuel data on an inventory item."
+		restored.append(restored_stack)
 	var tool: Variant = raw.get("equipped", "")
 	if not tool is String or (tool != "" and (not Items.is_equippable(tool) or _find_item(restored, tool) == -1)):
 		return "Invalid equipped tool."

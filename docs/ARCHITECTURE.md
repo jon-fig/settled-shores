@@ -11,6 +11,8 @@ Authoritative voxel data drives rendering, collision, navigation, harvesting and
 | Versioned procedural generation | `scripts/world/world_generator.gd` |
 | Chunk data, mesh and scene collision | `scripts/world/chunk.gd`, `chunk_mesher.gd`, `chunk_node.gd` |
 | Furniture and occupancy | `scripts/world/bed_sites.gd` |
+| Persistent fire state, resident fire models and bounded local lights | `scripts/processing/fire_state.gd`, `fire_sources.gd`, `fire_lighting.gd` |
+| Furnace and campfire processing recipes, fuel and cooking | `scripts/processing/processing_station.gd`, `processing_recipes.gd`, `campfire_cooking.gd` |
 | Player movement, harvesting and building | `scripts/player/player.gd`, `scripts/building/building_tool.gd` |
 | Needs, inventory and recipes | `scripts/survival/` |
 | Crop data, plot index, irrigation and shared farm actions | `scripts/agriculture/` |
@@ -45,17 +47,80 @@ Pause → Settings applies the preset and directional shadow override through `M
 
 ## Simulation and transactions
 
-`SimulationClock` advances only on unpaused physics ticks. The default day lasts 1,200 real seconds. `SurvivalState` tracks satiety, hydration and energy. Baseline simulated hourly drain is 1.6, 2.4 and 1.8 points respectively; movement and work add energy cost. Food and water use inventory transactions. Grounded rest recovers 6 energy per simulated hour. Bed sleep recovers 12 per simulated hour, so substantial recovery takes several in-game hours; changing `day_seconds` changes real sleep time consistently and paused ticks grant no recovery. The player wakes automatically at full energy or manually. Villagers use the same rates and add routine-aware waking. `Main` advances every actor's needs once from the elapsed clock minutes, so there is no second real-time sleep timer. The HUD reads live state and refreshes slow values periodically. Developer flight and FPS/coordinate displays are temporary session state, not save data.
+`SimulationClock` advances on every gameplay physics tick unless an explicit developer simulation pause is active. Opening an ordinary in-world interface or the Escape menu only locks player input; it does not pause the SceneTree or world. `sim_pause`, `sim_resume` and `sim_status` control the separate simulation state, independently of `sim_speed`; skipped paused ticks accumulate no delta. The default day lasts 1,200 real seconds. `SurvivalState` tracks satiety, hydration and energy. Baseline simulated hourly drain is 1.6, 2.4 and 1.8 points respectively; movement and work add energy cost. Food and water use inventory transactions. Grounded rest recovers 6 energy per simulated hour. Bed sleep recovers 12 per simulated hour, so substantial recovery takes several in-game hours; changing `day_seconds` changes real sleep time consistently and explicitly paused ticks grant no recovery. The player wakes automatically at full energy or manually. Villagers use the same rates and add routine-aware waking. `Main` advances every actor's needs once from the elapsed clock minutes, so there is no second real-time sleep timer. The HUD reads live state and refreshes slow values periodically. Developer flight and FPS/coordinate displays are temporary session state, not save data.
 
-`Inventory.exchange()` validates debits, credits, stack limits and final capacity before committing. Player inventory has 24 ordered slots, eight in the hotbar. NPC inventories retain their separate capacity and equipped tool. `Recipes` uses the same transaction path for direct crafting. `HarvestAction` validates reach, line of sight, tools and resource availability before and after a timed action. A player harvest creates a collectible ground pile, while an NPC credits its bag. Paid block placement uses a transaction around the world edit. The gameplay guide describes the user-facing rules.
+`Inventory.exchange()` validates debits, credits, stack limits and final capacity before committing. Player inventory has 24 ordered slots, eight in the hotbar. NPC inventories retain their separate capacity and equipped tool. `Recipes` uses the same transaction path for direct crafting. Paid block placement uses a transaction around the world edit. The gameplay guide describes the user-facing rules.
+
+### Timed survival actions
+
+`TimedAction` is the shared timing core for sustained interactions: action type, target, configurable duration, elapsed time, normalized progress and a single completion that cannot be replayed. `HarvestAction`, `CraftAction` and `FarmWork` add their own validation and then call the existing atomic transaction exactly once, on the completing tick, so a cancelled or interrupted action spends and awards nothing. Player and villager work drive the same classes from their own tick deltas, which keeps behaviour identical at any frame rate. All durations, tool effectiveness values and nutritional amounts live in `scripts/survival/survival_balance.gd`.
+
+`SurvivalState.recover()` still debits the consumed item atomically, but now queues the nutrition instead of adding it at once. `tick_restoration()` delivers the queued points from real elapsed seconds for every actor, caps each item at the remaining headroom and is serialized in the actor's `pending` field. The field is optional, so saves written before this round load with an empty queue. The HUD draws a compact action bar under the crosshair and a pending segment on each survival meter; it only reads state. A player harvest creates a collectible ground pile, while an NPC credits its bag.
 
 `BedSites` indexes two-cell bed footprints and builds a low collision body and box-mesh visual. Placement checks support, air, headroom, pickups and actor clearance. Terrain edits cannot obstruct or undermine a bed. Reservations belong to live actors through weak references. Removing a bed emits one removal signal so the player and resting villagers wake and release stale claims immediately. The [NPC guide](NPC_SYSTEM.md) covers bed selection, route budgets and release rules. The player sleeps beside a bed with a camera and HUD indication. Villagers blend their existing model into an oriented sleeping pose while their collision body stays at the approach cell, and a lightweight `Zzz` label marks genuine bed sleep.
+
+## Resource processing stations
+
+Furnaces and campfire cook surfaces are registered stations, not voxels:
+`scripts/processing/` owns the recipe table, fuel table, station state and
+registries. A station has a multi-stack ingredient inventory, a fuel inventory
+(furnaces only), a multi-stack output inventory, selected and locked recipe
+IDs, processing progress and a completed cycle count. Recipes declare all
+inputs, outputs and compatible station types. Inputs remain available until a
+cycle completes; the station validates every required ingredient and enough
+output capacity before committing the single inventory transaction. Missing
+ingredients or output room pause the cycle without spending furnace fuel.
+Explicitly switching recipes resets progress. The older one-input charcoal
+recipe uses the same schema and retains its original fuel values and duration.
+
+`Main` advances furnaces and campfire cooking with simulation-scaled time, so
+processing runs independent of the interface and resident visuals. A campfire
+station points at its existing persistent `FireState`; cooking advances only
+while it burns and never owns or consumes fuel separately. The normal fire tick
+continues burning while cooking is active. Furnace and campfire panels share
+validated deposit/withdraw methods. Dragging from the bag into the ingredients
+or fuel area calls the same station deposit transaction as Insert; dragging a
+station stack back to a bag slot uses an atomic explicit-slot inventory
+transfer. Every drop revalidates the current stack, station and target
+capacity, so a processing tick or NPC transfer during a drag cannot duplicate
+or erase items. Alt-drag transfers one item; ordinary drag transfers up to the
+whole source stack and destination capacity. The selection-based Insert/Take
+controls remain available. Dismantling recovers all station stacks through
+ground pickups and refuses removal if drops cannot safely fit.
+
+Furnaces, campfires, torches and settlement hearths require solid dry support.
+The supporting terrain cell is reserved while the structure exists, so a
+player or villager terrain edit cannot leave a supported object suspended.
+Remove the structure first; its recoverable state is then emitted as ground
+pickups. Bed footprints use the same terrain-edit protection.
+Furnace rows keep the optional station payload, now including recipe selection
+and multiple stacks; campfire cooking is an optional payload associated with
+the fire cell. Earlier single-input furnace rows default to automatic recipe
+selection, and saves without campfire cooking continue to load unchanged.
+Natural cobblestone deposits are gated behind world generation version 14.
+
+## Persistent fire
+
+Campfires and placed torches live in `FireSources`, separate from voxel data
+and from their chunk-resident models. `FireState` owns ignited state, remaining
+burn and stored fuel; `Main` advances it once per simulation tick, including
+when its visual chunk is unloaded. Campfires start unlit with 180 seconds of
+fuel, while placed torches carry their individual remaining lifetime. Fire
+payloads are optional in format-4 saves, and their terrain support and object
+overlaps are checked before a save replaces the session.
+
+`FireLighting` maintains a pool capped at four shadowless OmniLights. It favors
+the held torch and selects only resident nearby sources, with sticky selection
+to avoid boundary swapping. Furnace light follows useful active processing;
+the furnace retains its existing burn time while blocked or out of fuel.
+Models use cached low-poly geometry and simple flame animation; fire simulation
+does not depend on either models or lights.
 
 ## Save and load
 
 `SaveManager` writes JSON to `user://saves/world_save.json` through a temporary file and retains the previous file as `.bak`. The save records seed, dimensions, generation version, modified chunks, player state, villager checkpoints, world clock, ground pickups and placed resource provenance. Unmodified terrain regenerates from the recorded seed and generation version. Bed records add anchor and orientation; supporting chunks are included for validation. Live bed reservations and animation phases are reconstructed from pending intentions. A load wakes the player and revalidates NPC tasks. Social history and perception inboxes are session state.
 
-Current save format 4 stores the player's ordered slots and selected hotbar index. Format 3 hotbar assignments migrate to slots. Formats 1 and 2 still load, with legacy defaults where fields were absent. World-generation version is independent of save format. Validation runs before applying a loaded world, and restored actor positions are checked against edited terrain. Sleeping states are reconstructed from saved tasks and survival reserves; a load clears live reservations, sleep poses and chat/bubble history, so no stale claim or invalid pose survives it.
+Current save format 4 stores the player's ordered slots and selected hotbar index. Format 3 hotbar assignments migrate to slots. Formats 1 and 2 still load, with legacy defaults where fields were absent. World-generation version is independent of save format. Validation runs before applying a loaded world, and restored actor positions are checked against edited terrain. Processing recipe IDs, station compatibility, quantities and progress are validated before replacing live state; campfire cooking is rebound to its restored fire. Sleeping states are reconstructed from saved tasks and survival reserves; a load clears live reservations, sleep poses and chat/bubble history, so no stale claim or invalid pose survives it.
 
 ## Communication and presentation
 
@@ -92,6 +157,13 @@ from Pause → Settings. See [audio](AUDIO.md) for behaviour and asset provenanc
 ## Boundaries and debugging
 
 The developer console is a player UI with a registry of explicit, validated commands. It calls ordinary gameplay APIs and cannot execute arbitrary scripts. NPC controllers receive structured task requests and results through `VillagerTasks`; movement, collision, inventory and world edits remain engine controlled. The social system can deliver observations without automatically changing work. Alternative deterministic or external controllers use this same boundary and cannot bypass world validation.
+
+Settlement identity is held in `SettlementRegistry`, separately from the
+`FireSources` ignition/fuel state and visual residency. Saves validate the
+one-to-one hearth association and unique membership before applying data;
+older payloads without settlement records remain valid. The registry owns
+stable IDs and member references, while home destinations and hearth visuals
+are resolved from authoritative world cells.
 
 Developer tooling sits on the same boundary. `DevApi` holds the structured operations behind the console text, so `npc_action` and its external equivalent build a request dictionary and submit it to `Villager.request_task`; they never teleport an actor or edit an inventory. `NpcManualControl` swaps one villager's decision layer for a controller that requests nothing, cancels its in-flight job through the executor and marks `VillagerTasks.manual_control` so automatic need interruptions stay suspended; disabling restores the previous controller object. `NpcSpectator` owns a generic `ThirdPersonCamera` that follows any `Node3D` and shortens its boom in front of authoritative voxel data, and it restores the player camera when the target is removed or the world reloads.
 

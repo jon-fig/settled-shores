@@ -1,18 +1,44 @@
 extends RefCounted
 ## Phase 3 regression coverage: water propagation after excavation, natural lake
 ## basins, the performance profiler, boat hull geometry/buoyancy and the NPC
-## swimming state. Lifecycle and physics cases live in water_phase3_smoke.gd.
+## swimming state. Tree-dependent geometry and swimming checks are invoked from
+## smoke_test.gd after the root SceneTree is active.
 
 const SEEDS := [4242, 99, 2026, 777]
 
 func run(tf: TestFramework) -> void:
+	_cactus_support_navigation(tf)
 	_water_propagation(tf)
 	_lake_generation(tf)
 	_profiler(tf)
-	_boat_geometry(tf)
 	_boat_flotation(tf)
-	_swimming_state(tf)
 	_persistence_fields(tf)
+
+func _cactus_support_navigation(tf: TestFramework) -> void:
+	tf.begin_suite("NPC navigation around cactus")
+	var world := _world()
+	_floor(world, 5)
+	_put(world, Vector3i(5, 6, 7), Blocks.NATURAL_CACTUS)
+	var cactus_top := Vector3i(5, 7, 7)
+	tf.check(
+		not world.is_walkable(cactus_top),
+		"a cactus marker cannot support an NPC standing cell"
+	)
+	var route := VoxelNavigation.find_path(world, Vector3i(4, 6, 7), Vector3i(6, 6, 7))
+	tf.check(bool(route["ok"]), "an NPC can route around a cactus")
+	var path: Array[Vector3i] = route["path"]
+	tf.check(not path.has(cactus_top), "the route never sends an NPC onto a cactus")
+	var recovery := VoxelNavigation.find_path(world, cactus_top, Vector3i(6, 6, 7))
+	tf.check(bool(recovery["ok"]), "a villager already on a cactus can replan to nearby ground")
+	tf.check(
+		recovery["start"] != cactus_top,
+		"replanning snaps a cactus-perched villager to valid nearby ground"
+	)
+	world.free()
+
+func run_live_tree_checks(tf: TestFramework) -> void:
+	_boat_geometry(tf)
+	_swimming_state(tf)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -438,6 +464,8 @@ func _boat_boxes(boat: Boat) -> Array:
 func _boat_geometry(tf: TestFramework) -> void:
 	tf.begin_suite("Boat hull geometry")
 	var boat := Boat.new()
+	var tree := Engine.get_main_loop() as SceneTree
+	tree.root.add_child(boat)
 	var boxes := _boat_boxes(boat)
 	tf.check(boxes.size() >= 8, "the hull is built from its original box parts")
 	tf.equal(_coplanar_pairs(boxes), 0, "no two hull parts share a coplanar surface")
@@ -559,9 +587,11 @@ func _swimming_state(tf: TestFramework) -> void:
 	tf.equal(VoxelNavigation.water_depth(world, Vector3i(10, 8, 7)), 3, "deep water reports three blocks")
 
 	var villager := Villager.new()
-	world.add_child(villager)
 	villager.setup(world, "swimmer", "Swimmer", {}, 11, Vector3i(5, 7, 7))
 	villager.position = Vector3(5.5, 7.0, 7.5)
+	world.add_child(villager)
+	var tree := Engine.get_main_loop() as SceneTree
+	tree.root.add_child(world)
 	villager._physics_process(1.0 / 60.0)
 	tf.equal(villager.swim_depth, 1, "the villager measures the water depth at its feet")
 	tf.check(not villager.swimming, "one-block water is waded, not swum")

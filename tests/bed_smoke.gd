@@ -28,6 +28,11 @@ func run(tf: TestFramework, main: Node) -> void:
 		npc.global_position = Vector3(4.5 + 3.0 * i, FLOOR_Y + 1, 15.5)
 	await _player_bed()
 	await _villager_beds()
+	# This suite deliberately starves actors. Leave later suites a fed village.
+	for npc: Villager in main.npc_manager.npcs:
+		npc.survival.needs.satiety = 100.0
+		npc.survival.needs.hydration = 100.0
+		npc.survival.pending = {"satiety": [], "hydration": []}
 
 func _energy_and_clock() -> void:
 	var idle := SurvivalState.new()
@@ -234,7 +239,8 @@ func _villager_beds() -> void:
 	_tf.check(not ada.tasks.rest.pose_active() and ada.model.transform.is_equal_approx(Transform3D.IDENTITY), "bed removal restores the model to a standing transform")
 	milo.survival.needs.hydration = 5.0
 	await _frames(3)
-	_tf.check(milo.survival.needs.hydration > 50.0 and milo.tasks.last_rest_result.get("status") == "interrupted", "critical thirst interrupts automatic sleep")
+	_tf.check(milo.tasks.last_rest_result.get("status") == "interrupted", "critical thirst interrupts automatic sleep")
+	_tf.check(await _until(func() -> bool: return milo.survival.needs.hydration > 5.0, 300), "the woken villager drinks and hydration recovers gradually")
 	_tf.equal(_sleep_status_count(milo.npc_id, "awake"), 1, "urgent need publishes one wake transition")
 	_tf.check(_world.beds.owner(second) == null and _world.beds.owner(bed) == null, "interruption leaves neither bed reserved")
 	await _frames(20)
@@ -264,7 +270,8 @@ func _villager_beds() -> void:
 	_tf.check(await _until(func() -> bool: return ada.tasks.rest.phase == "sleeping", 180), "critical daytime exhaustion can claim a bed")
 	ada.survival.needs.satiety = 5.0
 	await _frames(2)
-	_tf.check(ada.survival.needs.satiety > 40.0 and not ada.model._sleep_indicator.visible and _world.beds.owner(open_bed) == null, "urgent hunger interrupts bed sleep, hides Zzz and releases the claim")
+	_tf.check(not ada.model._sleep_indicator.visible and _world.beds.owner(open_bed) == null, "urgent hunger interrupts bed sleep, hides Zzz and releases the claim")
+	_tf.check(await _until(func() -> bool: return ada.survival.needs.satiety > 5.0, 300), "the woken villager eats and satiety recovers gradually")
 	await _unreachable_and_resume(ada, tess)
 
 func _unreachable_and_resume(ada: Villager, tess: Villager) -> void:
@@ -291,14 +298,14 @@ func _unreachable_and_resume(ada: Villager, tess: Villager) -> void:
 	_world.clock.day_seconds = SimulationClock.DEFAULT_DURATION
 	_tf.equal(tess.tasks.last_rest_result.get("diagnostics", {}).get("mode"), "ground", "completed fallback records the rest mode")
 	_tf.check(not str(tess.tasks.last_rest_result.get("diagnostics", {}).get("bed_rejection", "")).is_empty(), "unreachable bed gives a concrete rejection")
-	await _frames(3)
-	_tf.check(tess.survival.inventory.count("plank") == 4 and tess.tasks.suspended.is_empty(), "rest resumes and revalidates the suspended recipe")
+	_tf.check(await _until(func() -> bool: return tess.survival.inventory.count("plank") == 4 and tess.tasks.suspended.is_empty(), 300), "rest resumes and revalidates the suspended recipe")
 	tess.survival.needs.energy = 100.0
 	tess.survival.needs.satiety = 5.0
 	tess.survival.inventory.add("log")
 	tess.request_task({"action": "craft", "recipe": "plank"})
 	await _frames(3)
-	_tf.check(tess.survival.needs.satiety > 40.0 and tess.survival.inventory.count("plank") == 8, "critical hunger interrupts ordinary crafting before it resumes")
+	_tf.check(tess.tasks.last_need_result.get("action") == "eat", "critical hunger interrupts ordinary crafting")
+	_tf.check(await _until(func() -> bool: return tess.survival.needs.satiety > 5.0 and tess.survival.inventory.count("plank") == 8, 400), "the interrupted craft resumes after the meal")
 	tess.survival.needs.energy = 68.0
 	_world.clock.set_time(12, 0)
 	await _frames(3)

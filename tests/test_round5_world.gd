@@ -102,6 +102,7 @@ func _coconut_icon_and_consumption(tf: TestFramework) -> void:
 	state.needs.hydration = 50.0
 	tf.equal(state.recover("eat", slot), "", "a coconut can be eaten")
 	tf.equal(state.inventory.count("coconut"), 1, "eating consumes one coconut")
+	state.tick_restoration(SurvivalBalance.NUTRITION["coconut"]["seconds"] + 1.0)
 	tf.check(state.needs.satiety > 50.0 and state.needs.hydration > 50.0,
 		"coconut restores both satiety and hydration")
 

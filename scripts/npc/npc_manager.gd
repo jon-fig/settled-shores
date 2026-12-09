@@ -228,6 +228,8 @@ func remove_npc(npc_id: String) -> bool:
 		return false
 	if llm != null:
 		llm.forget_actor(npc_id)
+	if world != null:
+		world.settlements.unassign(npc_id)
 	social.forget_actor(npc_id)
 	npcs.erase(villager)
 	if villager.is_inside_tree():

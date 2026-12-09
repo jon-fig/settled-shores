@@ -226,6 +226,9 @@ func _look(relative: Vector2) -> void:
 	camera.rotation.x = _pitch
 
 func _physics_process(delta: float) -> void:
+	if world != null and world.simulation_paused:
+		velocity = Vector3.ZERO
+		return
 	if world != null:
 		collision_preparing = not world.collision_ready_for_motion(global_position, Vector3.ZERO)
 		if collision_preparing:

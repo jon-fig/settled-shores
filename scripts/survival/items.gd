@@ -10,8 +10,10 @@ const DEFINITIONS := {
 	"stone": {"name": "Stone", "block": Blocks.STONE, "category": "material", "stack": 16},
 	"stone_axe": {"name": "Stone axe", "category": "tool", "stack": 1, "kind": "axe", "speed": 3.0},
 	"stone_pickaxe": {"name": "Stone pickaxe", "category": "tool", "stack": 1, "kind": "pickaxe", "speed": 1.8},
-	"food": {"name": "Wild berries", "category": "food", "stack": 12, "recovery": 45.0},
-	"water": {"name": "Full water flask", "category": "drink", "stack": 1, "recovery": 55.0},
+	# Nutrition is defined once in SurvivalBalance.NUTRITION; these entries keep
+	# only their identity, category and stack limit.
+	"food": {"name": "Wild berries", "category": "food", "stack": 12},
+	"water": {"name": "Full water flask", "category": "drink", "stack": 1},
 	"empty_flask": {"name": "Empty water flask", "category": "container", "stack": 1},
 	# Both bucket states use the same original wooden icon family. They are
 	# deliberately non-stackable so a water bucket cannot duplicate source cells.
@@ -28,50 +30,90 @@ const DEFINITIONS := {
 	"gravel": {"name": "Gravel", "category": "block", "stack": 32, "block": Blocks.GRAVEL},
 	"stone_hoe": {"name": "Stone hoe", "category": "tool", "kind": "hoe", "speed": 1.0, "stack": 1},
 	"wheat_seed": {"name": "Wheat seeds", "category": "seed", "stack": 32},
-	"wheat": {"name": "Wheat", "category": "material", "stack": 24},
-	"carrot": {"name": "Carrot", "category": "food", "stack": 16, "recovery": 22.0},
-	"potato": {"name": "Potato", "category": "food", "stack": 16, "recovery": 16.0},
+	"wheat": {"name": "Wheat", "category": "food", "stack": 24},
+	# Round 2 processing: charcoal is both a furnace fuel and a material.
+	"charcoal": {"name": "Charcoal", "category": "material", "stack": 32},
+	# A placeable processing station, not a voxel block: the world registry owns
+	# its cell, contents and orientation.
+	"furnace": {"name": "Stone furnace", "category": "station", "stack": 4},
+	"campfire": {"name": "Campfire", "category": "station", "stack": 4},
+	"settlement_hearth": {"name": "Settlement hearth", "category": "station", "stack": 1},
+	"spent_campfire": {"name": "Spent campfire", "category": "station", "stack": 4},
+	"torch": {"name": "Unlit torch", "category": "torch", "stack": 32},
+	"lit_torch": {"name": "Lit torch", "category": "torch", "stack": 1},
+	"used_torch": {"name": "Extinguished torch", "category": "torch", "stack": 1},
+	"spent_torch": {"name": "Spent torch", "category": "torch", "stack": 1},
+	"carrot": {"name": "Carrot", "category": "food", "stack": 16},
+	"potato": {"name": "Potato", "category": "food", "stack": 16},
 	"tomato_seed": {"name": "Tomato seeds", "category": "seed", "stack": 32},
-	"tomato": {"name": "Tomato", "category": "food", "stack": 16, "recovery": 18.0},
-	"coconut": {"name": "Coconut", "category": "food", "stack": 12, "recovery": 24.0, "hydration": 18.0},
+	"tomato": {"name": "Tomato", "category": "food", "stack": 16},
+	"coconut": {"name": "Coconut", "category": "food", "stack": 12},
+	# Round 4 cooking: reusable bowls and prepared meals. Nutrition lives in
+	# SurvivalBalance.NUTRITION so the player, villagers and interface share it.
+	"wooden_bowl": {"name": "Wooden bowl", "category": "container", "stack": 16},
+	"baked_potato": {"name": "Baked potato", "category": "food", "stack": 12},
+	"bread": {"name": "Bread", "category": "food", "stack": 12},
+	"vegetable_soup": {"name": "Vegetable soup", "category": "food", "stack": 8},
+	"hearty_vegetable_stew": {"name": "Hearty vegetable stew", "category": "food", "stack": 8},
 }
 
+## Sustained harvesting rules. `seconds` is bare-handed time; `tool_seconds` is
+## the time with the matching tool equipped. Values live in SurvivalBalance so
+## the player, villagers and the progress indicator share one definition.
 const HARVEST := {
-	Blocks.MUD: {"item": "dirt", "seconds": 0.45},
+	Blocks.MUD: {"item": "dirt", "seconds": SurvivalBalance.DIRT_SECONDS},
 	Blocks.SNOW: {"seconds": 0.3},
-	Blocks.WOOD: {"item": "log", "seconds": 1.8, "tool": "axe"},
-	Blocks.STONE: {"item": "stone", "seconds": 1.4, "tool": "pickaxe", "required": true},
-	Blocks.LOOSE_STONE: {"item": "stone", "quantity": 3, "seconds": 0.7},
-	Blocks.BUSH: {"item": "food", "seconds": 0.5},
-	Blocks.BERRY_BUSH: {"item": "food", "seconds": 0.5},
+	Blocks.WOOD: {"item": "log", "seconds": SurvivalBalance.TREE_HAND_SECONDS, "tool": "axe", "tool_seconds": SurvivalBalance.TREE_AXE_SECONDS},
+	# Solid stone and cobblestone yield nothing bare-handed: the pickaxe is required.
+	Blocks.STONE: {"item": "stone", "seconds": SurvivalBalance.STONE_HAND_SECONDS, "tool": "pickaxe", "tool_seconds": SurvivalBalance.STONE_PICKAXE_SECONDS, "required": true},
+	Blocks.LOOSE_STONE: {"item": "stone", "quantity": 3, "seconds": SurvivalBalance.LOOSE_STONE_SECONDS},
+	Blocks.BUSH: {"item": "food", "seconds": SurvivalBalance.BERRY_SECONDS},
+	Blocks.BERRY_BUSH: {"item": "food", "seconds": SurvivalBalance.BERRY_SECONDS},
 	Blocks.DECOR_SHRUB: {"seconds": 0.18},
 	Blocks.SHORT_GRASS: {"item": "wheat_seed", "chance": 0.10, "seconds": 0.12},
 	Blocks.WILD_CARROT: {"item": "carrot", "seconds": 0.22},
 	Blocks.WILD_POTATO: {"item": "potato", "seconds": 0.24},
 	Blocks.WILD_TOMATO: {"item": "tomato_seed", "bonus_item": "tomato", "bonus_chance": 0.35, "seconds": 0.28},
-	Blocks.NATURAL_OAK: {"item": "log", "quantity": 5, "seconds": 1.8, "tool": "axe"},
-	Blocks.NATURAL_CONIFER: {"item": "log", "quantity": 6, "seconds": 1.9, "tool": "axe"},
-	Blocks.NATURAL_PALM: {"item": "log", "quantity": 5, "bonus_item": "coconut", "bonus_quantity": 3, "bonus_chance": 1.0, "seconds": 1.9, "tool": "axe"},
-	Blocks.NATURAL_TRUNK: {"item": "log", "seconds": 1.8, "tool": "axe"},
-	Blocks.NATURAL_DEAD_TREE: {"item": "log", "quantity": 3, "seconds": 1.6, "tool": "axe"},
+	Blocks.NATURAL_OAK: {"item": "log", "quantity": 5, "seconds": SurvivalBalance.TREE_HAND_SECONDS, "tool": "axe", "tool_seconds": SurvivalBalance.TREE_AXE_SECONDS},
+	Blocks.NATURAL_CONIFER: {"item": "log", "quantity": 6, "seconds": SurvivalBalance.TREE_HAND_SECONDS, "tool": "axe", "tool_seconds": SurvivalBalance.TREE_AXE_SECONDS},
+	Blocks.NATURAL_PALM: {"item": "log", "quantity": 5, "bonus_item": "coconut", "bonus_quantity": 3, "bonus_chance": 1.0, "seconds": SurvivalBalance.TREE_HAND_SECONDS, "tool": "axe", "tool_seconds": SurvivalBalance.TREE_AXE_SECONDS},
+	Blocks.NATURAL_TRUNK: {"item": "log", "seconds": SurvivalBalance.TREE_HAND_SECONDS, "tool": "axe", "tool_seconds": SurvivalBalance.TREE_AXE_SECONDS},
+	Blocks.NATURAL_DEAD_TREE: {"item": "log", "quantity": 3, "seconds": SurvivalBalance.TREE_HAND_SECONDS, "tool": "axe", "tool_seconds": SurvivalBalance.TREE_AXE_SECONDS},
 	Blocks.NATURAL_CACTUS: {"seconds": 0.6, "tool": "axe"},
-	Blocks.NATURAL_BIRCH: {"item": "log", "quantity": 5, "seconds": 1.8, "tool": "axe"},
-	Blocks.NATURAL_WILLOW: {"item": "log", "quantity": 6, "seconds": 1.9, "tool": "axe"},
-	Blocks.NATURAL_REED: {"item": "stick", "quantity": 2, "seconds": 0.4},
+	Blocks.NATURAL_BIRCH: {"item": "log", "quantity": 5, "seconds": SurvivalBalance.TREE_HAND_SECONDS, "tool": "axe", "tool_seconds": SurvivalBalance.TREE_AXE_SECONDS},
+	Blocks.NATURAL_WILLOW: {"item": "log", "quantity": 6, "seconds": SurvivalBalance.TREE_HAND_SECONDS, "tool": "axe", "tool_seconds": SurvivalBalance.TREE_AXE_SECONDS},
+	Blocks.NATURAL_REED: {"item": "stick", "quantity": 2, "seconds": SurvivalBalance.STICK_SECONDS},
 	Blocks.NATURAL_FERN: {"seconds": 0.2},
 	Blocks.LEAVES: {"item": "leaves", "seconds": 0.25},
-	Blocks.DIRT: {"item": "dirt", "seconds": 0.45},
-	Blocks.GRASS: {"item": "dirt", "seconds": 0.45},
+	Blocks.DIRT: {"item": "dirt", "seconds": SurvivalBalance.DIRT_SECONDS},
+	Blocks.GRASS: {"item": "dirt", "seconds": SurvivalBalance.DIRT_SECONDS},
 	# Legacy tables can be removed from old worlds, but never return a crafting-table item.
 	Blocks.CRAFTING_TABLE: {"seconds": 0.8, "tool": "axe"},
 	Blocks.PLANKS: {"item": "plank", "seconds": 0.6, "tool": "axe"},
-	Blocks.COBBLESTONE: {"item": "cobblestone", "seconds": 1.2, "tool": "pickaxe", "required": true}, Blocks.TALL_GRASS: {"item": "wheat_seed", "chance": 0.25, "seconds": 0.15},
-	Blocks.SAND: {"item": "sand", "seconds": 0.45},
+	Blocks.COBBLESTONE: {"item": "cobblestone", "seconds": SurvivalBalance.COBBLESTONE_HAND_SECONDS, "tool": "pickaxe", "tool_seconds": SurvivalBalance.COBBLESTONE_PICKAXE_SECONDS, "required": true}, Blocks.TALL_GRASS: {"item": "wheat_seed", "chance": 0.25, "seconds": 0.15},
+	Blocks.SAND: {"item": "sand", "seconds": SurvivalBalance.SAND_SECONDS},
 	Blocks.GRAVEL: {"item": "gravel", "seconds": 0.65, "tool": "pickaxe"},
 	Blocks.FLOWER_RED: {"seconds": 0.15}, Blocks.FLOWER_BLUE: {"seconds": 0.15},
 	Blocks.FLOWER_YELLOW: {"seconds": 0.15},
-	Blocks.FARMLAND: {"item": "dirt", "seconds": 0.45},
+	Blocks.FARMLAND: {"item": "dirt", "seconds": SurvivalBalance.DIRT_SECONDS},
 }
+
+## Sustained time for one harvest of `block` with `tool_id` equipped. A matching
+## tool uses its `tool_seconds`; anything else falls back to bare-handed time.
+static func harvest_seconds(block: int, tool_id: String) -> float:
+	var rule: Dictionary = HARVEST.get(block, {})
+	var equipped: Dictionary = DEFINITIONS.get(tool_id, {})
+	var matched: bool = rule.has("tool") and rule.tool == equipped.get("kind", "")
+	if matched and rule.has("tool_seconds"):
+		return float(rule.tool_seconds)
+	return float(rule.get("seconds", 0.0))
+
+## True when `tool_id` matches the rule's required or preferred tool kind.
+static func matching_tool(block: int, tool_id: String) -> bool:
+	var rule: Dictionary = HARVEST.get(block, {})
+	if not rule.has("tool"):
+		return false
+	return rule.tool == DEFINITIONS.get(tool_id, {}).get("kind", "")
 
 ## Stable position-based yield rolls prevent save/reload or cancelled work from
 ## rerolling a plant. Both player and NPC harvesting call this helper.
@@ -101,11 +143,19 @@ static func description(id: String) -> String:
 	var item: Dictionary = DEFINITIONS.get(id, {})
 	if id == "stone_hoe":
 		return "Right-click clear grass or dirt to till a plot."
+	if id == "charcoal":
+		return "Burns for %d seconds in a furnace." % roundi(Fuel.burn_seconds("charcoal"))
+	if id == "wooden_bowl":
+		return "A reusable bowl for soup and stew. Returned when the meal is eaten."
+	if id in ["baked_potato", "bread", "vegetable_soup", "hearty_vegetable_stew"]:
+		return "A prepared meal. Eat from the bag or with it selected."
 	if Crops.from_seed(id) != "":
 		return "Right-click tilled soil to plant." + (" Use from the bag to eat." if item.category == "food" else "")
 	match item.get("category", ""):
 		"furniture":
 			return "Right-click a clear floor with the bed selected. Aim at a placed bed and press E to sleep."
+		"station":
+			return "Right-click clear, solid ground to place. Aim at it and press E to load wood and fuel."
 		"tool":
 			return "Select its hotbar slot to equip. Speeds up %s harvests." % String(item.kind)
 		"food":

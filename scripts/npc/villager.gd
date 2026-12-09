@@ -34,6 +34,7 @@ const STEP_JUMP_VELOCITY := 8.0
 ## A step-up is one impulse, not a per-tick velocity overwrite: reapplying 8.0
 ## while already rising cancels gravity and launches the villager ~2 blocks up.
 const STEP_JUMP_COOLDOWN := 0.35
+const WATER_STEP_AIRTIME := 0.70
 ## Navigation prices 1-2 deep water as wading and 3+ as swimming. Buoyancy is
 ## for *any* water depth; only the animation/state uses these thresholds.
 const WATER_PROBE_UP := 2
@@ -71,6 +72,8 @@ var state := STATE_IDLE
 var swimming := false
 ## Water blocks under the feet at the last physics tick (0 when dry).
 var swim_depth := 0
+## Whether the body is buoyant on the water surface for this movement tick.
+var water_contact := false
 ## Surface height at the last physics tick, shared with waypoint tolerance.
 var water_surface_y := -INF
 var destination := Vector3i.ZERO
@@ -80,6 +83,10 @@ var rest_decision := "not evaluated"
 var replan_count := 0
 var home_cell := Vector3i.ZERO
 var debug_visible := false
+## True while a villager with a home settlement is walking back to it.
+var _home_returning := false
+var _home_retry_cooldown := 0.0
+var _home_failure_seen := false
 
 var _path_index := 0
 var _path_valid := true
@@ -89,6 +96,7 @@ var _stuck_waypoint := -1
 var _stuck_distance := INF
 var _stuck_strikes := 0
 var _step_cooldown := 0.0
+var _water_step_airtime := 0.0
 var _dialogue_lines: Array[String] = []
 var _dialogue_index := 0
 var _rng := RandomNumberGenerator.new()
@@ -335,9 +343,14 @@ func _physics_process(delta: float) -> void:
 	simulate_step(delta)
 
 func simulate_step(delta: float) -> void:
+	_home_retry_cooldown = maxf(0.0, _home_retry_cooldown - delta)
 	var tick_started := Time.get_ticks_usec() if world.profiler.enabled else 0
 	if state != STATE_INTERACTING:
+		# Pick a home-return goal before the task system starts low-energy rest.
+		# Critical food and water needs still interrupt this task in _check_needs.
+		_maybe_return_home()
 		tasks.tick(self, delta)
+		_maybe_return_home()
 		if tasks.current.is_empty() and controller != null:
 			controller.update(self, delta)
 
@@ -353,13 +366,20 @@ func simulate_step(delta: float) -> void:
 	water_surface_y = surface
 	swim_depth = int(water_state["depth"])
 	var in_water := surface > -INF and global_position.y <= surface + WATER_CONTACT_HEIGHT
+	water_contact = in_water
 	# Separate enter/exit thresholds stop a jump from flipping the state (and
 	# the pose, pace and buoyancy) on every frame at the surface.
 	if swimming:
 		swimming = in_water and swim_depth >= SWIM_EXIT_DEPTH and global_position.y <= surface + SWIM_EXIT_HEIGHT
 	else:
 		swimming = in_water and swim_depth >= SWIM_DEPTH and global_position.y <= surface + SWIM_ENTER_HEIGHT
-	if in_water:
+	_water_step_airtime = maxf(0.0, _water_step_airtime - delta)
+	if in_water and _water_step_airtime > 0.0:
+		# Let a deliberate hop from the water surface follow a normal ballistic
+		# arc. Applying buoyancy during the same step erased the upward impulse and
+		# trapped waders against one-block-high banks.
+		velocity.y -= GRAVITY * delta
+	elif in_water:
 		velocity.y = move_toward(velocity.y, (surface + 0.02 - global_position.y) * BUOYANCY, 20.0 * delta)
 	elif not is_on_floor():
 		velocity.y -= GRAVITY * delta
@@ -381,6 +401,48 @@ func simulate_step(delta: float) -> void:
 		_tick_stuck(delta)
 	if world.profiler.enabled:
 		world.profiler.record("npc_tick", Time.get_ticks_usec() - tick_started)
+
+## Home-return behavior for villagers with an assigned home settlement. A
+## villager walks to a reachable destination near its home hearth when its
+## energy drops below the shared threshold or during its evening/night routine.
+## Urgent critical needs take priority and cancel the walk.
+func _maybe_return_home() -> void:
+	if world == null or state == STATE_INTERACTING:
+		return
+	if not tasks.current.is_empty():
+		_home_returning = false
+		return
+	if String(tasks.last_result.get("action", "")) == "return_home" and String(tasks.last_result.get("status", "")) == "failed" and not _home_failure_seen:
+		_home_failure_seen = true
+		_home_retry_cooldown = 30.0
+	if tasks.rest.phase in ["entering", "sleeping", "waking"]:
+		_home_returning = false
+		return
+	var home := world.home_settlement(npc_id)
+	if home.is_empty():
+		_home_returning = false
+		return
+	var target := SettlementRegistry.home_target_cell(world, home, npc_id)
+	if target == Vector3i.ZERO:
+		return
+	if get_cell() == target:
+		_home_returning = false
+		return
+	if _home_returning:
+		return
+	if _home_retry_cooldown > 0.0:
+		return
+	var routine := DailyRoutine.phase(world.clock, npc_id)
+	if minf(survival.needs.satiety, minf(survival.needs.hydration, survival.needs.energy)) <= SurvivalState.CRITICAL_RESERVE:
+		return
+	if not (survival.needs.energy < SurvivalBalance.HOME_RETURN_ENERGY or routine in SurvivalBalance.HOME_RETURN_ROUTINE_PHASES):
+		return
+	var result := tasks.submit(self, {"action": "return_home"})
+	if String(result.get("status", "")) == "pending":
+		_home_returning = true
+		_home_failure_seen = false
+	else:
+		_home_retry_cooldown = 30.0
 
 func _tick_walk(delta: float) -> void:
 	if not _path_valid:
@@ -434,7 +496,7 @@ func _tick_walk(delta: float) -> void:
 	# up, which is the repeated jump seen while wading toward a water waypoint.
 	if (
 		float(target.y) > global_position.y + 0.2
-		and (is_on_floor() or swimming)
+		and (is_on_floor() or swimming or water_contact)
 		and distance < 1.15
 		and pace > 0.1
 		and velocity.y <= 0.1
@@ -442,6 +504,8 @@ func _tick_walk(delta: float) -> void:
 	):
 		velocity.y = STEP_JUMP_VELOCITY
 		_step_cooldown = STEP_JUMP_COOLDOWN
+		if water_contact:
+			_water_step_airtime = WATER_STEP_AIRTIME
 
 	velocity.x = direction.x * pace
 	velocity.z = direction.y * pace

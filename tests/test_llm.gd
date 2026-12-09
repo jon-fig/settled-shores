@@ -134,6 +134,8 @@ func _scheduler_budgets(tf: TestFramework) -> void:
 	var snapshot := scheduler.snapshot()
 	tf.equal(snapshot.reported_input_tokens, 90, "provider-reported input is tracked separately")
 	tf.equal(snapshot.estimated_input_tokens, 100, "estimated input remains distinguishable")
+	scheduler.record_rate_limit()
+	tf.equal(int(scheduler.snapshot().rate_limit_events), 1, "rate-limit events are counted in diagnostics")
 	scheduler.backoff(5.0, 1.0)
 	tf.equal(scheduler.can_admit(10, 10, 2.0).reason, "BACKOFF", "backoff blocks dispatch")
 	tf.check(bool(scheduler.can_admit(10, 10, 7.0).ok), "dispatch resumes after backoff")
@@ -364,6 +366,26 @@ func _stale_responses(tf: TestFramework) -> void:
 	tf.equal(String(manager.llm.state_for("vlg_1").status), "stale", "the old response is rejected as stale")
 	tf.check(not manager.llm.has_pending("vlg_1"), "a stale response cannot queue a decision")
 	tf.check(ada.tasks.current.is_empty(), "a stale response cannot start a task")
+	manager.llm.configure("mock", "mock-model", true)
+	mock = manager.llm.provider as MockLlmProvider
+	mock.enqueue_decision({"action": "wait"}, 2.0)
+	tf.check(bool(manager.set_controller_mode("vlg_1", "llm").ok), "LLM mode can be enabled for a provider-switch check")
+	(ada.controller as LlmVillagerController).update(ada, 0.0)
+	tf.equal(manager.llm.pending_request_count(), 1, "the second delayed request is pending")
+	manager.llm.configure("groq", "test-model", true)
+	tf.equal(manager.llm.pending_request_count(), 0, "changing provider cancels its in-flight request")
+	manager.llm.flush_mock()
+	tf.check(not manager.llm.has_pending("vlg_1"), "a late old-provider callback cannot queue a decision")
+	manager.world.simulation_paused = false
+	manager.llm.configure("mock", "mock-model", true)
+	var current_mock := manager.llm.provider as MockLlmProvider
+	current_mock.enqueue_decision({"action": "wait"})
+	manager.llm.request_decision(ada, "test_pause")
+	manager.llm.flush_mock()
+	manager.world.simulation_paused = true
+	tf.check(manager.llm.consume_pending("vlg_1").is_empty(), "a ready response cannot be consumed during explicit simulation pause")
+	tf.check(manager.llm.has_pending("vlg_1"), "the paused decision remains available after resume")
+	manager.world.simulation_paused = false
 	_cleanup(setup)
 
 func _save_and_offline(tf: TestFramework) -> void:

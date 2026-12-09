@@ -7,6 +7,8 @@ func run(tf: TestFramework, main: Node) -> void:
 	var tree: SceneTree = main.get_tree()
 	await _item_commands(tf, main)
 	await _exchange(tf, main, tree)
+	await _settlement_commands(tf, main)
+	_home_return_priority(tf, main)
 	await _persistence(tf, main)
 	await _search_report(tf, main)
 
@@ -131,27 +133,42 @@ func _exchange(tf: TestFramework, main: Node, tree: SceneTree) -> void:
 	tf.check(ui.is_open and ui.visible, "the exchange opens")
 	tf.check(not main.player.is_controlling(), "the exchange takes input ownership")
 	tf.check(player_bag.changed.is_connected(ui._refresh), "inventory changes refresh the window live")
+	var clock_before: float = float(main.world.clock.total_minutes)
+	await _frames(tree, 4)
+	tf.check(main.world.clock.total_minutes > clock_before, "world clock advances while the exchange is open")
 
 	var log_slot := _slot_with(player_bag, "log")
 	tf.check(log_slot >= 0, "the player's log stack is found")
-	ui._on_slot_activated(0, false, false, "player", log_slot)
+	await _click(tree, ui._player_slots[log_slot])
 	tf.equal(String(ui._selected_stack().get("item", "")), "log", "selecting a slot selects its item")
+	var player_before_wrong_direction := player_bag.count("log")
+	var npc_before_wrong_direction := npc_bag.count("log")
+	tf.check(ui._request_button.disabled, "Request is disabled for an item selected from the player's side")
+	ui._request()
+	tf.equal([player_bag.count("log"), npc_bag.count("log")], [player_before_wrong_direction, npc_before_wrong_direction],
+		"Request cannot transfer an item selected from the player's side")
+	tf.check(ui._feedback.text.contains("%s's inventory" % villager.display_name), "invalid transfer direction explains which side to select")
 	ui._quantity.value = 3
 	var player_before := player_bag.count("log")
 	var npc_before := npc_bag.count("log")
-	ui._give()
+	await _click(tree, ui._give_button)
 	tf.equal(player_bag.count("log"), player_before - 3, "Give removes from the player")
 	tf.equal(npc_bag.count("log"), npc_before + 3, "Give credits the villager")
-	tf.check(ui._feedback.text.contains("gave"), "Give reports success")
+	tf.equal(ui._feedback.text, "You gave %s 3 × %s." % [
+		villager.display_name, Items.label("log"),
+	], "Give reports the correct direction, name and quantity")
 
 	var npc_log_slot := _slot_with(npc_bag, "log")
-	ui._on_slot_activated(0, false, false, "npc", npc_log_slot)
+	await _click(tree, ui._npc_slots[npc_log_slot])
 	ui._quantity.value = 1
 	var npc_mid := npc_bag.count("log")
 	var player_mid := player_bag.count("log")
-	ui._request()
+	await _click(tree, ui._request_button)
 	tf.equal(npc_bag.count("log"), npc_mid - 1, "Request removes from the villager")
 	tf.equal(player_bag.count("log"), player_mid + 1, "Request credits the player")
+	tf.equal(ui._feedback.text, "%s gave you 1 × %s." % [
+		villager.display_name, Items.label("log"),
+	], "Request reports the correct direction, name and quantity")
 	tf.equal(player_bag.count("log") + npc_bag.count("log"), player_mid + npc_mid,
 		"a transfer conserves the total item count")
 
@@ -209,6 +226,93 @@ func _persistence(tf: TestFramework, main: Node) -> void:
 	if restored != null:
 		tf.equal(restored.survival.inventory.count("plank"), expected,
 			"an exchanged villager stack survives save and reload")
+		tf.equal(String(main.world.home_settlement(npc_id).get("id", "")), "settlement_1", "villager home membership survives save and reload")
+
+func _settlement_commands(tf: TestFramework, main: Node) -> void:
+	tf.begin_suite("Round 6 settlement setup commands")
+	var world: VoxelWorld = main.world
+	var x := floori(world.spawn_position.x) + 4
+	var z := floori(world.spawn_position.z)
+	var y := -1
+	for probe in range(WorldConfig.WORLD_HEIGHT - 1, 0, -1):
+		if Blocks.is_solid(world.get_block(Vector3i(x, probe, z))):
+			y = probe + 1
+			break
+	tf.check(y > 0, "the settlement setup test found supported terrain")
+	if y <= 0:
+		return
+	var cell := Vector3i(x, y, z)
+	tf.check(world.place_settlement_hearth(cell), "the world API places a test settlement hearth")
+	var settlements := world.settlements.get_all()
+	if settlements.is_empty() or main.npc_manager.npcs.is_empty():
+		tf.check(false, "the setup test created a settlement and villager")
+		return
+	var id := String(settlements[0].id)
+	var villager: Villager = main.npc_manager.npcs[0]
+	var console: DevConsole = main.dev_console
+	tf.check(console.execute("settlement_list").contains(id), "players can identify the settlement ID in the console")
+	tf.check(console.execute("settlement_name %s Hearth Village" % id).contains("Hearth Village"), "players can name a settlement")
+	tf.check(console.execute("settlement_assign %s %s" % [villager.npc_id, id]).contains("now belongs"), "players can assign a villager home")
+	tf.equal(String(world.home_settlement(villager.npc_id).get("id", "")), id, "the assignment updates the authoritative registry")
+
+func _home_return_priority(tf: TestFramework, main: Node) -> void:
+	tf.begin_suite("Round 6 home-return priority")
+	var world: VoxelWorld = main.world
+	if main.npc_manager.npcs.is_empty() or world.settlements.get_all().is_empty():
+		tf.check(false, "the home-return test has a villager and settlement")
+		return
+	var npc: Villager = main.npc_manager.npcs[0]
+	npc._set_state(Villager.STATE_IDLE)
+	npc.tasks.current.clear()
+	npc.tasks.suspended.clear()
+	npc.tasks.rest.reset(npc)
+	npc.tasks._reset_execution()
+	npc.stop_moving()
+	npc.set_controller(null)
+	npc._home_returning = false
+	npc.survival.needs.energy = 70.0
+	npc.survival.needs.satiety = 100.0
+	npc.survival.needs.hydration = 100.0
+	npc.survival.pending = {"satiety": [], "hydration": []}
+	var home := world.home_settlement(npc.npc_id)
+	var home_cell := SettlementRegistry._cell_of(home)
+	for dx in range(-12, 13):
+		for dz in range(-12, 13):
+			var candidate := home_cell + Vector3i(dx, 0, dz)
+			if Vector2i(dx, dz).length() > 5.0 and world.is_walkable(candidate):
+				npc.global_position = VoxelNavigation.center_of(candidate)
+				break
+		if npc.get_cell().distance_to(home_cell) > 5:
+			break
+	var target := SettlementRegistry.home_target_cell(world, home, npc.npc_id)
+	tf.check(target != Vector3i.ZERO, "the hearth has a reachable home destination in generated terrain")
+	for phase: Array in [[20, "evening"], [0, "night"]]:
+		npc._set_state(Villager.STATE_IDLE)
+		world.clock.set_time(int(phase[0]), 0)
+		npc._home_retry_cooldown = 0.0
+		npc._home_failure_seen = false
+		npc._home_returning = false
+		npc.tasks.last_result.clear()
+		npc.simulate_step(1.0 / 60.0)
+		var current_action := String(npc.tasks.current.get("request", {}).get("action", ""))
+		var last_action := String(npc.tasks.last_result.get("action", ""))
+		tf.check(current_action == "return_home" or last_action == "return_home",
+			"%s home return is scheduled before automatic rest (state=%s, task=%s, last=%s, home=%s, target=%s, cell=%s, routine=%s, energy=%.1f, rest=%s)" % [String(phase[1]), npc.get_state_name(), current_action, last_action, String(world.home_settlement(npc.npc_id).get("id", "")), str(target), str(npc.get_cell()), DailyRoutine.phase(world.clock, npc.npc_id), npc.survival.needs.energy, npc.tasks.rest.phase])
+		npc.tasks.current.clear()
+		npc.tasks.suspended.clear()
+		npc.tasks.rest.reset(npc)
+		npc.tasks._reset_execution()
+		npc.stop_moving()
+	npc.survival.needs.hydration = SurvivalState.CRITICAL_RESERVE
+	npc._home_returning = false
+	npc._home_retry_cooldown = 0.0
+	npc.tasks.last_result.clear()
+	world.clock.set_time(20, 0)
+	npc._maybe_return_home()
+	tf.check(npc.tasks.current.is_empty(), "a critical hydration need takes priority over returning home")
+	npc.survival.needs.hydration = 100.0
+	world.clock.set_time(12, 0)
+	npc.survival.needs.energy = 100.0
 
 # ---------------------------------------------------------------------------
 # Search diagnostics
@@ -229,3 +333,19 @@ func _search_report(tf: TestFramework, main: Node) -> void:
 	tf.check(line.contains("SEARCH_BUDGET_EXHAUSTED") and line.contains("budget_exhausted=true"),
 		"npc_info surfaces the exhausted search budget")
 	tf.check(line.contains("area_complete=false"), "npc_info shows the search was inconclusive")
+
+func _click(tree: SceneTree, control: Control) -> void:
+	var position := control.get_global_rect().get_center()
+	var event := InputEventMouseButton.new()
+	event.position = position
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = true
+	tree.root.push_input(event, true)
+	await tree.process_frame
+	event.pressed = false
+	tree.root.push_input(event, true)
+	await tree.process_frame
+
+func _frames(tree: SceneTree, count: int) -> void:
+	for _frame in range(count):
+		await tree.process_frame

@@ -31,6 +31,12 @@ const SECTIONS := [
 	# Round 3 queue-management attribution.
 	"terrain_queue_wanted", "terrain_queue_collect", "terrain_queue_sort",
 	"water_sort",
+	# Structure placement is separately timed because lazy first-use resource
+	# initialization can stall even when terrain edits are cheap.
+	"furnace_place", "campfire_place", "torch_place", "hearth_place",
+	"placement_validate", "placement_registry", "placement_visual",
+	"structure_model_init", "structure_visual_attach", "structure_vegetation_queue",
+	"fire_model_init", "fire_visual_attach",
 ]
 ## Counters recorded with [method add_count]: how many operations happened, not
 ## how long they took. Reported separately so a count never pollutes a timing.

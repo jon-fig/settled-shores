@@ -26,6 +26,10 @@ var _craft_button: Button
 var _quantity: SpinBox
 var _cost: RichTextLabel
 var _feedback: Label
+var _craft_progress: ProgressBar
+var _craft_label: Label
+## Timed crafting: the recipe transaction runs once, when this completes.
+var craft := CraftAction.new()
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -174,6 +178,20 @@ func _build_recipes(parent: Control) -> void:
 	batch.add_child(_quantity)
 	_craft_button = _button(batch, "Craft", _craft)
 	_craft_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# Crafting has its own progress meter inside this panel.
+	_craft_progress = ProgressBar.new()
+	_craft_progress.min_value = 0.0
+	_craft_progress.max_value = 100.0
+	_craft_progress.value = 0.0
+	_craft_progress.show_percentage = false
+	_craft_progress.custom_minimum_size = Vector2(0, 9)
+	_craft_progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_craft_progress.add_theme_stylebox_override("background", HudTheme.progress_style(false))
+	_craft_progress.add_theme_stylebox_override("fill", HudTheme.progress_style(true))
+	_craft_progress.visible = false
+	right.add_child(_craft_progress)
+	_craft_label = _label(right, "", 11, HudTheme.MUTED)
+	_craft_label.visible = false
 
 func _label(parent: Control, caption: String, font_size: int, color: Color) -> Label:
 	var label := Label.new()
@@ -200,6 +218,8 @@ func open(actor: Player, terrain: VoxelWorld) -> void:
 	_title.text = "Inventory"
 	_quantity.set_value_no_signal(1)
 	_set_feedback("", "info")
+	craft.active = false
+	_refresh_craft_ui()
 	show()
 	refresh()
 	_slots[_selected_slot].grab_focus()
@@ -207,6 +227,9 @@ func open(actor: Player, terrain: VoxelWorld) -> void:
 func close() -> void:
 	if not visible:
 		return
+	# Leaving the panel interrupts crafting without spending anything.
+	craft.cancel("Inventory closed.")
+	_refresh_craft_ui()
 	hide()
 	_bag.changed.disconnect(refresh)
 	_bag.settle_cursor()
@@ -314,16 +337,67 @@ func _update_recipe() -> void:
 	if error != "":
 		lines.append("[color=#ff8a7a]%s[/color]" % error)
 	_cost.text = "\n".join(lines)
-	_craft_button.disabled = error != ""
+	_craft_button.disabled = error != "" or craft.active
 	_craft_button.tooltip_text = error
 
 func _craft() -> void:
-	if _bag == null or not _bag.cursor_stack().is_empty():
+	if _bag == null or not _bag.cursor_stack().is_empty() or craft.active:
 		return
 	var batches := int(_quantity.value)
-	var error := Recipes.craft(_bag, _recipe, batches)
-	var amount := int(Recipes.DEFINITIONS[_recipe]["yield"]) * batches
-	_set_feedback(error if error != "" else "Crafted %d × %s." % [amount, Items.label(_recipe)], "warning" if error != "" else "success")
+	var error := craft.begin(_bag, _recipe, batches)
+	if error != "":
+		_set_feedback(error, "warning")
+		return
+	_set_feedback("Crafting %s…" % Items.label(_recipe), "info")
+	_refresh_craft_ui()
+
+## Advances the in-panel craft by real elapsed seconds. Exposed so tests can
+## step the timer without waiting on wall-clock frames.
+func advance_craft(seconds: float) -> Dictionary:
+	if _bag == null or not craft.active:
+		return {"status": "failed", "reason": "No craft running."}
+	var result := craft.advance(_bag, seconds)
+	if result.status == "running":
+		_refresh_craft_ui()
+		return result
+	_refresh_craft_ui()
+	if result.status == "completed":
+		_set_feedback("Crafted %d × %s." % [int(result.output), Items.label(String(result.recipe))], "success")
+	else:
+		_set_feedback(String(result.reason), "warning")
+	refresh()
+	return result
+
+func _process(delta: float) -> void:
+	if not visible:
+		if craft.active:
+			craft.cancel("Inventory closed.")
+			_refresh_craft_ui()
+		return
+	if craft.active:
+		advance_craft(delta)
+
+func _refresh_craft_ui() -> void:
+	if _craft_progress == null:
+		return
+	_craft_progress.visible = craft.active
+	_craft_label.visible = craft.active
+	if craft.active:
+		_craft_progress.value = craft.progress() * 100.0
+		_craft_label.text = "Crafting — %d%%" % roundi(craft.progress() * 100.0)
+	else:
+		_craft_progress.value = 0.0
+		_craft_label.text = ""
+	if _craft_button != null:
+		_craft_button.disabled = craft.active or _update_recipe_error()
+
+## True when the current recipe preview would fail. Kept separate so the craft
+## button can also stay disabled while a craft is running.
+func _update_recipe_error() -> bool:
+	if _bag == null:
+		return true
+	var preview := Recipes.preview(_bag, _recipe, int(_quantity.value))
+	return not bool(preview["ok"]) or not _bag.cursor_stack().is_empty()
 
 func _use_selected() -> void:
 	if _bag == null or _use_button.disabled:

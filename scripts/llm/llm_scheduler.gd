@@ -16,6 +16,7 @@ var session_token_budget := 0
 var active := 0
 var total_requests := 0
 var total_failures := 0
+var rate_limit_events := 0
 var estimated_input_tokens := 0
 var estimated_output_tokens := 0
 var reported_input_tokens := 0
@@ -89,6 +90,9 @@ func record_usage(input_tokens: int, output_tokens: int, reported: bool, now := 
 func record_failure() -> void:
 	total_failures += 1
 
+func record_rate_limit() -> void:
+	rate_limit_events += 1
+
 func backoff(seconds: float, now := -1.0) -> void:
 	var at := now if now >= 0.0 else now_seconds()
 	retry_not_before = maxf(retry_not_before, at + maxf(0.0, seconds))
@@ -111,6 +115,7 @@ func snapshot() -> Dictionary:
 		"session_token_budget": session_token_budget,
 		"total_requests": total_requests,
 		"total_failures": total_failures,
+		"rate_limit_events": rate_limit_events,
 		"estimated_input_tokens": estimated_input_tokens,
 		"estimated_output_tokens": estimated_output_tokens,
 		"reported_input_tokens": reported_input_tokens,
@@ -123,6 +128,7 @@ func reset() -> void:
 	active = 0
 	total_requests = 0
 	total_failures = 0
+	rate_limit_events = 0
 	estimated_input_tokens = 0
 	estimated_output_tokens = 0
 	reported_input_tokens = 0

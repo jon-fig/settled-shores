@@ -1,5 +1,11 @@
 # Development
 
+For settlement test worlds, the in-game developer console provides
+`settlement_list`, `settlement_name SETTLEMENT_ID NAME...`, and
+`settlement_assign VILLAGER_ID SETTLEMENT_ID`. These commands validate through
+the world registry and persist with the next save. The LLM setup and diagnostics
+are in [LLM integration](LLM_INTEGRATION.md).
+
 Settled Shores uses the standard Godot 4.7.x build, GDScript and the Compatibility renderer. Open the repository root as a Godot project or launch it with `godot --path .`. On Windows, use the installed Godot executable path if `godot` is absent from PATH. Linux installations may expose `godot4`. No external service is needed for the deterministic simulation.
 
 ## Python tooling environment
@@ -50,6 +56,28 @@ gameplay effects, and the two music tracks are supplied compositions. See the
 
 ## Run and verify
 
+The focused Round 3 fire-state checks can be run independently with
+`godot --headless --path . --script res://tests/run_fire_round3_tests.gd`.
+Windowed Compatibility captures should use an ignored diagnostic directory;
+do not commit screenshots, user saves or logs.
+
+Round 4 cooking checks can be run without the full regression suite with
+`godot --headless --path . --script res://tests/run_cooking_round4.gd`. The
+suite covers recipe transactions, meal restoration and campfire persistence.
+The Round 5 windowed walkthrough uses GUI mouse/key events for processing
+recipe selection, explicit fuel/ingredient routing, insertion and output
+retrieval. Run it windowed at 1280×720 and fullscreen at 1366×768:
+
+```text
+godot --path . --resolution 1280x720 --windowed --script res://tests/cooking_round4_capture.gd
+godot --path . --resolution 1366x768 --fullscreen --script res://tests/cooking_round4_capture.gd -- --capture-fullscreen
+```
+
+The harness also checks fire lighting and captures the held torch separately
+from placed fire. It writes diagnostics to distinct ignored
+`.godot/round5/windowed/` and `.godot/round5/fullscreen/` directories and leaves
+the owner's normal save file untouched.
+
 Import assets through the editor on first use or run:
 
 ```text
@@ -87,7 +115,7 @@ The automated job covers data and scene smoke tests. Windowed renderer checks, g
 
 ## Debug and benchmark scripts
 
-The in-game console opens with backtick. `help` lists registered commands, `npc_info ID` shows task and routine context, `sleep [ID]` shows sleep phase/recovery/simulated hours, `speech` lists recent speech and active bubbles, and `say TEXT...` publishes a player test line. `npc_visit ID` moves to a villager, and `edit_stats` reports recent edit costs. The complete command reference is in [gameplay](GAMEPLAY.md#developer-console).
+The in-game console opens with backtick. `help` lists registered commands, `sim_pause` and `sim_resume` explicitly pause or resume world progression, and `sim_status` reports pause state and speed. Ordinary interfaces, including the Escape menu and console, do not pause simulation. `npc_info ID` shows task and routine context, `sleep [ID]` shows sleep phase/recovery/simulated hours, `speech` lists recent speech and active bubbles, and `say TEXT...` publishes a player test line. `npc_visit ID` moves to a villager, and `edit_stats` reports recent edit costs. The complete command reference is in [gameplay](GAMEPLAY.md#developer-console).
 
 Villager observation and scripting tools live in
 [developer testing](DEVELOPER_TESTING.md): `npc_list`, `npc_status`, `npc_actions`,
@@ -161,6 +189,7 @@ label, preset and world size, so a comparison can be repeated.
 | `scripts/world/` | Blocks, chunks, generator, renderer, furniture, clock and persistence |
 | `scripts/player/`, `scripts/building/` | Movement, viewmodel and placement |
 | `scripts/survival/` | Inventory, recipes, needs and harvesting |
+| `scripts/processing/` | Furnace and campfire recipes, fuel, cooking and persistent fire |
 | `scripts/npc/`, `scripts/social/` | NPC tasks, controllers, navigation, events and perception |
 | `scripts/llm/` | Optional external-model providers, observations, decisions, scheduling and controller |
 | `scripts/camera/` | Reusable third-person follow camera (spectator now, player later) |
@@ -173,7 +202,10 @@ Voxel data is authoritative for terrain, collision and navigation. New gameplay 
 
 ## Natural-world generation
 
-Every launch creates version 11 finite islands; no flag is needed. The ordinary
+Every launch creates version 11 finite islands; no flag is needed.
+World generation version is 14 as of this round: version-gated natural
+cobblestone deposits are added without changing legacy worlds, which keep
+their original generation behaviour and remain loadable. The ordinary
 command is `mangohud godot --path . -- --dev-bridge`. `--island-prototype` is
 accepted as a no-op alias. All sessions use the single `user://saves/world_save.json`
 slot. Round 1 prototype saves (version 8) fail to load with a clear message;
@@ -298,3 +330,27 @@ godot --headless --path . --script res://tests/run_round6_tests.gd
 
 Developer console: `chunks` reports total, rendered and collision chunk counts,
 and `draw_distance [low|medium|high|very_high]` changes the distance live.
+
+## Survival balance and timed actions
+
+All survival pacing lives in `scripts/survival/survival_balance.gd`: harvest
+durations and tool effectiveness, crafting durations, farm strokes and the
+nutrition table with each item's gradual restoration period. Change a value
+there rather than in the player, villager or interface code.
+
+`scripts/survival/timed_action.gd` is the shared timing core. New sustained
+interactions should extend it (or wrap it) and perform their atomic transaction
+only when `advance_timed()` returns `completed`, after revalidating the target.
+Player actions run from `BuildingTool._physics_process`; villager actions run from
+`VillagerTasks.tick`. Never add a second real-time timer for the same action.
+
+Focused checks for this layer:
+
+```text
+godot --headless --path . --script res://tests/run_tests.gd
+```
+
+The relevant suites are `tests/test_survival.gd` and
+`tests/test_survival_actions.gd`; the scene-level pacing is covered by
+`tests/survival_smoke.gd`, `tests/hud_smoke.gd`, `tests/farm_smoke.gd` and
+`tests/bed_smoke.gd`.

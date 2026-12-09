@@ -17,9 +17,16 @@ in game minutes (`SimulationClock.DAY_MINUTES` per in-game day).
 | Potatoes | `potato` | 3 days | 4 | 3 potatoes | none |
 | Tomatoes | `tomato_seed` | 4 days | 4 | 3 tomatoes + 1 seed | resets to stage 2; shorter second harvest |
 
-Food recovery values live with the items in `scripts/survival/items.gd`
-(carrots 22, potatoes 16, tomatoes 18). `wheat` is a future processing
-ingredient and has no flour or bread chain in this milestone.
+Nutrition lives in one table, `SurvivalBalance.NUTRITION` in
+`scripts/survival/survival_balance.gd` (carrots 8 satiety, potatoes 12,
+tomatoes 6, wheat 3), and restores gradually after consumption. Fresh crops
+remain plantable food, so harvesting never turns a seed into a lost meal. Wheat
+has no flour or bread chain in this round.
+
+Tilling and crop harvesting are sustained interactions shared with the player.
+A hoe stroke takes 1.2 seconds and picking a mature crop 0.8 seconds; planting,
+watering and bucket work keep their short 0.8 second stroke. Durations come from
+`SurvivalBalance` so a player and a villager work a plot at the same pace.
 
 ### Obtaining planting materials
 

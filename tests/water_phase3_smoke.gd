@@ -12,6 +12,7 @@ func run(tf: TestFramework, main) -> void:
 	await _boat_lifecycle(tf, main)
 	await _npc_water_crossing(tf)
 	await _shallow_wading(tf)
+	await _raised_shallow_bank(tf)
 
 # ---------------------------------------------------------------------------
 # Boat lifecycle with the real player
@@ -141,7 +142,7 @@ func _boat_lifecycle(tf: TestFramework, main) -> void:
 
 ## Flat land with a full-width three-block-deep channel. Land and the water
 ## surface are both at feet height 12, so only the swimming state changes.
-func _build_crossing_world(depth := 3) -> VoxelWorld:
+func _build_crossing_world(depth := 3, raised_far_bank := false) -> VoxelWorld:
 	var world := VoxelWorld.new()
 	world.chunks_x = 2
 	world.chunks_z = 2
@@ -161,6 +162,9 @@ func _build_crossing_world(depth := 3) -> VoxelWorld:
 				if x >= 12 and x <= 19 and y >= 12 - depth:
 					id = Blocks.SPRING
 				_put(chunk_at(chunks, x, z), x, y, z, id)
+		if raised_far_bank and x >= 20:
+			for z in range(32):
+				_put(chunk_at(chunks, x, z), x, 12, z, Blocks.STONE)
 	world.spawn_position = Vector3(4.5, 12.0, 16.5)
 	tree.root.add_child(world)
 	world._create_chunk_nodes()
@@ -290,3 +294,31 @@ func _shallow_wading(tf: TestFramework) -> void:
 		tf.check(not villager.swimming, "the villager is dry after leaving the water")
 		tree.root.remove_child(world)
 		world.free()
+
+## A shallow channel can meet a bank one voxel above the water surface. This is
+## the owner-reported irregular shoreline case: buoyancy must not cancel the
+## single hop required to get out of the wading water.
+func _raised_shallow_bank(tf: TestFramework) -> void:
+	tf.begin_suite("NPC shallow-water exit onto a raised irregular bank")
+	var world := _build_crossing_world(1, true)
+	var start := Vector3i(4, 12, 16)
+	var goal := Vector3i(28, 13, 16)
+	var villager = preload("res://scenes/villager.tscn").instantiate()
+	world.add_child(villager)
+	villager.setup(world, "raised_bank_wader", "Bank wader", {}, 17, start)
+	villager.set_controller(null)
+	villager.global_position = VoxelNavigation.center_of(start)
+	await tree.physics_frame
+	tf.check(villager.move_to_cell(goal), "the raised far bank has a reachable route")
+	var arrived := false
+	for _i in range(1500):
+		await tree.physics_frame
+		if villager.get_cell() == goal and villager.get_state_name() == "idle":
+			arrived = true
+			break
+		if villager.get_state_name() == "blocked":
+			break
+	tf.check(arrived, "the villager physically wades across and climbs the raised bank before timeout (state %s, cell %s, failure %s)" % [villager.get_state_name(), villager.get_cell(), villager.last_failure])
+	tf.check(not villager.swimming, "shallow-water bank exit ends in the walking state")
+	tree.root.remove_child(world)
+	world.free()
