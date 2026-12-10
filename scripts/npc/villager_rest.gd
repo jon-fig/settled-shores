@@ -94,14 +94,17 @@ func _search(npc: Villager) -> void:
 			return
 		var result := _route.result
 		_route = null
-		if sites.entries.has(_route_bed) and sites.owner(_route_bed) == null and npc.accept_route(result) and sites.reserve(_route_bed, npc):
-			reserved = _route_bed
+		# The bed stays reserved from the moment it is chosen, so a later
+		# requester cannot win a race while this route is still resolving.
+		if sites.entries.has(_route_bed) and sites.owner(_route_bed) == npc and npc.accept_route(result):
 			rejection = ""
 			npc.rest_decision = "bed selected"
 			phase = "approaching"
-		else:
-			npc.stop_moving()
-			rejection = "Bed approach unreachable or occupied."
+			return
+		sites.release(_route_bed, npc)
+		reserved = BedSites.NONE
+		npc.stop_moving()
+		rejection = "Bed approach unreachable or occupied."
 		return
 	while _site_index < known.size() and _probes < MAX_PROBES:
 		var bed := known[_site_index]
@@ -119,10 +122,19 @@ func _search(npc: Villager) -> void:
 				if _stands.is_empty():
 					_site_index += 1
 				if npc.world.is_walkable(_stand) and npc.is_inside_tree() and npc.world.is_inside_tree():
+					if not sites.reserve(bed, npc):
+						rejection = "Bed occupied."
+						continue
+					reserved = bed
 					_route_bed = bed
 					_route_scheduler = npc.world.navigation
 					_route = VoxelNavigation.start_search(npc.world, npc.get_cell(), _stand, PATH_NODES)
-					_route_scheduler.submit(_route, npc, NavigationPolicy.EXTENDED_NODES)
+					if not _route_scheduler.submit(_route, npc, NavigationPolicy.EXTENDED_NODES):
+						sites.release(bed, npc)
+						reserved = BedSites.NONE
+						_route = null
+						rejection = "Bed approach queue is full."
+						return
 					return
 				if npc.world.is_walkable(_stand) and npc.move_to_cell(_stand, PATH_NODES) and sites.reserve(bed, npc):
 					reserved = bed
@@ -202,6 +214,9 @@ func bed_removed(npc: Villager, bed: Vector3i) -> void:
 		_return_to_search(npc, "Bed was removed.")
 
 func _return_to_search(npc: Villager, reason: String) -> Dictionary:
+	if _route != null:
+		_route_scheduler.cancel(_route)
+		_route = null
 	npc.world.beds.release(reserved, npc)
 	npc.stop_moving()
 	reserved = BedSites.NONE
