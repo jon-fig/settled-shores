@@ -21,11 +21,16 @@ func update(npc: Node, delta: float) -> void:
 		var bag := villager.survival.inventory
 		var request := {}
 		var gardener := villager.npc_id in ["vlg_1", "vlg_5"]
-		if gardener and villager.survival.meal_slot() != -1:
+		if gardener:
 			var last := villager.tasks.last_result
 			if last.get("status") == "failed" and last.has("soil"):
 				_last_failed_plot = VillagerFarming.soil_of(last)
 			request = VillagerFarming.next_job(villager, _last_failed_plot)
+			# A hungry villager must still be able to harvest mature crops,
+			# since harvesting is what produces food. Non-harvest field work
+			# (tilling, planting, watering) waits until the villager is fed.
+			if not request.is_empty() and request.get("action", "") != "harvest" and villager.survival.meal_slot() == -1:
+				request = {}
 			if not request.is_empty():
 				var result := villager.request_task(request)
 				if result.status == "failed" and request.has("soil"):

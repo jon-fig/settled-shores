@@ -412,13 +412,13 @@ func _surface_y(column: Vector3i) -> int:
 func _classify(block: int) -> String:
 	if Items.yields_logs(block):
 		return "wood"
+	if Blocks.is_water(block):
+		return "water"
 	match block:
 		Blocks.STONE, Blocks.LOOSE_STONE:
 			return "stone"
 		Blocks.BUSH:
 			return "food"
-		Blocks.SPRING:
-			return "water"
 		Blocks.TALL_GRASS, Blocks.FLOWER_RED, Blocks.FLOWER_BLUE, Blocks.FLOWER_YELLOW:
 			return Items.HARVEST[block].get("item", "")
 	return ""
