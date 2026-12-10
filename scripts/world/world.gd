@@ -46,6 +46,8 @@ var villager_material := StandardMaterial3D.new()
 ## Rolling timings of the most recent block edits (see `edit_stats`).
 var edit_profiler := EditProfiler.new()
 var clock := SimulationClock.new()
+var navigation := NavigationScheduler.new()
+var navigation_epoch := 0
 var beds := BedSites.new()
 ## Placed processing stations (furnaces). Data is authoritative here; visuals
 ## follow chunk residency and never hold simulation state.
@@ -186,6 +188,7 @@ func step_water(delta: float) -> void:
 ## Records real frame intervals for `profile report`. The profiler is off by
 ## default, so this is one branch in the unprofiled game.
 func _process(delta: float) -> void:
+	navigation.advance_frame(Engine.get_process_frames(), simulation_paused or _preparing)
 	if not farm.dirty_chunks.is_empty():
 		farm.flush_visuals()
 	if profiler.enabled:
@@ -862,6 +865,8 @@ func _take_drop(cell: Vector3i, remaining: int) -> bool:
 	return true
 
 func clear() -> void:
+	navigation.clear()
+	navigation_epoch += 1
 	terrain_jobs.cancel()
 	_structure_footprint_revision += 1
 	_terrain_collision_cache.clear()
@@ -900,6 +905,7 @@ func clear() -> void:
 	_stream_origin = Vector3(INF, INF, INF)
 
 func _exit_tree() -> void:
+	navigation.clear()
 	terrain_jobs.cancel()
 	# A worker must never outlive the job it writes into.
 	cancel_water_rebuilds()
