@@ -61,6 +61,7 @@ var controller: NpcController = null
 var model: VillagerModel = null
 var survival := SurvivalState.new()
 var tasks := VillagerTasks.new()
+var _navigation_request: NavigationSearch
 var _path_budget := VoxelNavigation.DEFAULT_MAX_NODES
 ## Private perception buffer. Events are copied in only when this actor can
 ## actually hear or observe them; despawning discards the buffer.
@@ -165,31 +166,61 @@ func cancel_task() -> Dictionary:
 func move_to_cell(goal: Vector3i, max_nodes := VoxelNavigation.DEFAULT_MAX_NODES) -> bool:
 	if world == null or state == STATE_INTERACTING:
 		return false
-	var started_us := Time.get_ticks_usec() if world.profiler.enabled else 0
-	var result := VoxelNavigation.find_path(world, get_cell(), goal, max_nodes)
-	if world.profiler.enabled:
-		world.profiler.record("pathfinding", Time.get_ticks_usec() - started_us)
+	stop_moving()
 	replan_count = 0
-	if not bool(result["ok"]):
-		last_failure = String(result["error"])
-		return false
-	destination = result["goal"]
 	_path_budget = max_nodes
-	path = result["path"]
+	destination = goal
+	if not is_inside_tree() or not world.is_inside_tree():
+		return accept_route(VoxelNavigation.find_path(world, get_cell(), goal, max_nodes))
+	_navigation_request = VoxelNavigation.start_search(world, get_cell(), goal, max_nodes)
+	if _navigation_request.status != "searching":
+		var immediate := _navigation_request.result
+		_navigation_request = null
+		return accept_route(immediate)
+	var extended := NavigationPolicy.EXTENDED_NODES if max_nodes == NavigationPolicy.STANDARD_NODES else max_nodes
+	if not world.navigation.submit(_navigation_request, self, extended):
+		_navigation_request = null
+		last_failure = "Navigation queue is full."
+		return false
+	_set_state(STATE_WANDERING)
+	return true
+
+## Accept a same-task route only from the actor's current cell and live graph.
+func accept_route(result: Dictionary) -> bool:
+	if not bool(result.get("ok", false)):
+		last_failure = String(result.get("error", "Route unavailable."))
+		return false
+	var start: Vector3i = result.start
+	var snapped := VoxelNavigation.snap_to_walkable(world, get_cell())
+	var unchanged: bool = result.get("epoch", -1) == world.navigation_epoch and result.get("revision", -1) == world.navigation_revision
+	if not snapped.ok or snapped.cell != start or (not unchanged and not VoxelNavigation.validate_path(world, start, result.path)):
+		last_failure = "Route was invalidated before movement."
+		return false
+	destination = result.goal
+	path.assign(result.path)
 	_path_index = 0
 	_path_valid = true
 	last_failure = ""
 	_stuck_strikes = 0
 	_stuck_time = 0.0
 	_stuck_waypoint = -1
-	if path.is_empty():
-		_set_state(STATE_IDLE)
-		destination = get_cell()
-		return true
-	_set_state(STATE_WANDERING)
+	_set_state(STATE_IDLE if path.is_empty() else STATE_WANDERING)
 	return true
 
+func _poll_navigation() -> void:
+	if _navigation_request == null or _navigation_request.status == "searching":
+		return
+	var result := _navigation_request.result
+	_navigation_request = null
+	if not accept_route(result):
+		_fail(last_failure)
+
 func stop_moving() -> void:
+	if controller != null and controller.has_method("cancel_navigation"):
+		controller.call("cancel_navigation")
+	if _navigation_request != null:
+		world.navigation.cancel(_navigation_request)
+		_navigation_request = null
 	path.clear()
 	_path_index = 0
 	_path_valid = true
@@ -206,8 +237,11 @@ func get_world_position() -> Vector3:
 func get_cell() -> Vector3i:
 	return VoxelNavigation.cell_of(get_world_position())
 
+func navigation_pending() -> bool:
+	return _navigation_request != null
+
 func is_walking() -> bool:
-	return state == STATE_WANDERING and not path.is_empty()
+	return _navigation_request != null or (state == STATE_WANDERING and not path.is_empty())
 
 func advance_needs(minutes: float) -> void:
 	var recovery := tasks.rest.recovery_rate(self)
@@ -343,6 +377,7 @@ func _physics_process(delta: float) -> void:
 	simulate_step(delta)
 
 func simulate_step(delta: float) -> void:
+	_poll_navigation()
 	_home_retry_cooldown = maxf(0.0, _home_retry_cooldown - delta)
 	var tick_started := Time.get_ticks_usec() if world.profiler.enabled else 0
 	if state != STATE_INTERACTING:
@@ -445,6 +480,10 @@ func _maybe_return_home() -> void:
 		_home_retry_cooldown = 30.0
 
 func _tick_walk(delta: float) -> void:
+	if _navigation_request != null:
+		velocity.x = 0.0
+		velocity.z = 0.0
+		return
 	if not _path_valid:
 		_replan_cooldown -= delta
 		if _replan_cooldown > 0.0:
@@ -539,6 +578,8 @@ func _water_state() -> Dictionary:
 	return {"surface": -INF, "depth": 0}
 
 func _tick_stuck(delta: float) -> void:
+	if _navigation_request != null:
+		return
 	_stuck_time += delta
 	if _stuck_time < STUCK_INTERVAL:
 		return
@@ -570,20 +611,10 @@ func _replan_current() -> bool:
 		world.profiler.add_count("npc_replans", 1)
 	if replan_count > MAX_REPLANS_PER_GOAL:
 		return false
-	var started_us := Time.get_ticks_usec() if world.profiler.enabled else 0
-	var result := VoxelNavigation.find_path(world, get_cell(), destination, _path_budget)
-	if world.profiler.enabled:
-		world.profiler.record("pathfinding", Time.get_ticks_usec() - started_us)
-	if not bool(result["ok"]):
-		last_failure = String(result["error"])
-		return false
-	path = result["path"]
-	_path_index = 0
-	_path_valid = true
-	if path.is_empty():
-		_arrive()
-		return true
-	return true
+	var count := replan_count
+	var accepted := move_to_cell(destination, _path_budget)
+	replan_count = count
+	return accepted
 
 func _arrive() -> void:
 	path.clear()
@@ -671,6 +702,8 @@ func get_debug_info() -> Dictionary:
 		"position": get_world_position(),
 		"destination": destination,
 		"path_length": path.size(),
+		"navigation_pending": _navigation_request != null,
+		"navigation": world.navigation.diagnostics() if world != null else {},
 		"path_index": _path_index,
 		"path_valid": _path_valid,
 		"replans": replan_count,
@@ -695,4 +728,6 @@ func to_save_entry() -> Dictionary:
 	}
 
 func _exit_tree() -> void:
+	stop_moving()
+	tasks.cancel_navigation()
 	tasks.farming.release()

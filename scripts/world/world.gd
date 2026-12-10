@@ -48,6 +48,7 @@ var edit_profiler := EditProfiler.new()
 var clock := SimulationClock.new()
 var navigation := NavigationScheduler.new()
 var navigation_epoch := 0
+var navigation_revision := 0
 var beds := BedSites.new()
 ## Placed processing stations (furnaces). Data is authoritative here; visuals
 ## follow chunk residency and never hold simulation state.
@@ -320,6 +321,7 @@ func _clear_boats() -> void:
 	_next_boat_id = 1
 
 func _init() -> void:
+	block_changed.connect(_navigation_changed)
 	farm = Agriculture.new(self)
 	water.configure(get_block, is_inside, _apply_water_edits)
 	# Worker builds share these static tables, so initialise them on whichever
@@ -2967,3 +2969,10 @@ func _update_grass_lods(force := false) -> void:
 		var node: ChunkNode = chunk_nodes.get(pos)
 		if node != null:
 			node.update_grass_lod(focus_xz, max_dist)
+
+func _navigation_changed(_cell: Vector3i, _block: int) -> void:
+	navigation_revision += 1
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		navigation.clear()

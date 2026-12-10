@@ -9,6 +9,6 @@ const EXTENDED_FLOOD := 1800
 const CANDIDATES := 8
 const RADIUS := 32
 const FRAME_EXPANSIONS := 16
-const QUANTUM := 4
+const QUANTUM := 1
 const FRAME_USEC := 2500
 const MAX_REQUESTS := 32

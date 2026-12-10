@@ -49,6 +49,7 @@ func _init(world: VoxelWorld, start_cell: Vector3i, goal_cell: Vector3i, nodes: 
 	if start == goal:
 		result = {
 			"ok": true, "path": [] as Array[Vector3i], "error": "",
+			"epoch": _epoch, "revision": world.navigation_revision,
 			"nodes": 1, "cost": 0.0, "start": start, "goal": goal, "snapped": snapped,
 		}
 		status = "found"
@@ -110,6 +111,7 @@ func advance(allowance: int) -> int:
 			var path := VoxelNavigation._reconstruct(came_from, start, goal)
 			result = {
 				"ok": true, "path": path, "error": "",
+				"epoch": _epoch, "revision": world.navigation_revision,
 				"nodes": expanded, "cost": float(g_score[goal]),
 				"start": start, "goal": goal, "snapped": snapped,
 			}

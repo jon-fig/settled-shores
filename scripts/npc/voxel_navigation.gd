@@ -111,7 +111,7 @@ static func find_path(
 ) -> Dictionary:
 	var search := start_search(world, start_cell, goal_cell, max_nodes, max_drop)
 	while search.status == "searching":
-		search.advance(max_nodes)
+		search.advance(maxi(1, max_nodes))
 	var result := search.result
 	search.cancel()
 	return result

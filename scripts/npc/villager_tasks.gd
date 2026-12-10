@@ -33,6 +33,8 @@ var rest := VillagerRest.new()
 var farming := VillagerFarming.new()
 
 var _phase := ""
+var _station_rejected := {}
+var _station_goal := Vector3i.ZERO
 var _search: ResourceSearch
 var _work := HarvestAction.new()
 var _craft := CraftAction.new()
@@ -226,14 +228,20 @@ static func farming_work_sound(action: String) -> String:
 			return "pickup"
 	return "impact"
 
+func cancel_navigation() -> void:
+	if _search != null:
+		_search.cancel()
+		_search = null
+
 func _reset_execution() -> void:
 	farming.release()
 	_phase = ""
 	_station_phase = ""
+	_station_rejected.clear()
 	_station_cell = ProcessingStations.NO_CELL
 	_work.active = false
 	_craft.active = false
-	_search = null
+	cancel_navigation()
 	_skip.clear()
 	_diagnostics.clear()
 
@@ -308,7 +316,7 @@ func _retry(npc: Villager, reason: String) -> void:
 		return
 	_skip[_target] = true
 	npc.stop_moving()
-	_search = null
+	cancel_navigation()
 	_work.active = false
 	_phase = ""
 
@@ -363,7 +371,8 @@ func tick(npc: Villager, delta: float) -> void:
 		return
 	# Travel and search have a deadline. A character making progress at rest
 	# may need hours of world time, including on very slow worlds.
-	if rest.phase != "sleeping" and not (rest.phase == "grounded" and npc.is_on_floor()):
+	var awaiting_navigation := npc.navigation_pending() or rest._route != null or (_search != null and _search.status == "searching")
+	if not awaiting_navigation and rest.phase != "sleeping" and not (rest.phase == "grounded" and npc.is_on_floor()):
 		current.remaining -= delta
 	if current.remaining <= 0.0:
 		_finish(npc, "failed", "Task timed out.")
@@ -576,6 +585,9 @@ func _tend_furnace(npc: Villager, request: Dictionary, _delta: float) -> void:
 		else:
 			var walking := false
 			for stand: Vector3i in stands:
+				if _station_rejected.has(stand):
+					continue
+				_station_goal = stand
 				if npc.move_to_cell(stand):
 					walking = true
 					break
@@ -590,6 +602,7 @@ func _tend_furnace(npc: Villager, request: Dictionary, _delta: float) -> void:
 			return
 		var stands := npc.world.stations.interaction_cells(npc.world, _station_cell)
 		if not stands.has(npc.get_cell()):
+			_station_rejected[_station_goal] = true
 			# The route stopped short; ask again from the new position rather
 			# than treating a dodged obstacle as a failed job.
 			_station_phase = "approach"
@@ -639,6 +652,9 @@ func _tend_campfire(npc: Villager, request: Dictionary) -> void:
 		else:
 			var walking := false
 			for stand: Vector3i in stands:
+				if _station_rejected.has(stand):
+					continue
+				_station_goal = stand
 				if npc.move_to_cell(stand):
 					walking = true
 					break
@@ -653,6 +669,7 @@ func _tend_campfire(npc: Villager, request: Dictionary) -> void:
 			return
 		var stands := npc.world.fire_sources.interaction_cells(npc.world, _station_cell)
 		if not stands.has(npc.get_cell()):
+			_station_rejected[_station_goal] = true
 			_station_phase = "approach"
 			return
 		_station_phase = "working"
@@ -720,7 +737,10 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 		if _search == null:
 			_search = ResourceSearch.new(npc.get_cell(), current.request.action == "fill_bucket")
 		elif not _search.matches_origin(npc.get_cell()):
+			cancel_navigation()
 			_search = ResourceSearch.new(npc.get_cell(), current.request.action == "fill_bucket")
+		if npc.is_inside_tree() and npc.world.is_inside_tree():
+			_search.schedule_with(npc.world.navigation, npc)
 		var found := _search.step(npc.world, block, _skip)
 		if found.status == "searching":
 			return
@@ -736,9 +756,9 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 			"path_found": true, "resource": block,
 		}, true)
 		_target = found.cell
-		_search = null
+		cancel_navigation()
 		if not HarvestAction.can_reach(npc.world, eye, _target):
-			if not npc.move_to_cell(found.stand):
+			if not npc.accept_route({"ok": true, "start": found.start, "goal": found.stand, "path": found.path, "epoch": found.epoch, "revision": found.revision}):
 				_retry(npc, "Route blocked.")
 				return
 		_phase = "approaching"
