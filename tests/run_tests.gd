@@ -6,6 +6,7 @@ extends SceneTree
 ## Exit code is 0 when every check passes.
 
 const SUITES := [
+	preload("res://tests/test_navigation_phase1.gd"),
 	preload("res://tests/test_water.gd"),
 	preload("res://tests/test_water_phase2.gd"),
 	preload("res://tests/test_water_phase3.gd"),

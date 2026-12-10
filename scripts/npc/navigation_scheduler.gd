@@ -7,6 +7,9 @@ var _last_frame := -1
 var expanded_last := 0
 var usec_last := 0
 var expanded_total := 0
+var astar_nodes_total := 0
+var first_service_usec_max := 0
+var completed := 0
 var peak_pending := 0
 var cancelled := 0
 var invalidated := 0
@@ -15,7 +18,7 @@ func submit(search: RefCounted, owner: Object, extended := 0) -> bool:
 	if _queue.size() >= NavigationPolicy.MAX_REQUESTS:
 		search.cancel("queue_full")
 		return false
-	_queue.append({"search": search, "owner": weakref(owner), "extended": extended})
+	_queue.append({"search": search, "owner": weakref(owner), "extended": extended, "queued_usec": Time.get_ticks_usec(), "serviced": false})
 	peak_pending = maxi(peak_pending, _queue.size())
 	return true
 
@@ -55,13 +58,21 @@ func advance_frame(frame: int, paused := false, allowance := NavigationPolicy.FR
 			search.cancel()
 			cancelled += 1
 			continue
+		if not entry.serviced:
+			first_service_usec_max = maxi(first_service_usec_max, Time.get_ticks_usec() - int(entry.queued_usec))
+			entry.serviced = true
+		var nodes_before: int = search.expanded if search is NavigationSearch else search.expanded_nodes
 		expanded_last += search.advance(mini(NavigationPolicy.QUANTUM, allowance - expanded_last))
+		var nodes_after: int = search.expanded if search is NavigationSearch else search.expanded_nodes
+		astar_nodes_total += maxi(0, nodes_after - nodes_before)
 		if search.status == "budget_exhausted" and int(entry.extended) > search.max_nodes:
 			search.call("extend_allowance", entry.extended)
 		if search.status == "searching":
 			_queue.append(entry)
-		elif search.status == "invalidated":
-			invalidated += 1
+		else:
+			completed += 1
+			if search.status == "invalidated":
+				invalidated += 1
 		if ceiling_usec > 0 and Time.get_ticks_usec() - started >= ceiling_usec:
 			break
 	usec_last = Time.get_ticks_usec() - started
@@ -70,5 +81,8 @@ func advance_frame(frame: int, paused := false, allowance := NavigationPolicy.FR
 func diagnostics() -> Dictionary:
 	return {"pending": _queue.size(), "peak_pending": peak_pending,
 		"expanded_last": expanded_last, "expanded_total": expanded_total,
+		"work_units_last": expanded_last, "work_units_total": expanded_total,
+		"astar_nodes_total": astar_nodes_total, "completed": completed,
+		"first_service_usec_max": first_service_usec_max,
 		"usec_last": usec_last, "cancelled": cancelled, "invalidated": invalidated,
 		"frame_allowance": NavigationPolicy.FRAME_EXPANSIONS}

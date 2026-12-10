@@ -34,7 +34,7 @@ const ALLOWED_COMMANDS := [
 	"farm_info", "farm_stats", "crop_list", "sim_speed", "time_advance",
 	"pos", "chunks", "seed", "biome_map", "boats", "water_info", "water_stats",
 	"water_cell", "edit_stats", "profile", "fps", "sleep", "speech", "say",
-	"npc_list", "npcs", "npc_info", "npc_status", "npc_actions", "npc_action",
+	"nav_stats", "npc_list", "npcs", "npc_info", "npc_status", "npc_actions", "npc_action",
 	"npc_cancel", "npc_control", "npc_controller", "npc_llm_info", "npc_llm_stats",
 	"npc_llm_pause", "npc_llm_resume", "spectate", "spectate_orbit", "screenshot",
 	"time", "fly", "coords", "tp", "unstuck", "spawn",

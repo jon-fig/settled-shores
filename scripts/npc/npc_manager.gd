@@ -445,7 +445,7 @@ func info_report(npc_id: String) -> String:
 		JSON.stringify(villager.tasks.last_need_result),
 		JSON.stringify(villager.survival.needs), JSON.stringify(villager.survival.inventory.stacks()),
 		JSON.stringify(info.rest),
-	] + search
+	] + "\nNavigation: " + JSON.stringify(info.navigation) + search
 
 ## Compact one-line summary of the most recent resource search, appended to
 ## npc_info. The full diagnostics (area completion, truncation flags, rejection)
@@ -454,6 +454,8 @@ func search_diagnostics(villager: Villager) -> String:
 	if villager == null or villager.tasks == null:
 		return ""
 	var last: Dictionary = villager.tasks.last_result
+	if villager.tasks._search != null:
+		return "\nActive search: " + JSON.stringify(villager.tasks._search.diagnostics())
 	var diagnostics: Dictionary = last.get("diagnostics", {})
 	if diagnostics.is_empty() or not diagnostics.has("code"):
 		return ""
