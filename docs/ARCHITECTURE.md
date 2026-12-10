@@ -45,6 +45,14 @@ Low uses the existing unshaded terrain tint and baked villager colors. Medium an
 
 Pause → Settings applies the preset and directional shadow override through `Main`. `GameSettings` stores both in `user://settings.cfg`, defaults to Medium with shadows on, and accepts older files that have neither key. Low always disables dynamic shadows and retains the toggle preference for when the player returns to Medium or High. The console's `visuals` command switches the sky background and disk independently of scene lighting.
 
+## Navigation scheduling
+
+Live NPC navigation shares a world-owned, resumable A* and discovery scheduler.
+It advances once per rendered frame, independently of accelerated simulation,
+and reads authoritative voxels. See [navigation](NAVIGATION.md) for adaptive
+budgets, cancellation, invalidation, route reuse and failure semantics.
+Transient navigation state is rebuilt after load and is never saved.
+
 ## Simulation and transactions
 
 `SimulationClock` advances on every gameplay physics tick unless an explicit developer simulation pause is active. Opening an ordinary in-world interface or the Escape menu only locks player input; it does not pause the SceneTree or world. `sim_pause`, `sim_resume` and `sim_status` control the separate simulation state, independently of `sim_speed`; skipped paused ticks accumulate no delta. The default day lasts 1,200 real seconds. `SurvivalState` tracks satiety, hydration and energy. Baseline simulated hourly drain is 1.6, 2.4 and 1.8 points respectively; movement and work add energy cost. Food and water use inventory transactions. Grounded rest recovers 6 energy per simulated hour. Bed sleep recovers 12 per simulated hour, so substantial recovery takes several in-game hours; changing `day_seconds` changes real sleep time consistently and explicitly paused ticks grant no recovery. The player wakes automatically at full energy or manually. Villagers use the same rates and add routine-aware waking. `Main` advances every actor's needs once from the elapsed clock minutes, so there is no second real-time sleep timer. The HUD reads live state and refreshes slow values periodically. Developer flight and FPS/coordinate displays are temporary session state, not save data.

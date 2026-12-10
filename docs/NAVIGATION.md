@@ -1,0 +1,128 @@
+# NPC navigation
+
+Navigation reads authoritative voxel data, including water and structure
+footprints. Rendering and collision residency never define the movement graph.
+`VoxelNavigation.neighbours()` remains the shared graph for A*, resource floods,
+and route validation.
+
+## Search core
+
+`VoxelNavigation.start_search(world, start, goal, nodes)` returns a
+`NavigationSearch`. `advance(expansions)` preserves the binary heap, scores,
+parents, closed cells and walkability cache between calls. Status is `searching`,
+`found`, `unreachable`, `budget_exhausted`, `invalid`, `invalidated` or `cancelled`.
+A budget-exhausted context can resume with `extend_allowance(nodes)`. The boundary
+node's neighbours are expanded before suspension, so continuation does not lose
+that frontier or repeat completed expansions. Heap ordering, weighted water
+costs, Manhattan heuristic, snapping and cardinal movement rules are preserved.
+
+`find_path()` is the synchronous compatibility wrapper over this same core.
+Production NPC routes use queued searches. Remaining synchronous callers are
+`WorldDiagnostics`, detached/data-only villager fixtures, and the explicit
+`WanderController.has_safe_return()` diagnostic helper. Live wandering queues
+its reverse-route check. Snapping and validating a returned route after a world
+revision change remain synchronous, bounded operations. An unchanged revision
+and matching actor start let a validated result be reused directly.
+
+## Shared scheduler
+
+Each world owns one `NavigationScheduler`, advanced from `VoxelWorld._process`.
+The process-frame identifier prevents duplicate advancement; extra physics ticks
+and simulation speeds 1/2/4/8/16 do not grant additional work. Explicit simulation
+pause suspends it without accumulating debt. NPC task submission and polling
+remain in simulation ticks.
+
+`NavigationPolicy` defines a 16-unit aggregate frame allowance, one-unit round
+robin quantum, 2,500 microsecond supplemental ceiling, and 32 admitted requests.
+One A* unit expands at most one node. Resource discovery also participates: a
+unit scans one bounded-height column or expands one flood cell. The ceiling is
+checked between units, so it is a tuning target, not a hard frame-time guarantee.
+Diagnostics report work units separately from resource-specific A* expansions.
+
+All requests receive equal service, including urgent needs and routine work.
+There is no priority weighting in this phase; round robin prevents starvation.
+Owners are weakly referenced. Cancellation removes queued work; actor teardown,
+world clear, load and menu teardown cancel transient requests. Completed A*
+frontiers and caches are released. Queues and frontiers are never serialized.
+
+`move_to_cell()` in a live scene acknowledges an accepted request, which may
+still be pending. `navigation_pending()` distinguishes waiting from walking;
+`is_walking()` includes pending travel so executors do not finish prematurely.
+The actor publishes route failure through its existing blocked state/signal.
+Task active-time deadlines exclude bounded navigation waits, so accelerated
+simulation cannot exhaust a task's deadline merely by polling the same queue.
+Needs and the world clock continue advancing normally.
+
+## Adaptive resource discovery
+
+Default allowances are 512 A* nodes, eight total candidate probes, 900 flood
+cells and radius 32. A truncated probe resumes up to 1,024 nodes. An unfinished
+flood can continue to 1,800 cells when absence has not already been established.
+The flood retains its frontier up to that final ceiling from the beginning.
+There are at most 8,192 A* expansions, 1,800 visited flood cells and 4,225 surface
+columns in a default search. Search-local candidate/column sets are bounded by
+those limits and the world's fixed height. No persistent location memory exists.
+
+The original outward spiral and deterministic interaction ordering are retained.
+Equivalent stand destinations are deduplicated. Each resource gets one approach
+probe; alternative untested stands remain explicitly unresolved in diagnostics.
+A failed first approach does not establish that all other approaches are
+unreachable. This conservative policy retains the original matrix's successful
+candidate selection without adding a costly global sort.
+
+A bounded presence scan down each surface column proves actual absence,
+including for stone, without treating a truncated flood as exhaustive. It does
+not expose buried resources as harvestable. The surface discovery and flood
+still require existing eligibility, reach and interaction rules. Buckets require
+full sources; drinking and flask refilling accept eligible flowing water.
+
+Budget overrides remain available through the third `ResourceSearch` constructor
+argument. Explicit `probe_nodes` or `limit` disables automatic extension for that
+budget unless `extended_nodes` or `extended_flood` is also supplied. Radius and
+candidate overrides support the investigation harness. Live tasks attach the
+search with `schedule_with(world.navigation, actor)`; direct diagnostic `step()`
+calls advance up to 128 work units and are not the live frame scheduling path.
+
+Successful probes return their route. Successful floods reconstruct a route
+from flood parents. The executor reuses it only with a compatible actor position
+and world revision, validating all edges again if the revision changed.
+
+## Failure and invalidation
+
+`RESOURCE_NOT_FOUND` requires proven absence in the defined discovery scope.
+`NO_VALID_INTERACTION_POSITION` and `RESOURCE_UNREACHABLE` require complete
+relevant discovery and route/stand exploration. Unfinished flood exploration,
+unattempted alternatives or truncated probes yield `SEARCH_BUDGET_EXHAUSTED`.
+Cancellation and world invalidation have separate codes.
+
+Diagnostics preserve existing fields and add stage, expanded nodes, independent
+surface/flood completion, unresolved/unreachable paths, unattempted stands and
+elapsed search time. Elapsed time includes scheduling delay and is not CPU cost.
+`nav_stats` shows queue size, peak queue size, recent work and CPU time, and
+cancellation/invalidation counts. `npc_info ID` includes current search details.
+
+A* subscribes to authoritative block changes intersecting its explored/start/goal
+bounds, including neighbour, headroom and drop margins. Resource searches watch
+scanned columns and explored flood bounds. Unrelated distant edits leave searches
+intact. This intentionally conservative invalidation may discard useful progress
+when nearby water or terrain changes; it never continues with stale walkability.
+World epochs invalidate detached searches across clear/load. Active movement
+retains the existing route invalidation and bounded replanning/watchdog rules.
+
+## Integration and verification
+
+Beds retain their 24-block discovery radius and 16 approach-probe ceiling, with
+512→1,024-node queued approaches. A chosen bed is reserved immediately (so
+racing requesters keep the original first-come semantics) and released if its
+queued route fails.
+Farming uses an explicit 512→1,024-node approach policy. Home, settlement,
+furnace, campfire, ordinary movement and replanning retain the 1,500-node limit.
+Alternative bed, farm and station approaches survive asynchronous rejection.
+Deterministic and mock LLM controllers continue using the same task executor.
+
+Run `godot --headless --path . --script res://tests/run_navigation_phase1.gd`
+for focused navigation, survival, farming and water checks. The full suite also
+runs live movement, bed, farm, water, structure, save/load and mock LLM checks.
+Investigation and matched benchmark harnesses/data remain local under
+`agents/search_investigation/`; Phase 1 measurements and reproduction commands
+are recorded in the ignored root `report.md`.

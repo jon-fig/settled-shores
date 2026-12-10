@@ -56,6 +56,11 @@ gameplay effects, and the two music tracks are supplied compositions. See the
 
 ## Run and verify
 
+Focused navigation/adaptive-search checks:
+`godot --headless --path . --script res://tests/run_navigation_phase1.gd`.
+See [navigation](NAVIGATION.md) for scheduler diagnostics and budget overrides.
+
+
 The focused Round 3 fire-state checks can be run independently with
 `godot --headless --path . --script res://tests/run_fire_round3_tests.gd`.
 Windowed Compatibility captures should use an ignored diagnostic directory;
