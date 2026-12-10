@@ -11,6 +11,19 @@ const SURFACE_COLUMNS_PER_TICK := 64
 const MAX_PATH_PROBES := 8
 const PROBE_NODES := 256
 
+## Per-search budget overrides used by the navigation diagnostics and
+## benchmarks. Production callers pass no overrides, so the defaults above stay
+## authoritative; an experiment can construct a search with explicit budgets
+## without editing constants.
+var probe_nodes := PROBE_NODES
+var max_path_probes := MAX_PATH_PROBES
+var limit := LIMIT
+var surface_radius := SURFACE_RADIUS
+var _surface_columns := SURFACE_COLUMNS
+
+## Total A* nodes expanded by this search's path probes, for diagnostics.
+var expanded_nodes := 0
+
 var _queue: Array[Vector3i] = []
 var _visited := {}
 var _walkable := {}
@@ -37,7 +50,7 @@ var _surface_complete := false
 # the standing-cell flood spends its budget exploring unrelated terrain.
 func _surface_step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionary:
 	for i in range(SURFACE_COLUMNS_PER_TICK):
-		if _columns >= SURFACE_COLUMNS or _probes >= MAX_PATH_PROBES:
+		if _columns >= _surface_columns or _probes >= max_path_probes:
 			break
 		var x := _origin.x + _column.x
 		var z := _origin.z + _column.y
@@ -70,8 +83,9 @@ func _surface_step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionar
 						if world.is_walkable(stand) and HarvestAction.can_reach(world, VoxelNavigation.center_of(stand) + Vector3.UP * 1.35, cell):
 							valid_stands += 1
 							_probes += 1
-							var route := VoxelNavigation.find_path(world, _origin, stand, PROBE_NODES)
-							_probe_truncated = _probe_truncated or (not route.ok and route.nodes >= PROBE_NODES)
+							var route := VoxelNavigation.find_path(world, _origin, stand, probe_nodes)
+							expanded_nodes += int(route.nodes)
+							_probe_truncated = _probe_truncated or (not route.ok and route.nodes >= probe_nodes)
 							if route.ok:
 								return {"status": "found", "cell": cell, "stand": stand}
 							last_rejection = "Resource interaction position is unreachable."
@@ -81,22 +95,27 @@ func _surface_step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionar
 				break
 	return {}
 
-func _init(start: Vector3i, full_source_only := false) -> void:
+func _init(start: Vector3i, full_source_only := false, budgets: Dictionary = {}) -> void:
 	_full_source_only = full_source_only
+	probe_nodes = int(budgets.get("probe_nodes", PROBE_NODES))
+	max_path_probes = int(budgets.get("max_path_probes", MAX_PATH_PROBES))
+	limit = int(budgets.get("limit", LIMIT))
+	surface_radius = int(budgets.get("surface_radius", SURFACE_RADIUS))
+	_surface_columns = (2 * surface_radius + 1) ** 2
 	_origin = start
 	_queue.append(start)
 	_visited[start] = true
 
 func step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionary:
-	if _next > 0 and _columns < SURFACE_COLUMNS and _probes < MAX_PATH_PROBES:
+	if _next > 0 and _columns < _surface_columns and _probes < max_path_probes:
 		var surface := _surface_step(world, block, skip)
 		if not surface.is_empty():
 			return surface
-	if _columns >= SURFACE_COLUMNS:
+	if _columns >= _surface_columns:
 		_surface_complete = true
 	for _i in range(CELLS_PER_TICK):
-		if _next >= _queue.size() or _next >= LIMIT:
-			if _columns < SURFACE_COLUMNS and _probes < MAX_PATH_PROBES:
+		if _next >= _queue.size() or _next >= limit:
+			if _columns < _surface_columns and _probes < max_path_probes:
 				return {"status": "searching"}
 			# A completed area scan with no candidate is a conclusive "not here",
 			# even when the walkable flood hit its cell limit: the flood only
@@ -106,7 +125,7 @@ func step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionary:
 			var exhausted := false
 			if candidates == 0 and _surface_complete:
 				code = "RESOURCE_NOT_FOUND"
-			elif _probe_truncated or _probes >= MAX_PATH_PROBES or _truncated:
+			elif _probe_truncated or _probes >= max_path_probes or _truncated:
 				code = "SEARCH_BUDGET_EXHAUSTED"
 				exhausted = true
 			elif candidates > 0:
@@ -127,6 +146,7 @@ func step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionary:
 				"area_complete": _surface_complete,
 				"walk_truncated": _truncated,
 				"path_truncated": _probe_truncated,
+				"expanded_nodes": expanded_nodes,
 				"last_rejection": last_rejection,
 			}
 		var stand := _queue[_next]
@@ -143,9 +163,9 @@ func step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionary:
 						return {"status": "found", "cell": target, "stand": stand}
 		for neighbour: Dictionary in VoxelNavigation.neighbours(world, stand, VoxelNavigation.MAX_DROP, _walkable):
 			var cell: Vector3i = neighbour.cell
-			if _queue.size() >= LIMIT and not _visited.has(cell):
+			if _queue.size() >= limit and not _visited.has(cell):
 				_truncated = true
-			if _queue.size() < LIMIT and not _visited.has(cell):
+			if _queue.size() < limit and not _visited.has(cell):
 				_queue.append(cell)
 				_visited[cell] = true
 	return {"status": "searching"}
@@ -159,8 +179,13 @@ func diagnostics() -> Dictionary:
 		"candidates": candidates, "valid_stands": valid_stands,
 		"resource_probes": resource_probes, "path_probes": _probes,
 		"cells": _next, "columns": _columns,
-		"budget_exhausted": _probe_truncated or _probes >= MAX_PATH_PROBES or (_truncated and not _surface_complete),
+		"budget_exhausted": _probe_truncated or _probes >= max_path_probes or (_truncated and not _surface_complete),
 		"area_complete": _surface_complete,
+		"expanded_nodes": expanded_nodes,
+		"surface_radius": surface_radius,
+		"probe_budget": probe_nodes,
+		"probe_limit": max_path_probes,
+		"flood_limit": limit,
 		"last_rejection": last_rejection,
 	}
 
