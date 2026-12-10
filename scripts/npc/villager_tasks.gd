@@ -54,7 +54,11 @@ func visual_activity() -> String:
 	if farming.working:
 		return current.request.action
 	if _work.active and _phase == "working":
+		if current.request.action == "fill_bucket":
+			return "water"
 		return current.request.get("resource", "food")
+	if current.request.action in ["eat", "drink"]:
+		return current.request.action
 	if current.request.action == "rest" and rest.phase == "grounded":
 		return "rest"
 	return ""
