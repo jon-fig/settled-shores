@@ -74,6 +74,8 @@ static func category_for_block(block: int) -> String:
 			return "wood"
 	if rule.has("bonus_item") and String(rule.bonus_item) != "":
 		return "material"
+	if item != "":
+		return "material"
 	return ""
 
 ## Category for a gather request resource id ("wood", "food", ...).
@@ -134,7 +136,9 @@ static func observation_category(block: int) -> String:
 		"stick":
 			return "sticks"
 	if rule.has("bonus_item") and String(rule.bonus_item) != "":
-		return "wood"
+		return "materials"
+	if item != "":
+		return "materials"
 	return ""
 
 static func label(category: String) -> String:

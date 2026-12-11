@@ -122,3 +122,8 @@ func run(tf: TestFramework) -> void:
 	tf.equal(ResourceKinds.observation_category(Blocks.WILD_CARROT), "wild_carrot", "wild carrots are observable")
 	tf.equal(ResourceKinds.observation_category(Blocks.NATURAL_TRUNK), "wood", "natural trunks are observable as wood")
 	tf.equal(ResourceKinds.observation_category(Blocks.COBBLESTONE), "cobblestone", "cobblestone is observable")
+	for block: int in Items.HARVEST:
+		var rule: Dictionary = Items.HARVEST[block]
+		if String(rule.get("item", "")) != "":
+			tf.check(ResourceKinds.category_for_block(block) != "", "item-yielding block %d has a memory category" % block)
+			tf.check(ResourceKinds.observation_category(block) != "", "item-yielding block %d is observable" % block)

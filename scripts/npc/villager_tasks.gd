@@ -63,6 +63,25 @@ var _memory_last := Vector3i.ZERO
 var _target_stand := Vector3i.ZERO
 var _task_origin := Vector3i.ZERO
 var _task_resource := ""
+## Lightweight counters consumed by benchmark-only instrumentation. These do
+## not alter task selection or execution and remain bounded scalar values.
+var memory_metrics := {
+	"eligible_requests": 0,
+	"personal_attempts": 0,
+	"settlement_attempts": 0,
+	"candidates_evaluated": 0,
+	"candidates_rejected": 0,
+	"stale_rejected": 0,
+	"inaccessible": 0,
+	"remembered_routes": 0,
+	"remembered_route_resolutions": 0,
+	"remembered_interactions": 0,
+	"ordinary_fallbacks": 0,
+	"discovery_avoided": 0,
+}
+
+func phase3_metrics() -> Dictionary:
+	return memory_metrics.duplicate(true)
 
 func work_position() -> Vector3:
 	return Vector3(farming.soil + Vector3i.UP if farming.working else _target) + Vector3.ONE * 0.5
@@ -349,6 +368,9 @@ func _remember_interaction_success(npc: Villager, block: int) -> void:
 		return
 	var now := npc.world.clock.total_minutes
 	npc.memory.mark_success(_target, _target_stand, block, now)
+	if _memory_active:
+		memory_metrics.remembered_interactions += 1
+		memory_metrics.discovery_avoided += 1
 	var settlement_id: String = npc.world.settlement_knowledge.directory_id(npc.npc_id, npc.world.settlements)
 	if settlement_id != "":
 		npc.world.settlement_knowledge.mark_success(settlement_id, _target, _target_stand, block, now)
@@ -858,12 +880,19 @@ func _try_memory_candidate(npc: Villager, block: int) -> bool:
 		var entry: Dictionary = _memory_candidates[_memory_index]
 		_memory_index += 1
 		_memory_attempted += 1
+		memory_metrics.candidates_evaluated += 1
+		if String(entry.get("provenance", "personal")) == "settlement":
+			memory_metrics.settlement_attempts += 1
+		else:
+			memory_metrics.personal_attempts += 1
 		var cell := ResourceMemory.cell_of(entry)
 		var live := npc.world.get_block(cell)
 		if not ResourceKinds.matches_block(category, live, full_source) or npc.world.placed_resources.has(cell):
 			# The world has changed since the entry was recorded. Retain the
 			# location for possible regrowth but stop treating it as a target.
 			npc.memory.mark_unavailable(cell, now)
+			memory_metrics.candidates_rejected += 1
+			memory_metrics.stale_rejected += 1
 			var gone_id: String = npc.world.settlement_knowledge.directory_id(npc.npc_id, npc.world.settlements)
 			if gone_id != "":
 				npc.world.settlement_knowledge.mark_unavailable(gone_id, cell, now)
@@ -871,15 +900,20 @@ func _try_memory_candidate(npc: Villager, block: int) -> bool:
 		var stand := _remembered_stand(npc, cell, block, entry)
 		if stand == Vector3i.ZERO:
 			npc.memory.mark_failure(cell, now)
+			memory_metrics.candidates_rejected += 1
+			memory_metrics.inaccessible += 1
 			continue
 		if not npc.move_to_cell(stand, VoxelNavigation.DEFAULT_MAX_NODES, _search_priority(npc)):
 			npc.memory.mark_failure(cell, now)
+			memory_metrics.candidates_rejected += 1
+			memory_metrics.inaccessible += 1
 			continue
 		_target = cell
 		_target_stand = stand
 		_memory_active = true
 		_memory_last = cell
 		npc.memory.hits += 1
+		memory_metrics.remembered_routes += 1
 		_diagnostics = {
 			"memory_assisted": true,
 			"memory_source": String(entry.get("provenance", "personal")),
@@ -928,6 +962,8 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 		block = Blocks.LOOSE_STONE
 	var eye := npc.get_world_position() + Vector3.UP * 1.35
 	if _phase == "":
+		if _search == null and not _memory_active:
+			memory_metrics.eligible_requests += 1
 		if block != Blocks.SPRING:
 			var rule: Dictionary = Items.HARVEST[block]
 			var tool := bag.best_tool(rule.get("tool", ""))
@@ -944,6 +980,8 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 			if _try_memory_candidate(npc, block):
 				memory_target_set = true
 		if not memory_target_set:
+			if _memory_exhausted and _search == null:
+				memory_metrics.ordinary_fallbacks += 1
 			if _search == null:
 				_search = ResourceSearch.new(npc.get_cell(), current.request.action == "fill_bucket")
 			elif not _search.matches_origin(npc.get_cell()):
@@ -1004,6 +1042,8 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 				return
 			_retry(npc, "Target is out of reach.")
 			return
+		if _memory_active:
+			memory_metrics.remembered_route_resolutions += 1
 		if block == Blocks.SPRING:
 			if current.request.action == "fill_bucket":
 				var fill_error := WaterActions.fill_bucket(npc.world, bag, eye, _target)
