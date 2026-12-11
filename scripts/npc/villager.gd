@@ -393,8 +393,7 @@ func simulate_step(delta: float) -> void:
 		_maybe_return_home()
 		tasks.tick(self, delta)
 		_maybe_return_home()
-		if tasks.current.is_empty() and controller != null:
-			controller.update(self, delta)
+		_update_idle_controller(delta)
 
 	# Buoyancy replaces gravity while in water. The target keeps the feet on the
 	# local surface, so a villager cannot sink or be launched out of a lake.
@@ -450,6 +449,7 @@ func simulate_step(delta: float) -> void:
 ## Urgent critical needs take priority and cancel the walk.
 func _maybe_return_home() -> void:
 	if world == null or state == STATE_INTERACTING:
+		_home_returning = false
 		return
 	if not tasks.current.is_empty():
 		_home_returning = false
@@ -464,20 +464,22 @@ func _maybe_return_home() -> void:
 	if home.is_empty():
 		_home_returning = false
 		return
+	var routine := DailyRoutine.phase(world.clock, npc_id)
+	var wants_return: bool = minf(survival.needs.satiety, minf(survival.needs.hydration, survival.needs.energy)) > SurvivalState.CRITICAL_RESERVE \
+		and (survival.needs.energy < SurvivalBalance.HOME_RETURN_ENERGY or routine in SurvivalBalance.HOME_RETURN_ROUTINE_PHASES)
+	if not wants_return:
+		_home_returning = false
+		return
 	var target := SettlementRegistry.home_target_cell(world, home, npc_id)
 	if target == Vector3i.ZERO:
-		return
-	if get_cell() == target:
 		_home_returning = false
+		return
+	if get_cell().distance_to(target) <= SettlementRegistry.HOME_ARRIVAL_DISTANCE:
+		_home_returning = true
 		return
 	if _home_returning:
 		return
 	if _home_retry_cooldown > 0.0:
-		return
-	var routine := DailyRoutine.phase(world.clock, npc_id)
-	if minf(survival.needs.satiety, minf(survival.needs.hydration, survival.needs.energy)) <= SurvivalState.CRITICAL_RESERVE:
-		return
-	if not (survival.needs.energy < SurvivalBalance.HOME_RETURN_ENERGY or routine in SurvivalBalance.HOME_RETURN_ROUTINE_PHASES):
 		return
 	var result := tasks.submit(self, {"action": "return_home"})
 	if String(result.get("status", "")) == "pending":
@@ -485,6 +487,17 @@ func _maybe_return_home() -> void:
 		_home_failure_seen = false
 	else:
 		_home_retry_cooldown = 30.0
+
+## A completed home arrival must not be undone by the local controller in the
+## same frame. Keep the resident at home for the active return routine; need
+## tasks still run first, and controller work resumes when the routine ends.
+func _update_idle_controller(delta: float) -> void:
+	if tasks.current.is_empty() and controller != null:
+		# Village work and survival recovery remain available at home. The
+		# village controller suppresses its wandering fallback while held.
+		if _home_returning and not controller is VillageController:
+			return
+		controller.update(self, delta)
 
 func _tick_walk(delta: float) -> void:
 	if _navigation_request != null:

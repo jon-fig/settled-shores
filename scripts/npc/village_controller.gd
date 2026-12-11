@@ -3,6 +3,8 @@ extends WanderController
 ## A small local work routine. Once stocked, villagers return to wandering.
 ## Each failed job gets a break before the next resource search.
 
+const HUNGRY_FARM_ACTIONS := ["harvest", "water", "fill_bucket"]
+
 var _work_in := 4.0
 var _last_failed_plot := BedSites.NONE
 
@@ -26,10 +28,11 @@ func update(npc: Node, delta: float) -> void:
 			if last.get("status") == "failed" and last.has("soil"):
 				_last_failed_plot = VillagerFarming.soil_of(last)
 			request = VillagerFarming.next_job(villager, _last_failed_plot)
-			# A hungry villager must still be able to harvest mature crops,
-			# since harvesting is what produces food. Non-harvest field work
-			# (tilling, planting, watering) waits until the villager is fed.
-			if not request.is_empty() and request.get("action", "") != "harvest" and villager.survival.meal_slot() == -1:
+			# Hungry gardeners can harvest or maintain an existing crop.
+			# Watering and filling a bucket do not consume food, and letting a
+			# thirsty crop stall can prevent the next harvest that feeds them.
+			if not request.is_empty() and not HUNGRY_FARM_ACTIONS.has(String(request.get("action", ""))) \
+				and villager.survival.meal_slot() == -1:
 				request = {}
 			if not request.is_empty():
 				var result := villager.request_task(request)
@@ -59,6 +62,8 @@ func update(npc: Node, delta: float) -> void:
 		candidates.append({"action": "gather", "resource": "stone"})
 		if _try_candidates(villager, candidates):
 			return
+	if villager._home_returning:
+		return
 	super.update(npc, delta)
 
 ## Submits the first candidate that is not in a local failure cooldown. A

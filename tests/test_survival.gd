@@ -1,5 +1,11 @@
 extends RefCounted
 
+class ControllerProbe extends NpcController:
+	var updates := 0
+
+	func update(_npc: Node, _delta: float) -> void:
+		updates += 1
+
 func run(tf: TestFramework) -> void:
 	_character_family(tf)
 	_inventory(tf)
@@ -12,6 +18,8 @@ func run(tf: TestFramework) -> void:
 	_resource_search(tf)
 	_tasks(tf)
 	_village_routine(tf)
+	_hungry_farm_maintenance(tf)
+	_home_return_routine(tf)
 	_player_progression(tf)
 	_saves(tf)
 
@@ -498,6 +506,79 @@ func _village_routine(tf: TestFramework) -> void:
 			break
 	tf.equal(bag.count("stone_pickaxe"), 1, "village routine independently crafts a pickaxe")
 	tf.equal(bag.count("stone"), 1, "village routine then mines ordinary stone")
+	npc.free()
+	world.free()
+
+func _home_return_routine(tf: TestFramework) -> void:
+	tf.begin_suite("Home return does not restart local wandering at night")
+	var world := _small_world()
+	var hearth := Vector3i(8, 11, 8)
+	tf.check(world.place_settlement_hearth(hearth), "fixture settlement hearth is placed")
+	var settlement := world.settlement_at_cell(hearth)
+	var npc := Villager.new()
+	var home_target := SettlementRegistry.home_target_cell(world, settlement, "home_probe")
+	npc.position = Vector3(home_target + Vector3i(1, 0, 0))
+	world.add_child(npc)
+	npc.setup(world, "home_probe", "Home Probe", {}, 7, npc.get_cell())
+	world.assign_villager_home(npc.npc_id, String(settlement.get("id", "")))
+	var probe := ControllerProbe.new()
+	npc.set_controller(probe)
+	world.clock.set_time(0, 0)
+	npc._maybe_return_home()
+	tf.equal(npc._home_returning, true, "night routine remains active after arrival at home")
+	npc._update_idle_controller(1.0)
+	tf.equal(probe.updates, 0, "controller cannot send a villager away during its home routine")
+	var village := VillageController.new()
+	village.setup(7, npc.get_cell())
+	village._work_in = 0.0
+	npc.set_controller(village)
+	var held_cell := npc.get_cell()
+	npc._update_idle_controller(1.0)
+	tf.equal(npc.get_cell(), held_cell, "home-bound village controller does not wander away")
+	if not npc.tasks.current.is_empty():
+		npc.tasks.cancel(npc)
+	npc.set_controller(probe)
+	var destination := npc.get_cell() + Vector3i(3, 0, 0)
+	var explicit := npc.request_task({"action":"move", "destination":[destination.x, destination.y, destination.z]})
+	tf.equal(explicit.get("status", ""), "pending", "home routine does not reject an explicit movement request")
+	tf.equal(npc.tasks.cancel(npc).get("status", ""), "cancelled", "explicit movement still cancels through the task executor")
+	npc._maybe_return_home()
+	world.clock.set_time(12, 0)
+	npc._maybe_return_home()
+	tf.equal(npc._home_returning, false, "the morning routine releases the home hold")
+	npc._update_idle_controller(1.0)
+	tf.equal(probe.updates, 1, "local activity resumes when the home routine ends")
+	npc.free()
+	world.free()
+
+func _hungry_farm_maintenance(tf: TestFramework) -> void:
+	tf.begin_suite("Hungry gardeners can maintain existing crops")
+	var world := _small_world()
+	var soil := Vector3i(8, 11, 9)
+	world.set_block(soil, Blocks.FARMLAND)
+	world.set_block(soil + Vector3i.UP, Blocks.CARROT)
+	var plot: Agriculture.Plot = world.farm.plots[soil]
+	plot.growth = 120.0
+	plot.moisture = 100.0
+	var npc: Villager = preload("res://scenes/villager.tscn").instantiate()
+	npc.world = world
+	npc.npc_id = "vlg_1"
+	npc.home_cell = Vector3i(8, 12, 8)
+	npc.position = Vector3(8.5, 12.0, 8.5)
+	npc.survival.inventory.restore({"stacks":[],"equipped":""})
+	npc.survival.inventory.add("bucket_empty")
+	npc.survival.needs.satiety = 0.0
+	var controller := VillageController.new()
+	controller.setup(11, npc.home_cell)
+	controller.update(npc, 20.0)
+	tf.equal(npc.tasks.current.get("request", {}).get("action", ""), "fill_bucket",
+		"a hungry gardener can refill water for an existing dry crop")
+	npc.tasks.cancel(npc)
+	npc.survival.inventory.restore({"stacks":[],"equipped":""})
+	npc.survival.inventory.add("bucket_water")
+	controller.update(npc, 20.0)
+	tf.equal(npc.tasks.current.get("request", {}).get("action", ""), "water",
+		"a hungry gardener can water an existing crop")
 	npc.free()
 	world.free()
 

@@ -73,6 +73,9 @@ var memory_metrics := {
 	"candidates_evaluated": 0,
 	"candidates_rejected": 0,
 	"stale_rejected": 0,
+	"stale_removed": 0,
+	"stale_changed": 0,
+	"stale_placed": 0,
 	"inaccessible": 0,
 	"remembered_routes": 0,
 	"remembered_route_resolutions": 0,
@@ -606,7 +609,7 @@ func tick(npc: Villager, delta: float) -> void:
 				if home_goal == Vector3i.ZERO:
 					error = "No reachable home position is available."
 				elif _phase == "":
-					if npc.get_cell() == home_goal:
+					if npc.get_cell().distance_to(home_goal) <= SettlementRegistry.HOME_ARRIVAL_DISTANCE:
 						error = ""
 					elif not npc.move_to_cell(home_goal):
 						error = "Home position is unreachable."
@@ -615,7 +618,13 @@ func tick(npc: Villager, delta: float) -> void:
 						return
 				elif npc.is_walking():
 					return
-				elif npc.get_cell() != home_goal:
+				elif npc.get_cell().distance_to(home_goal) > SettlementRegistry.HOME_ARRIVAL_DISTANCE:
+					# A terrain edit can change the deterministic stand selected
+					# around the hearth while the villager is travelling. Replan to
+					# the current valid stand within the existing task timeout.
+					if npc.move_to_cell(home_goal):
+						_phase = "walking_home"
+						return
 					error = "Home position became unreachable."
 		"assign_home":
 			var assign_settlement := String(request.get("settlement", ""))
@@ -899,12 +908,20 @@ func _try_memory_candidate(npc: Villager, block: int) -> bool:
 			memory_metrics.personal_attempts += 1
 		var cell := ResourceMemory.cell_of(entry)
 		var live := npc.world.get_block(cell)
-		if not ResourceKinds.matches_block(category, live, full_source) or npc.world.placed_resources.has(cell):
+		var placed := npc.world.placed_resources.has(cell)
+		var matches := ResourceKinds.matches_block(category, live, full_source)
+		if not matches or placed:
 			# The world has changed since the entry was recorded. Retain the
 			# location for possible regrowth but stop treating it as a target.
 			npc.memory.mark_unavailable(cell, now)
 			memory_metrics.candidates_rejected += 1
 			memory_metrics.stale_rejected += 1
+			if placed:
+				memory_metrics.stale_placed += 1
+			elif live == Blocks.AIR:
+				memory_metrics.stale_removed += 1
+			else:
+				memory_metrics.stale_changed += 1
 			var gone_id: String = npc.world.settlement_knowledge.directory_id(npc.npc_id, npc.world.settlements)
 			if gone_id != "":
 				npc.world.settlement_knowledge.mark_unavailable(gone_id, cell, now)

@@ -10,6 +10,7 @@ signal settlement_created(settlement: Dictionary)
 signal settlement_removed(settlement_id: String)
 
 const DEFAULT_RADIUS := 24
+const HOME_ARRIVAL_DISTANCE := 2.0
 const MAX_NAME_LENGTH := 32
 const LIMIT := 64
 
