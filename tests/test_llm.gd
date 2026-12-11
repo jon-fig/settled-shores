@@ -210,7 +210,7 @@ func _observations(tf: TestFramework) -> void:
 	world.set_block(Vector3i(8, 11, 8), Blocks.WOOD)
 	world.set_block(Vector3i(8, 12, 8), Blocks.WOOD)
 	world.set_block(Vector3i(9, 11, 8), Blocks.BUSH)
-	world.set_block(Vector3i(10, 11, 8), Blocks.SPRING)
+	world.set_block(Vector3i(10, 11, 8), Blocks.FLOW_FIRST)
 	world.set_block(Vector3i(8, 5, 8), Blocks.STONE)
 	manager.social.speech_cooldown_seconds = 0.0
 	manager.speak("vlg_2", "The spring is east.", "vlg_1")

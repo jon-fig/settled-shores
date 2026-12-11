@@ -61,7 +61,14 @@ var controller: NpcController = null
 var model: VillagerModel = null
 var survival := SurvivalState.new()
 var tasks := VillagerTasks.new()
+## Bounded personal resource knowledge. Both the deterministic executor and the
+## LLM controller read this same memory through the task pipeline.
+var memory := ResourceMemory.new()
+## Local, transient failure cooldowns used for task selection and recovery.
+var failures := FailureMemory.new()
+var _navigation_request: NavigationSearch
 var _path_budget := VoxelNavigation.DEFAULT_MAX_NODES
+var _last_move_priority := NavigationPolicy.PRIORITY_WORK
 ## Private perception buffer. Events are copied in only when this actor can
 ## actually hear or observe them; despawning discards the buffer.
 var inbox := PerceptionInbox.new()
@@ -162,34 +169,65 @@ func cancel_task() -> Dictionary:
 
 ## Requests a walk to a (possibly snapped) walkable cell.
 ## Returns false when the destination is unreachable within the search bound.
-func move_to_cell(goal: Vector3i, max_nodes := VoxelNavigation.DEFAULT_MAX_NODES) -> bool:
+func move_to_cell(goal: Vector3i, max_nodes := VoxelNavigation.DEFAULT_MAX_NODES, priority := NavigationPolicy.PRIORITY_WORK) -> bool:
 	if world == null or state == STATE_INTERACTING:
 		return false
-	var started_us := Time.get_ticks_usec() if world.profiler.enabled else 0
-	var result := VoxelNavigation.find_path(world, get_cell(), goal, max_nodes)
-	if world.profiler.enabled:
-		world.profiler.record("pathfinding", Time.get_ticks_usec() - started_us)
+	stop_moving()
 	replan_count = 0
-	if not bool(result["ok"]):
-		last_failure = String(result["error"])
-		return false
-	destination = result["goal"]
 	_path_budget = max_nodes
-	path = result["path"]
+	_last_move_priority = priority
+	destination = goal
+	if not is_inside_tree() or not world.is_inside_tree():
+		return accept_route(VoxelNavigation.find_path(world, get_cell(), goal, max_nodes))
+	_navigation_request = VoxelNavigation.start_search(world, get_cell(), goal, max_nodes)
+	if _navigation_request.status != "searching":
+		var immediate := _navigation_request.result
+		_navigation_request = null
+		return accept_route(immediate)
+	var extended := NavigationPolicy.EXTENDED_NODES if max_nodes == NavigationPolicy.STANDARD_NODES else max_nodes
+	if not world.navigation.submit(_navigation_request, self, extended, priority):
+		_navigation_request = null
+		last_failure = "Navigation queue is full."
+		return false
+	_set_state(STATE_WANDERING)
+	return true
+
+## Accept a same-task route only from the actor's current cell and live graph.
+func accept_route(result: Dictionary) -> bool:
+	if not bool(result.get("ok", false)):
+		last_failure = String(result.get("error", "Route unavailable."))
+		return false
+	var start: Vector3i = result.start
+	var snapped := VoxelNavigation.snap_to_walkable(world, get_cell())
+	var unchanged: bool = result.get("epoch", -1) == world.navigation_epoch and result.get("revision", -1) == world.navigation_revision
+	if not snapped.ok or snapped.cell != start or (not unchanged and not VoxelNavigation.validate_path(world, start, result.path)):
+		last_failure = "Route was invalidated before movement."
+		return false
+	destination = result.goal
+	path.assign(result.path)
 	_path_index = 0
 	_path_valid = true
 	last_failure = ""
 	_stuck_strikes = 0
 	_stuck_time = 0.0
 	_stuck_waypoint = -1
-	if path.is_empty():
-		_set_state(STATE_IDLE)
-		destination = get_cell()
-		return true
-	_set_state(STATE_WANDERING)
+	_set_state(STATE_IDLE if path.is_empty() else STATE_WANDERING)
 	return true
 
+func _poll_navigation() -> void:
+	if _navigation_request == null or _navigation_request.status == "searching":
+		return
+	var result := _navigation_request.result
+	_navigation_request = null
+	if not accept_route(result):
+		_fail(last_failure)
+
 func stop_moving() -> void:
+	if controller != null and controller.has_method("cancel_navigation"):
+		controller.call("cancel_navigation")
+	if _navigation_request != null:
+		world.navigation.cancel(_navigation_request)
+		_navigation_request = null
 	path.clear()
 	_path_index = 0
 	_path_valid = true
@@ -206,8 +244,11 @@ func get_world_position() -> Vector3:
 func get_cell() -> Vector3i:
 	return VoxelNavigation.cell_of(get_world_position())
 
+func navigation_pending() -> bool:
+	return _navigation_request != null
+
 func is_walking() -> bool:
-	return state == STATE_WANDERING and not path.is_empty()
+	return _navigation_request != null or (state == STATE_WANDERING and not path.is_empty())
 
 func advance_needs(minutes: float) -> void:
 	var recovery := tasks.rest.recovery_rate(self)
@@ -343,6 +384,7 @@ func _physics_process(delta: float) -> void:
 	simulate_step(delta)
 
 func simulate_step(delta: float) -> void:
+	_poll_navigation()
 	_home_retry_cooldown = maxf(0.0, _home_retry_cooldown - delta)
 	var tick_started := Time.get_ticks_usec() if world.profiler.enabled else 0
 	if state != STATE_INTERACTING:
@@ -351,8 +393,7 @@ func simulate_step(delta: float) -> void:
 		_maybe_return_home()
 		tasks.tick(self, delta)
 		_maybe_return_home()
-		if tasks.current.is_empty() and controller != null:
-			controller.update(self, delta)
+		_update_idle_controller(delta)
 
 	# Buoyancy replaces gravity while in water. The target keeps the feet on the
 	# local surface, so a villager cannot sink or be launched out of a lake.
@@ -408,6 +449,7 @@ func simulate_step(delta: float) -> void:
 ## Urgent critical needs take priority and cancel the walk.
 func _maybe_return_home() -> void:
 	if world == null or state == STATE_INTERACTING:
+		_home_returning = false
 		return
 	if not tasks.current.is_empty():
 		_home_returning = false
@@ -422,20 +464,22 @@ func _maybe_return_home() -> void:
 	if home.is_empty():
 		_home_returning = false
 		return
+	var routine := DailyRoutine.phase(world.clock, npc_id)
+	var wants_return: bool = minf(survival.needs.satiety, minf(survival.needs.hydration, survival.needs.energy)) > SurvivalState.CRITICAL_RESERVE \
+		and (survival.needs.energy < SurvivalBalance.HOME_RETURN_ENERGY or routine in SurvivalBalance.HOME_RETURN_ROUTINE_PHASES)
+	if not wants_return:
+		_home_returning = false
+		return
 	var target := SettlementRegistry.home_target_cell(world, home, npc_id)
 	if target == Vector3i.ZERO:
-		return
-	if get_cell() == target:
 		_home_returning = false
+		return
+	if get_cell().distance_to(target) <= SettlementRegistry.HOME_ARRIVAL_DISTANCE:
+		_home_returning = true
 		return
 	if _home_returning:
 		return
 	if _home_retry_cooldown > 0.0:
-		return
-	var routine := DailyRoutine.phase(world.clock, npc_id)
-	if minf(survival.needs.satiety, minf(survival.needs.hydration, survival.needs.energy)) <= SurvivalState.CRITICAL_RESERVE:
-		return
-	if not (survival.needs.energy < SurvivalBalance.HOME_RETURN_ENERGY or routine in SurvivalBalance.HOME_RETURN_ROUTINE_PHASES):
 		return
 	var result := tasks.submit(self, {"action": "return_home"})
 	if String(result.get("status", "")) == "pending":
@@ -444,7 +488,22 @@ func _maybe_return_home() -> void:
 	else:
 		_home_retry_cooldown = 30.0
 
+## A completed home arrival must not be undone by the local controller in the
+## same frame. Keep the resident at home for the active return routine; need
+## tasks still run first, and controller work resumes when the routine ends.
+func _update_idle_controller(delta: float) -> void:
+	if tasks.current.is_empty() and controller != null:
+		# Village work and survival recovery remain available at home. The
+		# village controller suppresses its wandering fallback while held.
+		if _home_returning and not controller is VillageController:
+			return
+		controller.update(self, delta)
+
 func _tick_walk(delta: float) -> void:
+	if _navigation_request != null:
+		velocity.x = 0.0
+		velocity.z = 0.0
+		return
 	if not _path_valid:
 		_replan_cooldown -= delta
 		if _replan_cooldown > 0.0:
@@ -539,6 +598,8 @@ func _water_state() -> Dictionary:
 	return {"surface": -INF, "depth": 0}
 
 func _tick_stuck(delta: float) -> void:
+	if _navigation_request != null:
+		return
 	_stuck_time += delta
 	if _stuck_time < STUCK_INTERVAL:
 		return
@@ -570,20 +631,10 @@ func _replan_current() -> bool:
 		world.profiler.add_count("npc_replans", 1)
 	if replan_count > MAX_REPLANS_PER_GOAL:
 		return false
-	var started_us := Time.get_ticks_usec() if world.profiler.enabled else 0
-	var result := VoxelNavigation.find_path(world, get_cell(), destination, _path_budget)
-	if world.profiler.enabled:
-		world.profiler.record("pathfinding", Time.get_ticks_usec() - started_us)
-	if not bool(result["ok"]):
-		last_failure = String(result["error"])
-		return false
-	path = result["path"]
-	_path_index = 0
-	_path_valid = true
-	if path.is_empty():
-		_arrive()
-		return true
-	return true
+	var count := replan_count
+	var accepted := move_to_cell(destination, _path_budget, _last_move_priority)
+	replan_count = count
+	return accepted
 
 func _arrive() -> void:
 	path.clear()
@@ -663,6 +714,81 @@ func _update_sleep_pose(delta: float) -> void:
 # Diagnostics / persistence
 # ---------------------------------------------------------------------------
 
+## Merged personal and settlement candidates for one memory category. Personal
+## entries win ties; a substantially closer settlement discovery can still win.
+func resource_candidates(category: String, origin: Vector3i, max_distance := 48.0, limit := 6) -> Array[Dictionary]:
+	var merged: Dictionary = {}
+	var now_minutes := world.clock.total_minutes if world != null else -1.0
+	for entry: Dictionary in memory.candidates(category, origin, max_distance, limit, now_minutes):
+		entry["provenance"] = "personal"
+		merged[ResourceMemory.key_of(ResourceMemory.cell_of(entry))] = entry
+	if world != null:
+		var settlement_id: String = world.settlement_knowledge.directory_id(npc_id, world.settlements)
+		if settlement_id != "":
+			for entry: Dictionary in world.settlement_knowledge.entries_for(settlement_id, category, origin, max_distance, limit, now_minutes):
+				var key := ResourceMemory.key_of(ResourceMemory.cell_of(entry))
+				if merged.has(key):
+					continue
+				entry["provenance"] = "settlement"
+				entry["settlement_id"] = settlement_id
+				merged[key] = entry
+	var result: Array[Dictionary] = []
+	for entry: Dictionary in merged.values():
+		result.append(entry)
+	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var score_a := (200.0 if bool(a.get("available", false)) else -140.0) - float(a.get("distance", 0.0)) * 4.0 - float(a.get("failures", 0)) * 45.0
+		var score_b := (200.0 if bool(b.get("available", false)) else -140.0) - float(b.get("distance", 0.0)) * 4.0 - float(b.get("failures", 0)) * 45.0
+		if score_a != score_b:
+			return score_a > score_b
+		# Deterministic tie-break so equal scores follow a stable,
+		# discovery-like order (lower layer, then lower x).
+		var cell_a := ResourceMemory.cell_of(a)
+		var cell_b := ResourceMemory.cell_of(b)
+		if cell_a.z != cell_b.z:
+			return cell_a.z < cell_b.z
+		return cell_a.x < cell_b.x)
+	return result.slice(0, maxi(0, limit))
+
+func knows_category(category: String) -> bool:
+	if memory.has_available(category):
+		return true
+	if world == null:
+		return false
+	var settlement_id: String = world.settlement_knowledge.directory_id(npc_id, world.settlements)
+	if settlement_id == "":
+		return false
+	var directory := world.settlement_knowledge.directory(settlement_id, false)
+	return directory != null and directory.has_available(category)
+
+## Records a discovery in personal memory and, when the villager belongs to a
+## settlement, in that settlement's shared directory. Membership is looked up
+## live, so leaving a settlement stops future sharing automatically.
+func remember_resource(cell: Vector3i, category: String, block: int, stand: Vector3i, now_minutes: float, provenance := "discovery") -> void:
+	memory.record(cell, category, block, stand, true, now_minutes, provenance)
+	# New relevant knowledge permits earlier reconsideration of a local failure.
+	for task_resource: String in ResourceKinds.TASK_RESOURCES:
+		if String(ResourceKinds.TASK_RESOURCES[task_resource]) == category:
+			failures.clear("gather", task_resource, cell)
+	if category == "water":
+		failures.clear("drink", "water", cell)
+		failures.clear("fill_bucket", "water", cell)
+	var settlement_id := ""
+	if world != null:
+		settlement_id = world.settlement_knowledge.directory_id(npc_id, world.settlements)
+	if settlement_id != "":
+		world.settlement_knowledge.record(settlement_id, cell, category, block, stand, true, now_minutes, "shared")
+
+func forget_resource(cell: Vector3i, category: String) -> void:
+	memory.mark_unavailable(cell, _now_minutes())
+	var settlement_id := ""
+	if world != null:
+		settlement_id = world.settlement_knowledge.directory_id(npc_id, world.settlements)
+	if settlement_id != "":
+		world.settlement_knowledge.mark_unavailable(settlement_id, cell, _now_minutes())
+
+func _now_minutes() -> float:
+	return world.clock.total_minutes if world != null else 0.0
+
 func get_debug_info() -> Dictionary:
 	return {
 		"id": npc_id,
@@ -671,6 +797,9 @@ func get_debug_info() -> Dictionary:
 		"position": get_world_position(),
 		"destination": destination,
 		"path_length": path.size(),
+		"navigation_pending": _navigation_request != null,
+		"navigation_priority": NavigationPolicy.PRIORITY_NAMES[clampi(_last_move_priority, 0, NavigationPolicy.PRIORITY_NAMES.size() - 1)],
+		"navigation": world.navigation.diagnostics() if world != null else {},
 		"path_index": _path_index,
 		"path_valid": _path_valid,
 		"replans": replan_count,
@@ -682,6 +811,9 @@ func get_debug_info() -> Dictionary:
 		"rest_decision": rest_decision,
 		"controller": controller.controller_id() if controller != null else "none",
 		"rest": tasks.rest_context(self) if world != null else {},
+		"resource_memory": {"entries": memory.count(), "categories": memory.categories(), "hits": memory.hits, "stale": memory.stale},
+		"failures": failures.diagnostics(world.clock.total_minutes) if world != null else {},
+		"failure_events": failures.last_events.duplicate(true),
 	}
 
 func to_save_entry() -> Dictionary:
@@ -692,7 +824,10 @@ func to_save_entry() -> Dictionary:
 		"appearance": NpcDefinition.to_hex(appearance),
 		"position": [get_world_position().x, get_world_position().y, get_world_position().z],
 		"state": get_state_name(),
+		"resource_memory": memory.save_data(),
 	}
 
 func _exit_tree() -> void:
+	stop_moving()
+	tasks.cancel_navigation()
 	tasks.farming.release()

@@ -50,6 +50,7 @@ func _build_enclosure() -> void:
 	_add_piece(Vector3(0.5 - 0.45, 0.25, 0.5 - 0.45), Vector3(0.1, 0.5, 0.1), WALL_COLOR)
 
 func _build_flames() -> void:
+	CampfireModel._ensure_materials()
 	flame_root = Node3D.new()
 	flame_root.name = "Flames"
 	flame_root.position = Vector3(0.5, 0.5, 0.5)
@@ -57,6 +58,7 @@ func _build_flames() -> void:
 	var flame := MeshInstance3D.new()
 	flame.name = "FlameSpire"
 	flame.mesh = mesh
+	flame.material_override = CampfireModel._flame_material
 	flame.position = Vector3(0.0, 0.12, 0.0)
 	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	flame_root.add_child(flame)

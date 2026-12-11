@@ -98,11 +98,20 @@ also checks that the swim state flips only twice (in and out) and that one- and
 two-block channels are waded with zero step-jump impulses, no swim pose and no
 vertical excursion above the water surface.
 
-`ResourceSearch` explores at most 900 reachable standing cells, 12 per tick. It also scans up to 64 loaded surface columns per tick in an outward spiral of radius 32 (a 65×65 column area), tests accessible adjacent work sites and can probe eight routes at 256 nodes each. A search is tied to its starting cell and restarts from the villager's new cell if it moves. Harvesting checks reach, line of sight, tools, ownership and capacity at the work site.
+`ResourceSearch` and live NPC routes use resumable navigation through a shared
+world scheduler. Resource probes start at 512 nodes and can continue to 1,024;
+the eight-probe allowance is shared across both stages. Flood exploration starts
+at 900 cells and can continue to 1,800, retaining its frontier. Surface radius
+remains 32. Successful routes are reused by the task executor. Harvesting still
+checks reach, line of sight, tools, ownership and capacity at the work site.
 
-The two searches answer different questions. The **column spiral** decides whether a matching resource exists in the area and where its work sites are. The **walkable flood** only supplies reachable standing cells. Round 5 corrected a reporting defect caused by conflating them: in a Huge forest with plenty of trees but no berries in range, the flood hit its 900-cell limit and the result was reported as `SEARCH_BUDGET_EXHAUSTED` — "No reachable resource in the search area" — even though the area scan had completed with zero candidates. The result was conclusive and is now `RESOURCE_NOT_FOUND`. A blocked path probe also no longer abandons the remaining columns of that tick; it moves on to the next candidate, so one unreachable tree cannot consume all eight probes.
-
-Diagnostic results distinguish `RESOURCE_NOT_FOUND` (area fully scanned, no match), `RESOURCE_UNREACHABLE` (matches found, none with a valid approach route), `NO_VALID_INTERACTION_POSITION` and `SEARCH_BUDGET_EXHAUSTED`. Only the last means the search was inconclusive, and its message says the area was not fully checked. Every result carries origin, resource, candidates, explored cells, area-completion and truncation flags, resource and path probes, and the last rejection. `npc_info ID` shows the full result plus a compact `Last search:` line with `area_complete` and `budget_exhausted`, so a budget shortfall is never presented as proof that no resource exists. Equipment, changed targets and blocked routes have separate result details.
+The scheduler shares a bounded allowance across NPCs once per rendered frame,
+including surface discovery and flood work. Explicit simulation pause suspends
+navigation. Structured failures distinguish proven absence, missing interaction
+positions, unreachable routes, incomplete exploration and invalidation.
+`nav_stats` reports shared workload; `npc_info ID` shows active search details.
+See [navigation](NAVIGATION.md) for APIs, limits, failure semantics, lifecycle,
+remaining synchronous callers and diagnostic overrides.
 
 ## Inventory exchange
 
@@ -118,7 +127,7 @@ Villagers use the player's timed actions rather than instantaneous equivalents. 
 
 `DailyRoutine` offsets phase boundaries by up to 30 minutes per actor using a stable ID hash. Morning and daytime leave idle villagers available for ordinary activity. Evening favors rest at 50 energy or below; night favors it at 72 or below. Urgent survival needs can interrupt the routine, including critical thirst or hunger during bed sleep. Time of day does not cancel an active job.
 
-`VillagerRest` ranks beds within 24 blocks, preferring the last successful bed. It considers up to 16 approach routes, one probe per physics tick, with a 256-node A* budget per route. A changed bed registry refreshes an active search, including a villager already using grounded fallback; a moved villager also refreshes its origin. `BedSites` allows one live actor to reserve each shared bed. A villager walks to a valid adjacent cell, enters the sleep pose and recovers about 12 energy per simulated hour. Bed sleep normally lasts 5–8 in-game hours. A normal sleeper wakes at full energy; a maintenance rest may wake at 88 once morning or daytime has arrived. Changing the world clock's day length changes real sleep duration consistently, and pausing grants no recovery. Cancellation, dialogue, interruption, failed travel, actor removal and bed removal clear the claim. When beds are occupied or unreachable, grounded rest remains available at half the bed rate. `npc_info ID` exposes energy, need threshold and eligibility, search origin/radius, nearby bed availability, sleep phase, recovery rate, simulated hours slept, reservation, rejection reason, last rest result and suspended job. High energy can mean a bed is known but not currently needed. Preferences persist; live reservations are reconstructed after load.
+`VillagerRest` ranks beds within 24 blocks, preferring the last successful bed. It considers up to 16 queued approach routes, with a 512-node allowance that can continue to 1,024 nodes. The chosen bed is reserved immediately, so a later requester cannot win a race, and the reservation is released if the queued route fails. A changed bed registry refreshes an active search, including a villager already using grounded fallback; a moved villager also refreshes its origin. `BedSites` allows one live actor to reserve each shared bed. A villager walks to a valid adjacent cell, enters the sleep pose and recovers about 12 energy per simulated hour. Bed sleep normally lasts 5–8 in-game hours. A normal sleeper wakes at full energy; a maintenance rest may wake at 88 once morning or daytime has arrived. Changing the world clock's day length changes real sleep duration consistently, and pausing grants no recovery. Cancellation, dialogue, interruption, failed travel, actor removal and bed removal clear the claim. When beds are occupied or unreachable, grounded rest remains available at half the bed rate. `npc_info ID` exposes energy, need threshold and eligibility, search origin/radius, nearby bed availability, sleep phase, recovery rate, simulated hours slept, reservation, rejection reason, last rest result and suspended job. High energy can mean a bed is known but not currently needed. Preferences persist; live reservations are reconstructed after load.
 
 ## Sleeping presentation
 

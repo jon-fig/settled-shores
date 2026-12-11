@@ -6,7 +6,7 @@ signal sleeping_changed(sleeping: bool)
 
 const SEARCH_RADIUS := 24.0
 const MAX_PROBES := 16
-const PATH_NODES := 256
+const PATH_NODES := NavigationPolicy.STANDARD_NODES
 const POSE_SECONDS := 0.32
 
 var preferred := BedSites.NONE
@@ -24,6 +24,9 @@ var candidate_count := 0
 var last_probe_count := 0
 var _registry_revision := -1
 var slept_minutes := 0.0
+var _route: NavigationSearch
+var _route_bed := BedSites.NONE
+var _route_scheduler: NavigationScheduler
 var _stand := BedSites.NONE
 var _stands: Array[Vector3i] = []
 var _site_index := 0
@@ -31,6 +34,9 @@ var _probes := 0
 var _wait := 0.0
 
 func reset(npc: Villager) -> void:
+	if _route != null:
+		_route_scheduler.cancel(_route)
+		_route = null
 	if npc.world != null:
 		npc.world.beds.release(reserved, npc)
 	reserved = BedSites.NONE
@@ -83,6 +89,23 @@ func _discover(npc: Villager) -> void:
 
 func _search(npc: Villager) -> void:
 	var sites := npc.world.beds
+	if _route != null:
+		if _route.status == "searching":
+			return
+		var result := _route.result
+		_route = null
+		# The bed stays reserved from the moment it is chosen, so a later
+		# requester cannot win a race while this route is still resolving.
+		if sites.entries.has(_route_bed) and sites.owner(_route_bed) == npc and npc.accept_route(result):
+			rejection = ""
+			npc.rest_decision = "bed selected"
+			phase = "approaching"
+			return
+		sites.release(_route_bed, npc)
+		reserved = BedSites.NONE
+		npc.stop_moving()
+		rejection = "Bed approach unreachable or occupied."
+		return
 	while _site_index < known.size() and _probes < MAX_PROBES:
 		var bed := known[_site_index]
 		if not sites.entries.has(bed) or sites.owner(bed) != null:
@@ -98,7 +121,24 @@ func _search(npc: Villager) -> void:
 				last_probe_count = _probes
 				if _stands.is_empty():
 					_site_index += 1
-				if npc.world.is_walkable(_stand) and npc.move_to_cell(_stand, PATH_NODES) and sites.reserve(bed, npc):
+				if npc.world.is_walkable(_stand) and npc.is_inside_tree() and npc.world.is_inside_tree():
+					if not sites.reserve(bed, npc):
+						rejection = "Bed occupied."
+						continue
+					reserved = bed
+					_route_bed = bed
+					_route_scheduler = npc.world.navigation
+					_route = VoxelNavigation.start_search(npc.world, npc.get_cell(), _stand, PATH_NODES)
+					var rest_priority := NavigationPolicy.PRIORITY_URGENT if npc.survival.needs.energy <= SurvivalState.CRITICAL_RESERVE else NavigationPolicy.PRIORITY_PREVENTIVE
+					if not _route_scheduler.submit(_route, npc, NavigationPolicy.EXTENDED_NODES, rest_priority):
+						sites.release(bed, npc)
+						reserved = BedSites.NONE
+						_route = null
+						rejection = "Bed approach queue is full."
+						return
+					return
+				var rest_priority := NavigationPolicy.PRIORITY_URGENT if npc.survival.needs.energy <= SurvivalState.CRITICAL_RESERVE else NavigationPolicy.PRIORITY_PREVENTIVE
+				if npc.world.is_walkable(_stand) and npc.move_to_cell(_stand, PATH_NODES, rest_priority) and sites.reserve(bed, npc):
 					reserved = bed
 					rejection = ""
 					npc.rest_decision = "bed selected"
@@ -127,7 +167,12 @@ func tick(npc: Villager, delta: float) -> Dictionary:
 			if npc.is_walking():
 				return {}
 			if npc.get_cell() != _stand or not npc.world.is_walkable(_stand):
-				return _return_to_search(npc, "Bed route was blocked.")
+				npc.world.beds.release(reserved, npc)
+				npc.stop_moving()
+				reserved = BedSites.NONE
+				rejection = "Bed route was blocked."
+				phase = "searching"
+				return {}
 			if npc.is_on_floor():
 				phase = "entering"
 				_wait = POSE_SECONDS
@@ -171,6 +216,9 @@ func bed_removed(npc: Villager, bed: Vector3i) -> void:
 		_return_to_search(npc, "Bed was removed.")
 
 func _return_to_search(npc: Villager, reason: String) -> Dictionary:
+	if _route != null:
+		_route_scheduler.cancel(_route)
+		_route = null
 	npc.world.beds.release(reserved, npc)
 	npc.stop_moving()
 	reserved = BedSites.NONE

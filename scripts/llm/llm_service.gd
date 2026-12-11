@@ -525,12 +525,24 @@ func on_task_finished(villager: Villager, result: Dictionary) -> void:
 	var state: Dictionary = _states.get(villager.npc_id, {})
 	if state.is_empty():
 		return
+	var diagnostics: Dictionary = result.get("diagnostics", {})
 	var outcome := {
 		"action": String(result.get("action", "")),
 		"status": String(result.get("status", "")),
 		"reason": String(result.get("reason", "")),
 		"collected": int(result.get("collected", 0)),
 	}
+	# Compact structured failure feedback: enough to distinguish a genuinely
+	# absent resource from an inconclusive search, without dumping diagnostics.
+	if diagnostics.has("code"):
+		outcome["code"] = String(diagnostics.get("code", ""))
+		outcome["budget_exhausted"] = bool(diagnostics.get("budget_exhausted", false))
+		outcome["area_complete"] = bool(diagnostics.get("area_complete", false))
+	if diagnostics.has("memory_assisted"):
+		outcome["memory_assisted"] = true
+		outcome["memory_source"] = String(diagnostics.get("memory_source", "personal"))
+	if result.has("resource"):
+		outcome["resource"] = String(result.get("resource", ""))
 	state.last_outcome = outcome.duplicate(true)
 	state.execution = outcome.duplicate(true)
 	state.status = "idle"

@@ -65,7 +65,9 @@ func tick(npc: Villager, request: Dictionary, delta: float) -> Variant:
 		return null
 	if not HarvestAction.can_reach(npc.world, eye, target) or not npc.world.is_walkable(npc.get_cell()):
 		if _routed:
-			return "The route to the plot was blocked."
+			_routed = false
+			if _next_stand >= _stands.size():
+				return "The route to the plot was blocked."
 		return _approach(npc, target)
 	if request.action == "till":
 		var error := bag.equip("stone_hoe")
@@ -99,7 +101,7 @@ func _approach(npc: Villager, target: Vector3i) -> Variant:
 		return "No reachable work position beside this plot."
 	var stand := _stands[_next_stand]
 	_next_stand += 1
-	_routed = npc.move_to_cell(stand, ResourceSearch.PROBE_NODES)
+	_routed = npc.move_to_cell(stand, NavigationPolicy.FARM_NODES)
 	return null
 
 ## The deterministic gardeners share a small area around their home. Planning

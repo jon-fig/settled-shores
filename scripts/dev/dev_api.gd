@@ -75,6 +75,8 @@ func structured(command: String, args: PackedStringArray) -> Dictionary:
 			if String(_last_farm.get("command", "")) != command or not bool(_last_farm.get("ok", false)):
 				return {}
 			return _last_farm.get("data", {})
+		"nav_stats":
+			return main.world.navigation.diagnostics() if main != null and main.world != null else {}
 		"npc_list":
 			return npc_list()
 		"npc_status":

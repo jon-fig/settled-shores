@@ -239,10 +239,14 @@ func _npc_water_crossing(tf: TestFramework) -> void:
 	tf.check(villager.model._swim_weight < 0.6, "the swim pose blends out on land")
 
 	# A terrain edit on the route forces a bounded replan instead of a stall.
-	villager.move_to_cell(start)
-	for _i in range(10):
+	tf.check(villager.move_to_cell(start), "the villager accepts the return destination")
+	# Return routes are queued through the shared scheduler, so wait for the
+	# result instead of assuming a synchronous path.
+	for _i in range(240):
+		if villager.get_remaining_path().size() > 0:
+			break
 		await tree.physics_frame
-	tf.check(villager.get_remaining_path().size() > 0, "the return route is under way")
+	tf.check(villager.is_walking() and villager.get_remaining_path().size() > 0, "the return route is under way")
 	var ahead: Array[Vector3i] = villager.get_remaining_path()
 	if ahead.size() > 2:
 		world.set_block(ahead[2] + Vector3i.UP, Blocks.STONE)

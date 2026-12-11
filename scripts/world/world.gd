@@ -46,6 +46,9 @@ var villager_material := StandardMaterial3D.new()
 ## Rolling timings of the most recent block edits (see `edit_stats`).
 var edit_profiler := EditProfiler.new()
 var clock := SimulationClock.new()
+var navigation := NavigationScheduler.new()
+var navigation_epoch := 0
+var navigation_revision := 0
 var beds := BedSites.new()
 ## Placed processing stations (furnaces). Data is authoritative here; visuals
 ## follow chunk residency and never hold simulation state.
@@ -57,6 +60,10 @@ var campfire_cooking := CampfireCooking.new()
 ## Authoritative settlement registry. Hearth fire state lives in
 ## [FireSources]; this registry only records identity and home membership.
 var settlements := SettlementRegistry.new()
+## Bounded communal resource knowledge, keyed by settlement identity. Membership
+## is read from [SettlementRegistry] at use time; this directory stores only
+## resource facts.
+var settlement_knowledge := SettlementKnowledge.new()
 ## Placed player boats. Boats move, so they are a small list rather than cells.
 var boats: Array[Boat] = []
 var _next_boat_id := 1
@@ -186,6 +193,7 @@ func step_water(delta: float) -> void:
 ## Records real frame intervals for `profile report`. The profiler is off by
 ## default, so this is one branch in the unprofiled game.
 func _process(delta: float) -> void:
+	navigation.advance_frame(Engine.get_process_frames(), simulation_paused or _preparing)
 	if not farm.dirty_chunks.is_empty():
 		farm.flush_visuals()
 	if profiler.enabled:
@@ -317,6 +325,7 @@ func _clear_boats() -> void:
 	_next_boat_id = 1
 
 func _init() -> void:
+	block_changed.connect(_navigation_changed)
 	farm = Agriculture.new(self)
 	water.configure(get_block, is_inside, _apply_water_edits)
 	# Worker builds share these static tables, so initialise them on whichever
@@ -862,6 +871,8 @@ func _take_drop(cell: Vector3i, remaining: int) -> bool:
 	return true
 
 func clear() -> void:
+	navigation.clear()
+	navigation_epoch += 1
 	terrain_jobs.cancel()
 	_structure_footprint_revision += 1
 	_terrain_collision_cache.clear()
@@ -880,6 +891,7 @@ func clear() -> void:
 	campfire_cooking.clear()
 	fire_sources.clear()
 	settlements.clear()
+	settlement_knowledge.clear()
 	for node: Node in drops.values():
 		_destroy_node(node)
 	drops.clear()
@@ -900,6 +912,7 @@ func clear() -> void:
 	_stream_origin = Vector3(INF, INF, INF)
 
 func _exit_tree() -> void:
+	navigation.clear()
 	terrain_jobs.cancel()
 	# A worker must never outlive the job it writes into.
 	cancel_water_rebuilds()
@@ -1179,7 +1192,9 @@ func remove_settlement_hearth(cell: Vector3i) -> bool:
 	recovery.append({"item": "settlement_hearth", "count": 1})
 	if not fire_sources.remove(self, cell, recovery, false):
 		return false
-	settlements.remove(String(data.get("id", "")))
+	var settlement_id := String(data.get("id", ""))
+	settlements.remove(settlement_id)
+	settlement_knowledge.remove(settlement_id)
 	_refresh_structure_vegetation(cell)
 	return true
 
@@ -2384,6 +2399,7 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 	payload.campfires = fire_sources.save_data()
 	payload.campfire_cooking = campfire_cooking.save_data()
 	payload.settlements = settlements.save_data()
+	payload.settlement_knowledge = settlement_knowledge.save_data()
 	for row: Dictionary in payload.campfires:
 		var coords: Array = row.cell
 		var fire_cell := Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
@@ -2557,6 +2573,13 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 	var settlement_restore := settlements.restore(settlement_rows)
 	if settlement_restore != "":
 		return settlement_restore
+	settlement_knowledge.restore(payload.get("settlement_knowledge", {}))
+	# A save may contain stale communal directories from a removed settlement.
+	# Keep knowledge scoped to settlements that survived authoritative restore;
+	# orphaned ids must never become usable after a world load.
+	for settlement_id: String in settlement_knowledge.directories.keys().duplicate():
+		if not settlements.has(settlement_id):
+			settlement_knowledge.remove(settlement_id)
 	placed_resources = protected_cells
 	clock = SimulationClock.new()
 	if int(payload.format_version) >= 3:
@@ -2961,3 +2984,10 @@ func _update_grass_lods(force := false) -> void:
 		var node: ChunkNode = chunk_nodes.get(pos)
 		if node != null:
 			node.update_grass_lod(focus_xz, max_dist)
+
+func _navigation_changed(_cell: Vector3i, _block: int) -> void:
+	navigation_revision += 1
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		navigation.clear()

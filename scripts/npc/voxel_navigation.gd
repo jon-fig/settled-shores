@@ -109,116 +109,33 @@ static func find_path(
 	max_nodes := DEFAULT_MAX_NODES,
 	max_drop := MAX_DROP
 ) -> Dictionary:
-	if world == null:
-		return _failure("no world is loaded", start_cell, goal_cell, 0, false)
+	var search := start_search(world, start_cell, goal_cell, max_nodes, max_drop)
+	while search.status == "searching":
+		search.advance(maxi(1, max_nodes))
+	var result := search.result
+	search.cancel()
+	return result
 
-	# A swimmer can replan from the water surface, but destinations stay on land
-	# so a villager never parks in a lake to finish a task.
-	var start_snap := snap_to_walkable(world, start_cell, SNAP_RADIUS, SNAP_VERTICAL, true)
-	if not bool(start_snap["ok"]):
-		return _failure("start position is not walkable", start_cell, goal_cell, 0, false)
-	var start: Vector3i = start_snap["cell"]
+static func start_search(world: VoxelWorld, start: Vector3i, goal: Vector3i,
+	max_nodes := DEFAULT_MAX_NODES, max_drop := MAX_DROP) -> NavigationSearch:
+	return NavigationSearch.new(world, start, goal, max_nodes, max_drop)
 
-	var goal_snap := snap_to_walkable(world, goal_cell, SNAP_RADIUS, SNAP_VERTICAL, false)
-	if not bool(goal_snap["ok"]):
-		return _failure("destination is not walkable", start, goal_cell, 0, false)
-	var goal: Vector3i = goal_snap["cell"]
-	var snapped := goal != goal_cell
-
-	if start == goal:
-		return {
-			"ok": true, "path": [] as Array[Vector3i], "error": "",
-			"nodes": 1, "cost": 0.0, "start": start, "goal": goal, "snapped": snapped,
-		}
-
-	# Binary min-heap keyed by f-score. Duplicate entries are pushed when a
-	# cell improves (lazy decrease-key) and stale entries are skipped on pop.
-	var heap: Array[Vector3i] = [start]
-	var heap_f: Array[float] = [_heuristic(start, goal)]
-	var g_score := {start: 0.0}
-	var f_score := {start: _heuristic(start, goal)}
-	var came_from := {}
-	var closed := {}
-	var expanded := 0
-	# A* asks for the same cells' walkability several times (as a neighbour of
-	# different nodes). Caching the answer per query cuts the dominant cost of
-	# repeated chunk-dictionary lookups without allocating a region snapshot.
-	var walkable_cache := {}
-
-	while not heap.is_empty():
-		var current: Vector3i = heap[0]
-		var current_f: float = heap_f[0]
-		var last_index := heap.size() - 1
-		heap[0] = heap[last_index]
-		heap_f[0] = heap_f[last_index]
-		heap.pop_back()
-		heap_f.pop_back()
-		var sift := 0
-		while true:
-			var left := sift * 2 + 1
-			var right := left + 1
-			var smallest := sift
-			if left < heap.size() and heap_f[left] < heap_f[smallest]:
-				smallest = left
-			if right < heap.size() and heap_f[right] < heap_f[smallest]:
-				smallest = right
-			if smallest == sift:
+## Validate edges as well as standing cells: drops and water transitions matter.
+static func validate_path(world: VoxelWorld, start: Vector3i, path: Array) -> bool:
+	if not is_traversable(world, start):
+		return false
+	var current := start
+	var cache := {}
+	for target: Vector3i in path:
+		var connected := false
+		for edge: Dictionary in neighbours(world, current, MAX_DROP, cache):
+			if edge.cell == target:
+				connected = true
 				break
-			var swap_cell: Vector3i = heap[sift]
-			heap[sift] = heap[smallest]
-			heap[smallest] = swap_cell
-			var swap_score: float = heap_f[sift]
-			heap_f[sift] = heap_f[smallest]
-			heap_f[smallest] = swap_score
-			sift = smallest
-
-		if closed.has(current):
-			continue
-		if current_f > float(f_score.get(current, INF)) + 0.0001:
-			continue
-		closed[current] = true
-		expanded += 1
-
-		if current == goal:
-			var path := _reconstruct(came_from, start, goal)
-			return {
-				"ok": true, "path": path, "error": "",
-				"nodes": expanded, "cost": float(g_score[goal]),
-				"start": start, "goal": goal, "snapped": snapped,
-			}
-		if expanded >= max_nodes:
-			break
-
-		var current_g: float = float(g_score[current])
-		for base: Dictionary in neighbours(world, current, max_drop, walkable_cache):
-			var candidate: Vector3i = base["cell"]
-			if closed.has(candidate):
-				continue
-			var tentative := current_g + float(base["cost"])
-			if tentative >= float(g_score.get(candidate, INF)):
-				continue
-			came_from[candidate] = current
-			g_score[candidate] = tentative
-			var candidate_f := tentative + _heuristic(candidate, goal)
-			f_score[candidate] = candidate_f
-			heap.append(candidate)
-			heap_f.append(candidate_f)
-			var child := heap.size() - 1
-			while child > 0:
-				var parent := (child - 1) / 2
-				if heap_f[parent] <= heap_f[child]:
-					break
-				var swap_cell: Vector3i = heap[parent]
-				heap[parent] = heap[child]
-				heap[child] = swap_cell
-				var swap_score: float = heap_f[parent]
-				heap_f[parent] = heap_f[child]
-				heap_f[child] = swap_score
-				child = parent
-
-	return _failure(
-		"no path within %d nodes" % max_nodes, start, goal, expanded, snapped
-	)
+		if not connected:
+			return false
+		current = target
+	return true
 
 ## Walkable cardinal neighbours with their movement cost.
 static func neighbours(

@@ -24,6 +24,11 @@ var request_count := 0
 var failure_count := 0
 var return_check_failures := 0
 
+var _return_search: NavigationSearch
+var _return_scheduler: NavigationScheduler
+var _return_origin: Vector3i
+var _return_goal: Vector3i
+
 var _timer := 0.0
 var _clock := 0.0
 var _last_goal := SENTINEL
@@ -43,6 +48,21 @@ func update(npc: Node, delta: float) -> void:
 	_clock += delta
 	var villager := npc as Villager
 	if villager == null:
+		return
+
+	if _return_search != null:
+		if _return_search.status == "searching":
+			return
+		var safe := _return_search.status == "found" and villager.get_cell() == _return_origin
+		var goal := _return_goal
+		cancel_navigation()
+		if safe and villager.move_to_cell(goal, VoxelNavigation.DEFAULT_MAX_NODES, NavigationPolicy.PRIORITY_IDLE):
+			_last_goal = goal
+		else:
+			return_check_failures += 1
+			_failed_goal = goal
+			_failed_until = _clock + FAILED_COOLDOWN
+			_timer = BLOCKED_RECOVERY
 		return
 
 	if villager.state == Villager.STATE_BLOCKED:
@@ -90,12 +110,19 @@ func _choose_destination(villager: Villager) -> void:
 			continue
 		if goal == _failed_goal and _clock < _failed_until:
 			continue
+		if villager.is_inside_tree() and villager.world.is_inside_tree():
+			_return_origin = origin
+			_return_goal = goal
+			_return_scheduler = villager.world.navigation
+			_return_search = VoxelNavigation.start_search(villager.world, goal, origin)
+			_return_scheduler.submit(_return_search, villager)
+			return
 		if not has_safe_return(villager.world, goal, origin):
 			return_check_failures += 1
 			_failed_goal = goal
 			_failed_until = _clock + FAILED_COOLDOWN
 			continue
-		if villager.move_to_cell(goal):
+		if villager.move_to_cell(goal, VoxelNavigation.DEFAULT_MAX_NODES, NavigationPolicy.PRIORITY_IDLE):
 			_last_goal = goal
 			_timer = 0.0
 			return
@@ -109,3 +136,8 @@ func _choose_destination(villager: Villager) -> void:
 
 func has_safe_return(world: VoxelWorld, goal: Vector3i, origin: Vector3i) -> bool:
 	return bool(VoxelNavigation.find_path(world, goal, origin, VoxelNavigation.DEFAULT_MAX_NODES).ok)
+
+func cancel_navigation() -> void:
+	if _return_search != null:
+		_return_scheduler.cancel(_return_search)
+		_return_search = null

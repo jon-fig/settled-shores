@@ -180,6 +180,7 @@ Press backtick. Enter submits a command, Up and Down browse command history, and
 | `profile on\|off\|reset\|report` | Enable, disable, reset or print the performance profiler (off by default) |
 | `viewmodel on\|off` | Toggle the held model |
 | `npcs` | List active villagers and IDs |
+| `nav_stats` | Inspect the shared navigation queue and recent CPU workload |
 | `npc_info ID` | Inspect position, path, task, needs, routine and bed state |
 | `sleep [ID]` | Show player or villager sleep phase, recovery rate and simulated hours slept |
 | `say TEXT...` | Publish a test speech event from the player |

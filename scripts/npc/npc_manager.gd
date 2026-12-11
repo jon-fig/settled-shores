@@ -372,6 +372,8 @@ func apply_save_array(entries: Array, default_if_empty := true) -> String:
 				villager.survival.restore(entry.survival)
 			if entry.has("tasks"):
 				villager.tasks.restore(entry.tasks)
+			if entry.has("resource_memory"):
+				villager.memory.restore(entry.resource_memory)
 			spawned += 1
 
 	if spawned == 0:
@@ -429,11 +431,15 @@ func info_report(npc_id: String) -> String:
 	var destination: Vector3i = info["destination"]
 	var position: Vector3 = info["position"]
 	var search := search_diagnostics(villager)
+	var knowledge := ""
+	if villager.world != null:
+		var settlement_id: String = villager.world.settlement_knowledge.directory_id(villager.npc_id, villager.world.settlements)
+		knowledge = "\nSettlement knowledge: " + JSON.stringify(villager.world.settlement_knowledge.diagnostics(settlement_id))
 	return (
 		"ID: %s   Name: %s   State: %s   Controller: %s\n"
 		+ "Position: %.2f, %.2f, %.2f   Destination: %d, %d, %d\n"
 		+ "Path: %d remaining, valid=%s, replans=%d\n"
-		+ "Last failure: %s\nTask: %s\nLast result: %s\nLast need: %s\nNeeds: %s\nBag: %s\nRest: %s"
+		+ "Last failure: %s\nTask: %s\nLast result: %s\nLast need: %s\nNeeds: %s\nBag: %s\nRest: %s\nResources: %s\nFailures: %s"
 	) % [
 		info["id"], info["name"], info["state"], info["controller"],
 		position.x, position.y, position.z,
@@ -444,8 +450,8 @@ func info_report(npc_id: String) -> String:
 		JSON.stringify(villager.tasks.current), JSON.stringify(villager.tasks.last_result),
 		JSON.stringify(villager.tasks.last_need_result),
 		JSON.stringify(villager.survival.needs), JSON.stringify(villager.survival.inventory.stacks()),
-		JSON.stringify(info.rest),
-	] + search
+		JSON.stringify(info.rest), JSON.stringify(info.resource_memory), JSON.stringify(info.failures),
+	] + "\nNavigation: " + JSON.stringify(info.navigation) + search + knowledge
 
 ## Compact one-line summary of the most recent resource search, appended to
 ## npc_info. The full diagnostics (area completion, truncation flags, rejection)
@@ -454,6 +460,8 @@ func search_diagnostics(villager: Villager) -> String:
 	if villager == null or villager.tasks == null:
 		return ""
 	var last: Dictionary = villager.tasks.last_result
+	if villager.tasks._search != null:
+		return "\nActive search: " + JSON.stringify(villager.tasks._search.diagnostics())
 	var diagnostics: Dictionary = last.get("diagnostics", {})
 	if diagnostics.is_empty() or not diagnostics.has("code"):
 		return ""

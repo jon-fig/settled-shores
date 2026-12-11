@@ -1,5 +1,11 @@
 extends RefCounted
 
+class ControllerProbe extends NpcController:
+	var updates := 0
+
+	func update(_npc: Node, _delta: float) -> void:
+		updates += 1
+
 func run(tf: TestFramework) -> void:
 	_character_family(tf)
 	_inventory(tf)
@@ -12,6 +18,8 @@ func run(tf: TestFramework) -> void:
 	_resource_search(tf)
 	_tasks(tf)
 	_village_routine(tf)
+	_hungry_farm_maintenance(tf)
+	_home_return_routine(tf)
 	_player_progression(tf)
 	_saves(tf)
 
@@ -326,7 +334,11 @@ func _tasks(tf: TestFramework) -> void:
 	jobs.tick(npc, 0.1)
 	world.remove_block(first)
 	jobs.tick(npc, 0.1)
-	tf.equal(jobs.current.get("retries"), 1, "a vanished work target uses one retry")
+	# The edit invalidates the active target and consumes one bounded task retry.
+	# Discovery resumes on the following tick, with the vanished cell excluded.
+	tf.check(jobs._skip.has(first), "vanished work target is excluded from the retry search")
+	jobs.tick(npc, 0.1)
+	tf.equal(jobs._target, alternate, "vanished work target is not reused")
 	jobs.tick(npc, SurvivalBalance.TREE_HAND_SECONDS + 0.5)
 	tf.check(jobs.last_result.get("status") == "completed" and world.get_block(alternate) == Blocks.AIR, "NPC retargets and collects only the remaining resource")
 	npc.request_task(request)
@@ -353,6 +365,19 @@ func _tasks(tf: TestFramework) -> void:
 	hungry.tick(npc, 1.0)
 	npc.survival.tick_restoration(6.0)
 	tf.check(hungry.last_need_result.get("status") == "completed" and npc.survival.needs.satiety > 4, "critical hunger harvests a reachable bush and eats")
+	var interruption := VillagerTasks.new()
+	var interrupted_outcomes: Array[Dictionary] = []
+	var interruption_starts: Array[Dictionary] = []
+	interruption.finished.connect(func(result: Dictionary) -> void: interrupted_outcomes.append(result))
+	interruption.started.connect(func(task: Dictionary) -> void: interruption_starts.append(task))
+	npc.survival.needs = {"satiety": 100.0, "hydration": 100.0, "energy": 2.0}
+	npc.survival.inventory.add("food")
+	interruption.tick(npc, 0.1)
+	tf.check(interruption.current.get("maintenance", false) and interruption.current.get("request", {}).get("action", "") == "rest", "critical energy starts maintenance rest")
+	npc.survival.needs.satiety = 0.0
+	interruption.tick(npc, 0.1)
+	tf.check(not interrupted_outcomes.is_empty() and interrupted_outcomes[0].get("status", "") == "cancelled", "urgent need gives interrupted maintenance task a terminal cancellation")
+	tf.check(interruption_starts.size() >= 2 and interruption_starts.back().get("request", {}).get("action", "") == "eat", "urgent meal starts after maintenance rest cancellation")
 	var bad := checkpoint.duplicate(true)
 	bad.suspended.retries = 500
 	tf.check(resumed.restore(bad) != "", "malformed checkpoint rejected before replacing the live job")
@@ -481,6 +506,79 @@ func _village_routine(tf: TestFramework) -> void:
 			break
 	tf.equal(bag.count("stone_pickaxe"), 1, "village routine independently crafts a pickaxe")
 	tf.equal(bag.count("stone"), 1, "village routine then mines ordinary stone")
+	npc.free()
+	world.free()
+
+func _home_return_routine(tf: TestFramework) -> void:
+	tf.begin_suite("Home return does not restart local wandering at night")
+	var world := _small_world()
+	var hearth := Vector3i(8, 11, 8)
+	tf.check(world.place_settlement_hearth(hearth), "fixture settlement hearth is placed")
+	var settlement := world.settlement_at_cell(hearth)
+	var npc := Villager.new()
+	var home_target := SettlementRegistry.home_target_cell(world, settlement, "home_probe")
+	npc.position = Vector3(home_target + Vector3i(1, 0, 0))
+	world.add_child(npc)
+	npc.setup(world, "home_probe", "Home Probe", {}, 7, npc.get_cell())
+	world.assign_villager_home(npc.npc_id, String(settlement.get("id", "")))
+	var probe := ControllerProbe.new()
+	npc.set_controller(probe)
+	world.clock.set_time(0, 0)
+	npc._maybe_return_home()
+	tf.equal(npc._home_returning, true, "night routine remains active after arrival at home")
+	npc._update_idle_controller(1.0)
+	tf.equal(probe.updates, 0, "controller cannot send a villager away during its home routine")
+	var village := VillageController.new()
+	village.setup(7, npc.get_cell())
+	village._work_in = 0.0
+	npc.set_controller(village)
+	var held_cell := npc.get_cell()
+	npc._update_idle_controller(1.0)
+	tf.equal(npc.get_cell(), held_cell, "home-bound village controller does not wander away")
+	if not npc.tasks.current.is_empty():
+		npc.tasks.cancel(npc)
+	npc.set_controller(probe)
+	var destination := npc.get_cell() + Vector3i(3, 0, 0)
+	var explicit := npc.request_task({"action":"move", "destination":[destination.x, destination.y, destination.z]})
+	tf.equal(explicit.get("status", ""), "pending", "home routine does not reject an explicit movement request")
+	tf.equal(npc.tasks.cancel(npc).get("status", ""), "cancelled", "explicit movement still cancels through the task executor")
+	npc._maybe_return_home()
+	world.clock.set_time(12, 0)
+	npc._maybe_return_home()
+	tf.equal(npc._home_returning, false, "the morning routine releases the home hold")
+	npc._update_idle_controller(1.0)
+	tf.equal(probe.updates, 1, "local activity resumes when the home routine ends")
+	npc.free()
+	world.free()
+
+func _hungry_farm_maintenance(tf: TestFramework) -> void:
+	tf.begin_suite("Hungry gardeners can maintain existing crops")
+	var world := _small_world()
+	var soil := Vector3i(8, 11, 9)
+	world.set_block(soil, Blocks.FARMLAND)
+	world.set_block(soil + Vector3i.UP, Blocks.CARROT)
+	var plot: Agriculture.Plot = world.farm.plots[soil]
+	plot.growth = 120.0
+	plot.moisture = 100.0
+	var npc: Villager = preload("res://scenes/villager.tscn").instantiate()
+	npc.world = world
+	npc.npc_id = "vlg_1"
+	npc.home_cell = Vector3i(8, 12, 8)
+	npc.position = Vector3(8.5, 12.0, 8.5)
+	npc.survival.inventory.restore({"stacks":[],"equipped":""})
+	npc.survival.inventory.add("bucket_empty")
+	npc.survival.needs.satiety = 0.0
+	var controller := VillageController.new()
+	controller.setup(11, npc.home_cell)
+	controller.update(npc, 20.0)
+	tf.equal(npc.tasks.current.get("request", {}).get("action", ""), "fill_bucket",
+		"a hungry gardener can refill water for an existing dry crop")
+	npc.tasks.cancel(npc)
+	npc.survival.inventory.restore({"stacks":[],"equipped":""})
+	npc.survival.inventory.add("bucket_water")
+	controller.update(npc, 20.0)
+	tf.equal(npc.tasks.current.get("request", {}).get("action", ""), "water",
+		"a hungry gardener can water an existing crop")
 	npc.free()
 	world.free()
 

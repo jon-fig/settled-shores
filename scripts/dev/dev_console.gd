@@ -189,6 +189,7 @@ func _on_scroll_value(value: float) -> void:
 # ---------------------------------------------------------------------------
 
 func _register_commands() -> void:
+	registry.register("nav_stats", "nav_stats", "Inspect shared NPC navigation workload and queue", 0, 0, _cmd_nav_stats)
 	registry.register("help", "help [COMMAND]", "List commands or show usage for one command", 0, 1, _cmd_help)
 	registry.register("farm_info", "farm_info X Y Z", "Inspect a soil or crop cell", 3, 3, _cmd_farm.bind("farm_info"))
 	registry.register("farm_stats", "farm_stats", "Count plots, mature crops and farming tasks", 0, 0, _cmd_farm.bind("farm_stats"))
@@ -272,6 +273,10 @@ func _cmd_sim_resume(_args: PackedStringArray) -> String:
 	if main == null or not main.has_method("set_simulation_paused"):
 		return NO_SESSION
 	return main.set_simulation_paused(false)
+
+func _cmd_nav_stats(_args: PackedStringArray) -> String:
+	var world := _world()
+	return NO_SESSION if world == null else JSON.stringify(world.navigation.diagnostics())
 
 func _cmd_sim_status(_args: PackedStringArray) -> String:
 	var world := _world()

@@ -221,35 +221,78 @@ func _recent_outcomes() -> Array:
 	for entry: Dictionary in history:
 		if not entry.has("status"):
 			continue
-		result.append({
+		var compact := {
 			"action": String(entry.get("action", "")),
 			"status": String(entry.get("status", "")),
 			"reason": String(entry.get("reason", "")),
 			"collected": int(entry.get("collected", 0)),
-		})
+		}
+		for key: String in ["code", "budget_exhausted", "area_complete", "memory_assisted", "memory_source", "resource"]:
+			if entry.has(key):
+				compact[key] = entry[key]
+		result.append(compact)
 		if result.size() >= 3:
 			break
 	return result
 
+## Compact merged view of the authoritative personal resource memory and the
+## villager's settlement directory. Entries are deduplicated by cell and capped;
+## the full directory is never serialized. `memory` is retained for older
+## callers/tests that supplied an explicit observation memory list.
 func _remembered_resources() -> Array:
-	var result: Array = []
 	var origin := npc.get_cell()
+	var merged := {}
+	for entry: Dictionary in npc.memory.entries.values():
+		var key := ResourceMemory.key_of(ResourceMemory.cell_of(entry))
+		var copy := entry.duplicate(true)
+		copy["source"] = "personal"
+		merged[key] = copy
+	if npc.world != null:
+		var settlement_id: String = npc.world.settlement_knowledge.directory_id(npc.npc_id, npc.world.settlements)
+		var directory := npc.world.settlement_knowledge.directory(settlement_id, false)
+		if directory != null:
+			for entry: Dictionary in directory.entries.values():
+				var key := ResourceMemory.key_of(ResourceMemory.cell_of(entry))
+				if merged.has(key):
+					continue
+				var copy := entry.duplicate(true)
+				copy["source"] = "settlement"
+				merged[key] = copy
+	var result: Array = []
+	for entry: Dictionary in merged.values():
+		var cell := ResourceMemory.cell_of(entry)
+		var distance := Vector2i(cell.x - origin.x, cell.z - origin.z).length()
+		if distance > 32.0:
+			continue
+		var status := "available" if bool(entry.get("available", false)) else "depleted_or_missing"
+		if bool(entry.get("inconclusive", false)):
+			status = "route_inconclusive"
+		result.append({
+			"resource": ResourceKinds.label(String(entry.get("category", ""))),
+			"category": String(entry.get("category", "")),
+			"position": [cell.x, cell.y, cell.z],
+			"distance": snappedf(distance, 0.1),
+			"source": String(entry.get("source", "personal")),
+			"status": status,
+		})
+	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if String(a.status) != String(b.status):
+			return String(a.status) == "available"
+		return float(a.distance) < float(b.distance))
+	# Legacy explicit observation memory entries are still honoured when they
+	# carry a resource/position pair not already represented.
 	for entry: Dictionary in memory:
 		var pos: Array = entry.get("position", [])
 		if pos.size() != 3:
 			continue
 		var cell := Vector3i(int(pos[0]), int(pos[1]), int(pos[2]))
+		if merged.has(ResourceMemory.key_of(cell)):
+			continue
 		var distance := Vector2i(cell.x - origin.x, cell.z - origin.z).length()
 		if distance > 32.0:
 			continue
-		result.append({
-			"resource": String(entry.get("resource", "")),
-			"position": pos.duplicate(),
-			"distance": snappedf(distance, 0.1),
-		})
-		if result.size() >= MAX_MEMORY:
-			break
-	return result
+		result.append({"resource": String(entry.get("resource", "")), "position": pos.duplicate(), "distance": snappedf(distance, 0.1), "source": "personal", "status": "observed"})
+	return result.slice(0, MAX_MEMORY)
 
 func _farm() -> Dictionary:
 	var origin := npc.get_cell()
@@ -397,7 +440,22 @@ func _scan_resources() -> Array:
 		})
 	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return float(a.distance) < float(b.distance))
-	return result.slice(0, MAX_RESOURCES)
+	result = result.slice(0, MAX_RESOURCES)
+	# A legitimately observed surface resource is a valid discovery source for
+	# both personal and (when applicable) settlement knowledge. This stays
+	# bounded to the same small scan and never reads hidden underground data.
+	if npc != null and npc.world != null:
+		var now := npc.world.clock.total_minutes
+		for entry: Dictionary in result:
+			var nearest: Array = entry.get("nearest", [])
+			if nearest.size() != 3:
+				continue
+			var cell := Vector3i(int(nearest[0]), int(nearest[1]), int(nearest[2]))
+			var block := npc.world.get_block(cell)
+			var category := ResourceKinds.category_for_block(block)
+			if category != "":
+				npc.remember_resource(cell, category, block, Vector3i.ZERO, now, "observation")
+	return result
 
 func _surface_y(column: Vector3i) -> int:
 	var chunk: Chunk = npc.world.chunks.get(WorldConfig.world_to_chunk(column))
@@ -409,19 +467,12 @@ func _surface_y(column: Vector3i) -> int:
 			return y
 	return -1
 
+## Resource classification is shared with deterministic discovery and memory.
+## A new gatherable block therefore appears here without a second hardcoded
+## list. Observation is read-only: harvest eligibility still comes from the
+## authoritative interaction rules.
 func _classify(block: int) -> String:
-	if Items.yields_logs(block):
-		return "wood"
-	match block:
-		Blocks.STONE, Blocks.LOOSE_STONE:
-			return "stone"
-		Blocks.BUSH:
-			return "food"
-		Blocks.SPRING:
-			return "water"
-		Blocks.TALL_GRASS, Blocks.FLOWER_RED, Blocks.FLOWER_BLUE, Blocks.FLOWER_YELLOW:
-			return Items.HARVEST[block].get("item", "")
-	return ""
+	return ResourceKinds.observation_category(block)
 
 func _coords(cell: Vector3i) -> Array:
 	return [cell.x, cell.y, cell.z]
