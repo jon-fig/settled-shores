@@ -57,6 +57,7 @@ var _skip := {}
 var _scheduler: NavigationScheduler
 var _owner: WeakRef
 var _submitted := false
+var priority := NavigationPolicy.PRIORITY_WORK
 var _started_usec := 0
 var _slice := 0
 
@@ -77,9 +78,10 @@ func _init(start: Vector3i, full_source_only := false, budgets: Dictionary = {})
 	_queue.append(start)
 	_visited[start] = true
 
-func schedule_with(scheduler: NavigationScheduler, owner: Object) -> void:
+func schedule_with(scheduler: NavigationScheduler, owner: Object, p_priority := NavigationPolicy.PRIORITY_WORK) -> void:
 	_scheduler = scheduler
 	_owner = weakref(owner)
+	priority = clampi(int(p_priority), NavigationPolicy.PRIORITY_URGENT, NavigationPolicy.PRIORITY_IDLE)
 
 func step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionary:
 	if _world == null:
@@ -93,7 +95,7 @@ func step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionary:
 		if _scheduler == null:
 			advance(128)
 		elif not _submitted:
-			_submitted = _scheduler.submit(self, _owner.get_ref())
+			_submitted = _scheduler.submit(self, _owner.get_ref(), 0, priority)
 	return {"status": "searching"} if status == "searching" else result
 
 func advance(allowance: int) -> int:

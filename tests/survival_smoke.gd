@@ -343,6 +343,10 @@ func _villager_work() -> void:
 	world.set_block(resource, Blocks.WOOD)
 	var before := npc.survival.inventory.count("log")
 	npc.survival.inventory.add("stone_axe")
+	# Phase 2 is memory-first, but this physics section plants its own target
+	# blocks; drop earlier remembered candidates so discovery falls back to
+	# the ordinary search that skips placed (built) blocks.
+	npc.memory.clear()
 	var saw_axe := false
 	npc.tasks.submit(npc, {"action":"gather","resource":"wood"})
 	for _i in range(600):
@@ -358,6 +362,7 @@ func _villager_work() -> void:
 	tf.equal(world.get_block(protected), Blocks.WOOD, "NPC left the closer built log intact")
 	var bag := npc.survival.inventory
 	bag.add("stone_pickaxe")
+	npc.memory.clear()
 	var saw_pick := false
 	npc.tasks.submit(npc, {"action":"gather","resource":"stone"})
 	for _i in range(600):

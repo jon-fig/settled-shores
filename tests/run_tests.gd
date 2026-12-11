@@ -7,6 +7,7 @@ extends SceneTree
 
 const SUITES := [
 	preload("res://tests/test_navigation_phase1.gd"),
+	preload("res://tests/test_phase2_memory.gd"),
 	preload("res://tests/test_water.gd"),
 	preload("res://tests/test_water_phase2.gd"),
 	preload("res://tests/test_water_phase3.gd"),

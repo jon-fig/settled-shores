@@ -129,14 +129,16 @@ func _search(npc: Villager) -> void:
 					_route_bed = bed
 					_route_scheduler = npc.world.navigation
 					_route = VoxelNavigation.start_search(npc.world, npc.get_cell(), _stand, PATH_NODES)
-					if not _route_scheduler.submit(_route, npc, NavigationPolicy.EXTENDED_NODES):
+					var rest_priority := NavigationPolicy.PRIORITY_URGENT if npc.survival.needs.energy <= SurvivalState.CRITICAL_RESERVE else NavigationPolicy.PRIORITY_PREVENTIVE
+					if not _route_scheduler.submit(_route, npc, NavigationPolicy.EXTENDED_NODES, rest_priority):
 						sites.release(bed, npc)
 						reserved = BedSites.NONE
 						_route = null
 						rejection = "Bed approach queue is full."
 						return
 					return
-				if npc.world.is_walkable(_stand) and npc.move_to_cell(_stand, PATH_NODES) and sites.reserve(bed, npc):
+				var rest_priority := NavigationPolicy.PRIORITY_URGENT if npc.survival.needs.energy <= SurvivalState.CRITICAL_RESERVE else NavigationPolicy.PRIORITY_PREVENTIVE
+				if npc.world.is_walkable(_stand) and npc.move_to_cell(_stand, PATH_NODES, rest_priority) and sites.reserve(bed, npc):
 					reserved = bed
 					rejection = ""
 					npc.rest_decision = "bed selected"

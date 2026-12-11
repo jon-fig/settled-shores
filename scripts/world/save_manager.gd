@@ -269,6 +269,9 @@ static func validate_payload(payload: Dictionary) -> String:
 	var membership_error := SettlementRegistry.validate_members(payload.get("settlements", []), payload.get("npcs", []))
 	if membership_error != "":
 		return membership_error
+	var knowledge_error := SettlementKnowledge.validate_saved(payload.get("settlement_knowledge", {}))
+	if knowledge_error != "":
+		return knowledge_error
 	return ""
 
 static func _valid_vector(value: Variant, length: int) -> bool:
@@ -309,6 +312,10 @@ static func validate_npcs(entries: Variant, require_survival := false) -> String
 			return "villager '%s' has an invalid name" % npc_id
 		if entry.has("appearance") and typeof(entry["appearance"]) != TYPE_DICTIONARY:
 			return "villager '%s' has an invalid appearance" % npc_id
+		if entry.has("resource_memory"):
+			var memory_error := ResourceMemory.validate_saved(entry.resource_memory)
+			if memory_error != "":
+				return "villager '%s' has invalid resource memory" % npc_id
 		var position: Variant = entry.get("position", null)
 		if typeof(position) != TYPE_ARRAY or (position as Array).size() < 3:
 			return "villager '%s' has an invalid position" % npc_id

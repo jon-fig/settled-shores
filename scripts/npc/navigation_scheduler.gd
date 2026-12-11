@@ -13,12 +13,19 @@ var completed := 0
 var peak_pending := 0
 var cancelled := 0
 var invalidated := 0
+var priority_units := {"urgent": 0, "preventive": 0, "work": 0, "idle": 0}
+var priority_frames_waited_max := 0
 
-func submit(search: RefCounted, owner: Object, extended := 0) -> bool:
+func submit(search: RefCounted, owner: Object, extended := 0, priority := NavigationPolicy.PRIORITY_WORK) -> bool:
 	if _queue.size() >= NavigationPolicy.MAX_REQUESTS:
 		search.cancel("queue_full")
 		return false
-	_queue.append({"search": search, "owner": weakref(owner), "extended": extended, "queued_usec": Time.get_ticks_usec(), "serviced": false})
+	_queue.append({
+		"search": search, "owner": weakref(owner), "extended": extended,
+		"queued_usec": Time.get_ticks_usec(), "serviced": false,
+		"priority": clampi(int(priority), NavigationPolicy.PRIORITY_URGENT, NavigationPolicy.PRIORITY_IDLE),
+		"waited": 0,
+	})
 	peak_pending = maxi(peak_pending, _queue.size())
 	return true
 
@@ -46,9 +53,12 @@ func advance_frame(frame: int, paused := false, allowance := NavigationPolicy.FR
 		return
 	_last_frame = frame
 	expanded_last = 0
+	for queued: Dictionary in _queue:
+		queued.waited = int(queued.get("waited", 0)) + 1
+		priority_frames_waited_max = maxi(priority_frames_waited_max, int(queued.waited))
 	var started := Time.get_ticks_usec()
 	var visits := 0
-	var max_visits := _queue.size() + allowance
+	var max_visits := _queue.size() * 2 + allowance
 	while not _queue.is_empty() and expanded_last < allowance and visits < max_visits:
 		visits += 1
 		var entry: Dictionary = _queue.pop_front()
@@ -61,10 +71,18 @@ func advance_frame(frame: int, paused := false, allowance := NavigationPolicy.FR
 		if not entry.serviced:
 			first_service_usec_max = maxi(first_service_usec_max, Time.get_ticks_usec() - int(entry.queued_usec))
 			entry.serviced = true
+		# Aging: a request that has waited many frames is promoted one class at
+		# a time so nonessential work cannot starve under sustained urgent load.
+		var priority := int(entry.get("priority", NavigationPolicy.PRIORITY_WORK))
+		var promotion := int(entry.get("waited", 0)) / NavigationPolicy.STARVATION_FRAMES
+		var effective := maxi(NavigationPolicy.PRIORITY_URGENT, priority - promotion)
+		var quota := mini(int(NavigationPolicy.PRIORITY_WEIGHTS[effective]), allowance - expanded_last)
 		var nodes_before: int = search.expanded if search is NavigationSearch else search.expanded_nodes
-		expanded_last += search.advance(mini(NavigationPolicy.QUANTUM, allowance - expanded_last))
+		var spent := int(search.advance(maxi(1, quota)))
+		expanded_last += spent
 		var nodes_after: int = search.expanded if search is NavigationSearch else search.expanded_nodes
 		astar_nodes_total += maxi(0, nodes_after - nodes_before)
+		priority_units[NavigationPolicy.PRIORITY_NAMES[priority]] = int(priority_units[NavigationPolicy.PRIORITY_NAMES[priority]]) + spent
 		if search.status == "budget_exhausted" and int(entry.extended) > search.max_nodes:
 			search.call("extend_allowance", entry.extended)
 		if search.status == "searching":
@@ -85,4 +103,6 @@ func diagnostics() -> Dictionary:
 		"astar_nodes_total": astar_nodes_total, "completed": completed,
 		"first_service_usec_max": first_service_usec_max,
 		"usec_last": usec_last, "cancelled": cancelled, "invalidated": invalidated,
-		"frame_allowance": NavigationPolicy.FRAME_EXPANSIONS}
+		"frame_allowance": NavigationPolicy.FRAME_EXPANSIONS,
+		"priority_units": priority_units.duplicate(),
+		"priority_frames_waited_max": priority_frames_waited_max}

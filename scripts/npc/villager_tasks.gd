@@ -17,9 +17,17 @@ const MAX_RETRIES := 2
 ## A villager only walks to a furnace it can actually see in its local world.
 const STATION_SEARCH_RADIUS := 24.0
 const NEED_COOLDOWN := 30.0
+## Bounded remembered-candidate attempts before an ordinary discovery search.
+const MAX_MEMORY_ATTEMPTS := 4
+## Preventive thresholds are provisional until Phase 3 balancing. They only
+## start an action that is already possible (carried food or a known/empty
+## flask); no nutrition, drain or duration value changes.
+const PREVENTIVE_SATIETY := 45.0
+const PREVENTIVE_HYDRATION := 60.0
 var low_threshold := 35.0
 var critical_threshold := SurvivalState.CRITICAL_RESERVE
 var recovered_threshold := 65.0
+var preventive_threshold := PREVENTIVE_SATIETY
 var current: Dictionary = {}
 var suspended: Dictionary = {}
 ## True while a developer drives this villager manually. Autonomous need
@@ -46,6 +54,15 @@ var _diagnostics := {}
 var _need_latched := {}
 var _cooldowns := {}
 var _social_suspended := false
+var _memory_candidates: Array[Dictionary] = []
+var _memory_index := 0
+var _memory_attempted := 0
+var _memory_active := false
+var _memory_exhausted := false
+var _memory_last := Vector3i.ZERO
+var _target_stand := Vector3i.ZERO
+var _task_origin := Vector3i.ZERO
+var _task_resource := ""
 
 func work_position() -> Vector3:
 	return Vector3(farming.soil + Vector3i.UP if farming.working else _target) + Vector3.ONE * 0.5
@@ -182,6 +199,17 @@ static func validate_request(raw: Variant) -> String:
 			return "Unknown task argument."
 	return ""
 
+static func failure_resource(request: Dictionary) -> String:
+	var action := String(request.get("action", ""))
+	match action:
+		"drink", "fill_bucket":
+			return "water"
+		"eat":
+			return "food"
+		"gather":
+			return String(request.get("resource", ""))
+	return ""
+
 func submit(npc: Villager, request: Variant) -> Dictionary:
 	var error := validate_request(request)
 	if error != "":
@@ -206,6 +234,10 @@ func _start(npc: Villager, request: Dictionary, maintenance: bool) -> void:
 		"request": request.duplicate(true), "status": "pending", "collected": 0,
 		"remaining": TIMEOUT, "retries": 0, "maintenance": maintenance,
 	}
+	_task_origin = npc.get_cell()
+	_task_resource = String(request.get("resource", request.get("action", "")))
+	if request.get("action", "") == "drink":
+		_task_resource = "water"
 	started.emit(current.duplicate(true))
 
 func cancel(npc: Villager) -> Dictionary:
@@ -244,6 +276,13 @@ func _reset_execution() -> void:
 	cancel_navigation()
 	_skip.clear()
 	_diagnostics.clear()
+	_memory_candidates.clear()
+	_memory_index = 0
+	_memory_attempted = 0
+	_memory_active = false
+	_memory_exhausted = false
+	_memory_last = Vector3i.ZERO
+	_target_stand = Vector3i.ZERO
 
 func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
 	var result: Dictionary = current.request.duplicate(true)
@@ -264,6 +303,7 @@ func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
 			_cooldowns[result.action] = NEED_COOLDOWN
 	else:
 		last_result = result
+	_record_outcome(npc, result, status)
 	npc.stop_moving()
 	rest.reset(npc)
 	_reset_execution()
@@ -274,6 +314,44 @@ func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
 		current.status = "pending"
 	finished.emit(result.duplicate(true))
 	return result
+
+## Failure/success feedback is scoped to the task's start area and resource.
+## Cancellation is not a resource problem and never records a penalty.
+func _record_outcome(npc: Villager, result: Dictionary, status: String) -> void:
+	var action := String(result.get("action", ""))
+	if not action in ["gather", "eat", "drink", "fill_bucket"]:
+		return
+	if status == "cancelled":
+		return
+	var resource := _task_resource if _task_resource != "" else action
+	if status == "completed":
+		npc.failures.record_success(action, resource, _task_origin)
+		return
+	var diagnostics: Dictionary = result.get("diagnostics", {})
+	var code := String(diagnostics.get("code", ""))
+	if code == "":
+		var reason := String(result.get("reason", ""))
+		match reason:
+			"Route blocked.": code = "PATH_BLOCKED"
+			"Target unavailable.": code = "RESOURCE_NOT_FOUND"
+			"Target is out of reach.": code = "RESOURCE_UNREACHABLE"
+			"A pickaxe is required.": code = "MISSING_REQUIRED_TOOL"
+			"Inventory is full.": code = "INVENTORY_FULL"
+			"Task timed out.": code = "INVALIDATED"
+			_: code = "TASK_FAILED" if reason != "" else ""
+	npc.failures.record_failure(action, resource, _task_origin, code, npc.world.clock.total_minutes)
+
+## Called only after an authoritative interaction succeeds. A harvest or water
+## pickup is stronger evidence than a mere discovery.
+func _remember_interaction_success(npc: Villager, block: int) -> void:
+	var category := ResourceKinds.category_for_block(block)
+	if category == "" or _target == Vector3i.ZERO:
+		return
+	var now := npc.world.clock.total_minutes
+	npc.memory.mark_success(_target, _target_stand, block, now)
+	var settlement_id: String = npc.world.settlement_knowledge.directory_id(npc.npc_id, npc.world.settlements)
+	if settlement_id != "":
+		npc.world.settlement_knowledge.mark_success(settlement_id, _target, _target_stand, block, now)
 
 func pause_for_dialogue(npc: Villager) -> void:
 	if not current.is_empty():
@@ -332,13 +410,23 @@ func _check_needs(npc: Villager, delta: float) -> void:
 		_cooldowns[action] = maxf(0.0, float(_cooldowns.get(action, 0.0)) - delta)
 		# Nutrition restores gradually, so the reserve plus its pending share is
 		# what ends a latched need. One real meal then stops the hunt instead of
-		# making the villager eat its whole bag in a single sitting.
-		if reserve <= low_threshold:
+		# making the villager eat its whole bag in a single sitting. The entry
+		# threshold is preventive when a viable action already exists and falls
+		# back to the original urgent threshold otherwise; the exit threshold
+		# stays higher, which provides the hysteresis.
+		var threshold := _need_threshold(npc, key)
+		if reserve <= threshold:
 			_need_latched[key] = true
-		elif reserve + pending > low_threshold:
+		elif reserve + pending > recovered_threshold:
 			_need_latched.erase(key)
 		# A reserve that is already restoring needs no second action.
 		if not _need_latched.has(key) or _cooldowns[action] > 0.0 or pending > 0.0:
+			continue
+		# Do not hammer a locally failed resource. Urgent survival may try once
+		# per need cooldown, but routine prevention waits for the cooldown or a
+		# different area / new knowledge.
+		var need_resource := failure_resource({"action": action})
+		if need_resource != "" and reserve > critical_threshold and npc.failures.is_blocked(action, need_resource, npc.get_cell(), npc.world.clock.total_minutes):
 			continue
 		if not current.is_empty():
 			if current.request.action == action or reserve > critical_threshold:
@@ -362,6 +450,24 @@ func _check_needs(npc: Villager, delta: float) -> void:
 			current.status = "suspended"
 			suspended = current
 	_start(npc, {"action": candidate}, true)
+
+## Preventive hydration applies only when the villager already carries water or
+## an empty flask and knows a water source. Food prevention applies only when a
+## meal is already in the bag; otherwise the original urgent threshold still
+## allows a hungry villager to search for wild food or harvest a mature crop.
+func _need_threshold(npc: Villager, key: String) -> float:
+	var bag := npc.survival.inventory
+	if key == "hydration":
+		if bag.count("water") > 0:
+			return PREVENTIVE_HYDRATION
+		if bag.count("empty_flask") > 0 and npc.knows_category("water"):
+			return PREVENTIVE_HYDRATION
+		return low_threshold
+	if key == "satiety":
+		if npc.survival.meal_slot() != -1:
+			return preventive_threshold
+		return low_threshold
+	return low_threshold
 
 func tick(npc: Villager, delta: float) -> void:
 	if _social_suspended:
@@ -720,6 +826,102 @@ func _tend_campfire(npc: Villager, request: Dictionary) -> void:
 		return
 	_finish(npc, "failed", error)
 
+## Scheduler class for resource discovery. Urgent needs jump ahead, preventive
+## survival is next, and ordinary gathering stays in the work class.
+func _search_priority(npc: Villager) -> int:
+	var action := String(current.request.get("action", ""))
+	if action in ["drink", "eat"]:
+		var key := "hydration" if action == "drink" else "satiety"
+		if float(npc.survival.needs.get(key, 100.0)) <= critical_threshold:
+			return NavigationPolicy.PRIORITY_URGENT
+		return NavigationPolicy.PRIORITY_PREVENTIVE
+	if action == "fill_bucket" or bool(current.get("maintenance", false)):
+		return NavigationPolicy.PRIORITY_PREVENTIVE
+	return NavigationPolicy.PRIORITY_WORK
+
+## Tries one remembered candidate. Returns true when a queued route started.
+## Candidate count and work are bounded; exhausted memory simply falls through to
+## ordinary adaptive discovery on the next tick.
+func _try_memory_candidate(npc: Villager, block: int) -> bool:
+	if _memory_exhausted or _memory_attempted >= MAX_MEMORY_ATTEMPTS:
+		_memory_exhausted = true
+		return false
+	var category := ResourceKinds.category_for_block(block)
+	if category == "":
+		return false
+	var full_source := String(current.request.get("action", "")) == "fill_bucket"
+	if _memory_candidates.is_empty() and _memory_attempted == 0:
+		_memory_candidates = npc.resource_candidates(category, npc.get_cell(), 48.0, MAX_MEMORY_ATTEMPTS)
+		_memory_index = 0
+	var now := npc.world.clock.total_minutes
+	while _memory_index < _memory_candidates.size() and _memory_attempted < MAX_MEMORY_ATTEMPTS:
+		var entry: Dictionary = _memory_candidates[_memory_index]
+		_memory_index += 1
+		_memory_attempted += 1
+		var cell := ResourceMemory.cell_of(entry)
+		var live := npc.world.get_block(cell)
+		if not ResourceKinds.matches_block(category, live, full_source) or npc.world.placed_resources.has(cell):
+			# The world has changed since the entry was recorded. Retain the
+			# location for possible regrowth but stop treating it as a target.
+			npc.memory.mark_unavailable(cell, now)
+			var gone_id: String = npc.world.settlement_knowledge.directory_id(npc.npc_id, npc.world.settlements)
+			if gone_id != "":
+				npc.world.settlement_knowledge.mark_unavailable(gone_id, cell, now)
+			continue
+		var stand := _remembered_stand(npc, cell, block, entry)
+		if stand == Vector3i.ZERO:
+			npc.memory.mark_failure(cell, now)
+			continue
+		if not npc.move_to_cell(stand, VoxelNavigation.DEFAULT_MAX_NODES, _search_priority(npc)):
+			npc.memory.mark_failure(cell, now)
+			continue
+		_target = cell
+		_target_stand = stand
+		_memory_active = true
+		_memory_last = cell
+		npc.memory.hits += 1
+		_diagnostics = {
+			"memory_assisted": true,
+			"memory_source": String(entry.get("provenance", "personal")),
+			"memory_cell": [cell.x, cell.y, cell.z],
+		}
+		_phase = "approaching"
+		return true
+	_memory_exhausted = true
+	return false
+
+## A stored interaction position is only a hint. Use it when it is still a
+## walkable, reachable stand; otherwise derive a fresh bounded stand next to the
+## live block with the normal interaction rules.
+func _remembered_stand(npc: Villager, cell: Vector3i, block: int, entry: Dictionary) -> Vector3i:
+	var eye := npc.get_world_position() + Vector3.UP * 1.35
+	var saved: Array = entry.get("stand", [])
+	if saved.size() == 3:
+		var stand := Vector3i(int(saved[0]), int(saved[1]), int(saved[2]))
+		if npc.world.is_walkable(stand) and HarvestAction.can_reach(npc.world, eye, cell):
+			return stand
+	var best := Vector3i.ZERO
+	var best_distance := INF
+	for dir: Vector2i in ResourceSearch._interaction_directions(block):
+		for dy: int in [1, 0, -1, 2]:
+			var stand := cell + Vector3i(dir.x, dy, dir.y)
+			if not npc.world.is_walkable(stand):
+				continue
+			if not HarvestAction.can_reach(npc.world, VoxelNavigation.center_of(stand) + Vector3.UP * 1.35, cell):
+				continue
+			var distance := stand.distance_squared_to(npc.get_cell())
+			if distance < best_distance:
+				best_distance = distance
+				best = stand
+	return best
+
+func _fall_back_to_search() -> void:
+	_memory_active = false
+	_memory_candidates.clear()
+	_memory_index = 0
+	_memory_attempted = 0
+	_phase = ""
+
 func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 	var bag := npc.survival.inventory
 	if block == Blocks.STONE and bag.best_tool("pickaxe") == "":
@@ -734,37 +936,57 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 				_finish(npc, "failed", "A pickaxe is required.")
 				return
 			bag.equip(tool)
-		if _search == null:
-			_search = ResourceSearch.new(npc.get_cell(), current.request.action == "fill_bucket")
-		elif not _search.matches_origin(npc.get_cell()):
-			cancel_navigation()
-			_search = ResourceSearch.new(npc.get_cell(), current.request.action == "fill_bucket")
-		if npc.is_inside_tree() and npc.world.is_inside_tree():
-			_search.schedule_with(npc.world.navigation, npc)
-		var found := _search.step(npc.world, block, _skip)
-		if found.status == "searching":
-			return
-		if found.status == "failed":
-			_diagnostics = found.duplicate()
-			_diagnostics.equipped = bag.equipped
-			_diagnostics.path_found = false
-			_finish(npc, "failed", found.reason)
-			return
-		_diagnostics = _search.diagnostics()
-		_diagnostics.merge({
-			"target": found.cell, "stand": found.stand, "equipped": bag.equipped,
-			"path_found": true, "resource": block,
-		}, true)
-		_target = found.cell
-		cancel_navigation()
-		if not HarvestAction.can_reach(npc.world, eye, _target):
-			if not npc.accept_route({"ok": true, "start": found.start, "goal": found.stand, "path": found.path, "epoch": found.epoch, "revision": found.revision}):
-				_retry(npc, "Route blocked.")
+		# Remembered locations are tried first, through the shared scheduler.
+		# The total attempt budget is small and every candidate is revalidated
+		# against live voxel data before it becomes a destination.
+		var memory_target_set := false
+		if _search == null and not _memory_active:
+			if _try_memory_candidate(npc, block):
+				memory_target_set = true
+		if not memory_target_set:
+			if _search == null:
+				_search = ResourceSearch.new(npc.get_cell(), current.request.action == "fill_bucket")
+			elif not _search.matches_origin(npc.get_cell()):
+				cancel_navigation()
+				_search = ResourceSearch.new(npc.get_cell(), current.request.action == "fill_bucket")
+			if npc.is_inside_tree() and npc.world.is_inside_tree():
+				_search.schedule_with(npc.world.navigation, npc, _search_priority(npc))
+			var found := _search.step(npc.world, block, _skip)
+			if found.status == "searching":
 				return
-		_phase = "approaching"
+			if found.status == "failed":
+				_diagnostics = found.duplicate()
+				_diagnostics.equipped = bag.equipped
+				_diagnostics.path_found = false
+				_finish(npc, "failed", found.reason)
+				return
+			_diagnostics = _search.diagnostics()
+			_diagnostics.merge({
+				"target": found.cell, "stand": found.stand, "equipped": bag.equipped,
+				"path_found": true, "resource": block,
+			}, true)
+			_target = found.cell
+			_target_stand = found.stand
+			var category := ResourceKinds.category_for_block(block)
+			if category != "":
+				npc.remember_resource(found.cell, category, block, found.stand, npc.world.clock.total_minutes, "search")
+			cancel_navigation()
+			if not HarvestAction.can_reach(npc.world, eye, _target):
+				if not npc.accept_route({"ok": true, "start": found.start, "goal": found.stand, "path": found.path, "epoch": found.epoch, "revision": found.revision}):
+					_retry(npc, "Route blocked.")
+					return
+			_phase = "approaching"
 	var target_block := npc.world.get_block(_target)
 	var target_matches := Items.yields_logs(target_block) if block == Blocks.WOOD else target_block == block
 	if not (Blocks.is_water(target_block) if block == Blocks.SPRING else target_matches):
+		# The current target vanished (for example a block removed from the
+		# world). Invalidate any memory entry for it, then count the
+		# invalidation as one task retry before discovery runs again.
+		if _memory_active:
+			npc.memory.mark_unavailable(_target, npc.world.clock.total_minutes)
+			var settlement_id: String = npc.world.settlement_knowledge.directory_id(npc.npc_id, npc.world.settlements)
+			if settlement_id != "":
+				npc.world.settlement_knowledge.mark_unavailable(settlement_id, _target, npc.world.clock.total_minutes)
 		_retry(npc, "Target unavailable.")
 		return
 	if npc.world.placed_resources.has(_target):
@@ -774,6 +996,12 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 		if npc.is_walking():
 			return
 		if not HarvestAction.can_reach(npc.world, eye, _target):
+			if _memory_active:
+				npc.memory.mark_failure(_target, npc.world.clock.total_minutes)
+				if _try_memory_candidate(npc, block):
+					return
+				_fall_back_to_search()
+				return
 			_retry(npc, "Target is out of reach.")
 			return
 		if block == Blocks.SPRING:
@@ -781,6 +1009,7 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 				var fill_error := WaterActions.fill_bucket(npc.world, bag, eye, _target)
 				if fill_error == "":
 					_emit_work_sound("pickup", npc, 0.65)
+					_remember_interaction_success(npc, Blocks.SPRING)
 				_finish(npc, "completed" if fill_error == "" else "failed", fill_error)
 				return
 			var error := HarvestAction.refill(npc.world, bag, eye)
@@ -788,6 +1017,7 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 				error = npc.survival.recover("drink")
 			if error == "":
 				_emit_work_sound("drink", npc, 0.75)
+				_remember_interaction_success(npc, Blocks.SPRING)
 			_finish(npc, "completed" if error == "" else "failed", error)
 			return
 		var error := _work.begin(npc.world, bag, eye, _target, true)
@@ -805,6 +1035,7 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 	elif result.status == "completed":
 		current.collected += result.collected
 		_emit_work_sound("impact", npc, 0.65)
+		_remember_interaction_success(npc, block)
 		if current.request.action == "eat":
 			var error := npc.survival.recover("eat")
 			if error == "":

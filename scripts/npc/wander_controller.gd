@@ -56,7 +56,7 @@ func update(npc: Node, delta: float) -> void:
 		var safe := _return_search.status == "found" and villager.get_cell() == _return_origin
 		var goal := _return_goal
 		cancel_navigation()
-		if safe and villager.move_to_cell(goal):
+		if safe and villager.move_to_cell(goal, VoxelNavigation.DEFAULT_MAX_NODES, NavigationPolicy.PRIORITY_IDLE):
 			_last_goal = goal
 		else:
 			return_check_failures += 1
@@ -122,7 +122,7 @@ func _choose_destination(villager: Villager) -> void:
 			_failed_goal = goal
 			_failed_until = _clock + FAILED_COOLDOWN
 			continue
-		if villager.move_to_cell(goal):
+		if villager.move_to_cell(goal, VoxelNavigation.DEFAULT_MAX_NODES, NavigationPolicy.PRIORITY_IDLE):
 			_last_goal = goal
 			_timer = 0.0
 			return

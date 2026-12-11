@@ -60,6 +60,10 @@ var campfire_cooking := CampfireCooking.new()
 ## Authoritative settlement registry. Hearth fire state lives in
 ## [FireSources]; this registry only records identity and home membership.
 var settlements := SettlementRegistry.new()
+## Bounded communal resource knowledge, keyed by settlement identity. Membership
+## is read from [SettlementRegistry] at use time; this directory stores only
+## resource facts.
+var settlement_knowledge := SettlementKnowledge.new()
 ## Placed player boats. Boats move, so they are a small list rather than cells.
 var boats: Array[Boat] = []
 var _next_boat_id := 1
@@ -887,6 +891,7 @@ func clear() -> void:
 	campfire_cooking.clear()
 	fire_sources.clear()
 	settlements.clear()
+	settlement_knowledge.clear()
 	for node: Node in drops.values():
 		_destroy_node(node)
 	drops.clear()
@@ -1187,7 +1192,9 @@ func remove_settlement_hearth(cell: Vector3i) -> bool:
 	recovery.append({"item": "settlement_hearth", "count": 1})
 	if not fire_sources.remove(self, cell, recovery, false):
 		return false
-	settlements.remove(String(data.get("id", "")))
+	var settlement_id := String(data.get("id", ""))
+	settlements.remove(settlement_id)
+	settlement_knowledge.remove(settlement_id)
 	_refresh_structure_vegetation(cell)
 	return true
 
@@ -2392,6 +2399,7 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 	payload.campfires = fire_sources.save_data()
 	payload.campfire_cooking = campfire_cooking.save_data()
 	payload.settlements = settlements.save_data()
+	payload.settlement_knowledge = settlement_knowledge.save_data()
 	for row: Dictionary in payload.campfires:
 		var coords: Array = row.cell
 		var fire_cell := Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
@@ -2565,6 +2573,13 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 	var settlement_restore := settlements.restore(settlement_rows)
 	if settlement_restore != "":
 		return settlement_restore
+	settlement_knowledge.restore(payload.get("settlement_knowledge", {}))
+	# A save may contain stale communal directories from a removed settlement.
+	# Keep knowledge scoped to settlements that survived authoritative restore;
+	# orphaned ids must never become usable after a world load.
+	for settlement_id: String in settlement_knowledge.directories.keys().duplicate():
+		if not settlements.has(settlement_id):
+			settlement_knowledge.remove(settlement_id)
 	placed_resources = protected_cells
 	clock = SimulationClock.new()
 	if int(payload.format_version) >= 3:

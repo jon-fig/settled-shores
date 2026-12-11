@@ -61,8 +61,14 @@ var controller: NpcController = null
 var model: VillagerModel = null
 var survival := SurvivalState.new()
 var tasks := VillagerTasks.new()
+## Bounded personal resource knowledge. Both the deterministic executor and the
+## LLM controller read this same memory through the task pipeline.
+var memory := ResourceMemory.new()
+## Local, transient failure cooldowns used for task selection and recovery.
+var failures := FailureMemory.new()
 var _navigation_request: NavigationSearch
 var _path_budget := VoxelNavigation.DEFAULT_MAX_NODES
+var _last_move_priority := NavigationPolicy.PRIORITY_WORK
 ## Private perception buffer. Events are copied in only when this actor can
 ## actually hear or observe them; despawning discards the buffer.
 var inbox := PerceptionInbox.new()
@@ -163,12 +169,13 @@ func cancel_task() -> Dictionary:
 
 ## Requests a walk to a (possibly snapped) walkable cell.
 ## Returns false when the destination is unreachable within the search bound.
-func move_to_cell(goal: Vector3i, max_nodes := VoxelNavigation.DEFAULT_MAX_NODES) -> bool:
+func move_to_cell(goal: Vector3i, max_nodes := VoxelNavigation.DEFAULT_MAX_NODES, priority := NavigationPolicy.PRIORITY_WORK) -> bool:
 	if world == null or state == STATE_INTERACTING:
 		return false
 	stop_moving()
 	replan_count = 0
 	_path_budget = max_nodes
+	_last_move_priority = priority
 	destination = goal
 	if not is_inside_tree() or not world.is_inside_tree():
 		return accept_route(VoxelNavigation.find_path(world, get_cell(), goal, max_nodes))
@@ -178,7 +185,7 @@ func move_to_cell(goal: Vector3i, max_nodes := VoxelNavigation.DEFAULT_MAX_NODES
 		_navigation_request = null
 		return accept_route(immediate)
 	var extended := NavigationPolicy.EXTENDED_NODES if max_nodes == NavigationPolicy.STANDARD_NODES else max_nodes
-	if not world.navigation.submit(_navigation_request, self, extended):
+	if not world.navigation.submit(_navigation_request, self, extended, priority):
 		_navigation_request = null
 		last_failure = "Navigation queue is full."
 		return false
@@ -612,7 +619,7 @@ func _replan_current() -> bool:
 	if replan_count > MAX_REPLANS_PER_GOAL:
 		return false
 	var count := replan_count
-	var accepted := move_to_cell(destination, _path_budget)
+	var accepted := move_to_cell(destination, _path_budget, _last_move_priority)
 	replan_count = count
 	return accepted
 
@@ -694,6 +701,80 @@ func _update_sleep_pose(delta: float) -> void:
 # Diagnostics / persistence
 # ---------------------------------------------------------------------------
 
+## Merged personal and settlement candidates for one memory category. Personal
+## entries win ties; a substantially closer settlement discovery can still win.
+func resource_candidates(category: String, origin: Vector3i, max_distance := 48.0, limit := 6) -> Array[Dictionary]:
+	var merged: Dictionary = {}
+	for entry: Dictionary in memory.candidates(category, origin, max_distance, limit):
+		entry["provenance"] = "personal"
+		merged[ResourceMemory.key_of(ResourceMemory.cell_of(entry))] = entry
+	if world != null:
+		var settlement_id: String = world.settlement_knowledge.directory_id(npc_id, world.settlements)
+		if settlement_id != "":
+			for entry: Dictionary in world.settlement_knowledge.entries_for(settlement_id, category, origin, max_distance, limit):
+				var key := ResourceMemory.key_of(ResourceMemory.cell_of(entry))
+				if merged.has(key):
+					continue
+				entry["provenance"] = "settlement"
+				entry["settlement_id"] = settlement_id
+				merged[key] = entry
+	var result: Array[Dictionary] = []
+	for entry: Dictionary in merged.values():
+		result.append(entry)
+	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var score_a := (200.0 if bool(a.get("available", false)) else -140.0) - float(a.get("distance", 0.0)) * 4.0 - float(a.get("failures", 0)) * 45.0
+		var score_b := (200.0 if bool(b.get("available", false)) else -140.0) - float(b.get("distance", 0.0)) * 4.0 - float(b.get("failures", 0)) * 45.0
+		if score_a != score_b:
+			return score_a > score_b
+		# Deterministic tie-break so equal scores follow a stable,
+		# discovery-like order (lower layer, then lower x).
+		var cell_a := ResourceMemory.cell_of(a)
+		var cell_b := ResourceMemory.cell_of(b)
+		if cell_a.z != cell_b.z:
+			return cell_a.z < cell_b.z
+		return cell_a.x < cell_b.x)
+	return result.slice(0, maxi(0, limit))
+
+func knows_category(category: String) -> bool:
+	if memory.has_available(category):
+		return true
+	if world == null:
+		return false
+	var settlement_id: String = world.settlement_knowledge.directory_id(npc_id, world.settlements)
+	if settlement_id == "":
+		return false
+	var directory := world.settlement_knowledge.directory(settlement_id, false)
+	return directory != null and directory.has_available(category)
+
+## Records a discovery in personal memory and, when the villager belongs to a
+## settlement, in that settlement's shared directory. Membership is looked up
+## live, so leaving a settlement stops future sharing automatically.
+func remember_resource(cell: Vector3i, category: String, block: int, stand: Vector3i, now_minutes: float, provenance := "discovery") -> void:
+	memory.record(cell, category, block, stand, true, now_minutes, provenance)
+	# New relevant knowledge permits earlier reconsideration of a local failure.
+	for task_resource: String in ResourceKinds.TASK_RESOURCES:
+		if String(ResourceKinds.TASK_RESOURCES[task_resource]) == category:
+			failures.clear("gather", task_resource, cell)
+	if category == "water":
+		failures.clear("drink", "water", cell)
+		failures.clear("fill_bucket", "water", cell)
+	var settlement_id := ""
+	if world != null:
+		settlement_id = world.settlement_knowledge.directory_id(npc_id, world.settlements)
+	if settlement_id != "":
+		world.settlement_knowledge.record(settlement_id, cell, category, block, stand, true, now_minutes, "shared")
+
+func forget_resource(cell: Vector3i, category: String) -> void:
+	memory.mark_unavailable(cell, _now_minutes())
+	var settlement_id := ""
+	if world != null:
+		settlement_id = world.settlement_knowledge.directory_id(npc_id, world.settlements)
+	if settlement_id != "":
+		world.settlement_knowledge.mark_unavailable(settlement_id, cell, _now_minutes())
+
+func _now_minutes() -> float:
+	return world.clock.total_minutes if world != null else 0.0
+
 func get_debug_info() -> Dictionary:
 	return {
 		"id": npc_id,
@@ -703,6 +784,7 @@ func get_debug_info() -> Dictionary:
 		"destination": destination,
 		"path_length": path.size(),
 		"navigation_pending": _navigation_request != null,
+		"navigation_priority": NavigationPolicy.PRIORITY_NAMES[clampi(_last_move_priority, 0, NavigationPolicy.PRIORITY_NAMES.size() - 1)],
 		"navigation": world.navigation.diagnostics() if world != null else {},
 		"path_index": _path_index,
 		"path_valid": _path_valid,
@@ -715,6 +797,9 @@ func get_debug_info() -> Dictionary:
 		"rest_decision": rest_decision,
 		"controller": controller.controller_id() if controller != null else "none",
 		"rest": tasks.rest_context(self) if world != null else {},
+		"resource_memory": {"entries": memory.count(), "categories": memory.categories(), "hits": memory.hits, "stale": memory.stale},
+		"failures": failures.diagnostics(world.clock.total_minutes) if world != null else {},
+		"failure_events": failures.last_events.duplicate(true),
 	}
 
 func to_save_entry() -> Dictionary:
@@ -725,6 +810,7 @@ func to_save_entry() -> Dictionary:
 		"appearance": NpcDefinition.to_hex(appearance),
 		"position": [get_world_position().x, get_world_position().y, get_world_position().z],
 		"state": get_state_name(),
+		"resource_memory": memory.save_data(),
 	}
 
 func _exit_tree() -> void:

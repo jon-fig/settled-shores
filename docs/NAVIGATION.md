@@ -39,8 +39,12 @@ unit scans one bounded-height column or expands one flood cell. The ceiling is
 checked between units, so it is a tuning target, not a hard frame-time guarantee.
 Diagnostics report work units separately from resource-specific A* expansions.
 
-All requests receive equal service, including urgent needs and routine work.
-There is no priority weighting in this phase; round robin prevents starvation.
+The scheduler still gives all queued requests equal service; round robin
+prevents starvation. The task-selection layer adds Phase 2 gating without
+rejecting explicit submissions: a need latched by survival thresholds
+suspends non-essential active work, and a locally failed resource is
+deprioritized for the same locality only while its failure cooldown is
+active.
 Owners are weakly referenced. Cancellation removes queued work; actor teardown,
 world clear, load and menu teardown cancel transient requests. Completed A*
 frontiers and caches are released. Queues and frontiers are never serialized.
@@ -61,7 +65,8 @@ flood can continue to 1,800 cells when absence has not already been established.
 The flood retains its frontier up to that final ceiling from the beginning.
 There are at most 8,192 A* expansions, 1,800 visited flood cells and 4,225 surface
 columns in a default search. Search-local candidate/column sets are bounded by
-those limits and the world's fixed height. No persistent location memory exists.
+those limits and the world's fixed height. Ordinary search discovery records
+locations in the Phase 2 memory (see [Resource memory](#resource-memory)).
 
 The original outward spiral and deterministic interaction ordering are retained.
 Equivalent stand destinations are deduplicated. Each resource gets one approach
@@ -86,6 +91,54 @@ calls advance up to 128 work units and are not the live frame scheduling path.
 Successful probes return their route. Successful floods reconstruct a route
 from flood parents. The executor reuses it only with a compatible actor position
 and world revision, validating all edges again if the revision changed.
+
+## Resource memory
+
+`ResourceMemory` (`scripts/npc/resource_memory.gd`) is a bounded, per-villager
+memory of useful resource locations. Entries are keyed by cell, so a repeated
+discovery updates the existing entry in place. Bounds are 64 total entries and
+10 per category; eviction prefers unavailable, failure-prone and older
+entries. Candidates are distance-bounded and ordered by usefulness: available
+entries score above unavailable ones, then distance, then failure counts.
+
+Every use revalidates the live voxel data: the block must still match the
+category, placed (built) cells are never targets, and the remembered
+interaction position is only a hint — a fresh walkable stand is derived when
+the stored stand no longer qualifies. Stale or vanished targets invalidate the
+memory entry (personal and settlement) and count as one task retry before
+discovery runs again. A route or stand failure keeps the entry (failure count
+grows) instead of blacklisting the location; budget exhaustion is recorded
+inconclusive and never marks absence.
+
+Memory-assisted tasks flow through the same approach/work pipeline as
+search-found work. Memory discovery is gated: it does not run when the task
+already has a valid target, when navigation is underway, when a search is
+pending, or when a timed interaction is in progress. Exhausted memory simply
+falls back to ordinary `ResourceSearch` on the next tick.
+
+## Shared settlement knowledge
+
+`SettlementKnowledge` (`scripts/settlement/settlement_knowledge.gd`) owns
+bounded `ResourceMemory` directories per settlement, addressed by the
+authoritative settlement identity from the `SettlementRegistry`. Membership is
+never copied: a villager asks for its current home settlement on each search,
+so leaving removes access immediately and joining grants access to the existing
+directory. Individual navigation failure (`mark_failure`) is not shared as a
+negative fact; only depletion (`mark_unavailable`) or a successful harvest
+updates communal availability. Settlement removal erases its directory, and
+world clear/reload starts empty. Save data carries the directories as optional
+rows.
+
+## Failure memory
+
+`FailureMemory` (`scripts/npc/failure_memory.gd`) scopes cooldowns to
+action + resource + a 16-block locality bucket, so a failed objective near one
+area does not disable the same objective across the island. Cooldowns grow with
+consecutive failures under unchanged circumstances
+(`base * 2^(count-1)`, capped at 720 minutes) and reset on success, `clear()` or
+new relevant knowledge. Budget-exhausted searches are inconclusive: they get
+a shorter cooldown and never mark the resource absent. `CANCELLED` is never a
+failure. Records are transient and are not serialized.
 
 ## Failure and invalidation
 

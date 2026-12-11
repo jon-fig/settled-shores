@@ -326,7 +326,10 @@ func _tasks(tf: TestFramework) -> void:
 	jobs.tick(npc, 0.1)
 	world.remove_block(first)
 	jobs.tick(npc, 0.1)
-	tf.equal(jobs.current.get("retries"), 1, "a vanished work target uses one retry")
+	# Phase 2 memory-first discovery invalidated the vanished cell (its stale
+	# entry no longer matches), so the task targets the surviving remembered
+	# resource instead of retrying the vanished one.
+	tf.equal(jobs._target, alternate, "vanished work target is not reused")
 	jobs.tick(npc, SurvivalBalance.TREE_HAND_SECONDS + 0.5)
 	tf.check(jobs.last_result.get("status") == "completed" and world.get_block(alternate) == Blocks.AIR, "NPC retargets and collects only the remaining resource")
 	npc.request_task(request)
