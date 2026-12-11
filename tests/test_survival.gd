@@ -326,9 +326,10 @@ func _tasks(tf: TestFramework) -> void:
 	jobs.tick(npc, 0.1)
 	world.remove_block(first)
 	jobs.tick(npc, 0.1)
-	# Phase 2 memory-first discovery invalidated the vanished cell (its stale
-	# entry no longer matches), so the task targets the surviving remembered
-	# resource instead of retrying the vanished one.
+	# The edit invalidates the active target and consumes one bounded task retry.
+	# Discovery resumes on the following tick, with the vanished cell excluded.
+	tf.check(jobs._skip.has(first), "vanished work target is excluded from the retry search")
+	jobs.tick(npc, 0.1)
 	tf.equal(jobs._target, alternate, "vanished work target is not reused")
 	jobs.tick(npc, SurvivalBalance.TREE_HAND_SECONDS + 0.5)
 	tf.check(jobs.last_result.get("status") == "completed" and world.get_block(alternate) == Blocks.AIR, "NPC retargets and collects only the remaining resource")
@@ -356,6 +357,19 @@ func _tasks(tf: TestFramework) -> void:
 	hungry.tick(npc, 1.0)
 	npc.survival.tick_restoration(6.0)
 	tf.check(hungry.last_need_result.get("status") == "completed" and npc.survival.needs.satiety > 4, "critical hunger harvests a reachable bush and eats")
+	var interruption := VillagerTasks.new()
+	var interrupted_outcomes: Array[Dictionary] = []
+	var interruption_starts: Array[Dictionary] = []
+	interruption.finished.connect(func(result: Dictionary) -> void: interrupted_outcomes.append(result))
+	interruption.started.connect(func(task: Dictionary) -> void: interruption_starts.append(task))
+	npc.survival.needs = {"satiety": 100.0, "hydration": 100.0, "energy": 2.0}
+	npc.survival.inventory.add("food")
+	interruption.tick(npc, 0.1)
+	tf.check(interruption.current.get("maintenance", false) and interruption.current.get("request", {}).get("action", "") == "rest", "critical energy starts maintenance rest")
+	npc.survival.needs.satiety = 0.0
+	interruption.tick(npc, 0.1)
+	tf.check(not interrupted_outcomes.is_empty() and interrupted_outcomes[0].get("status", "") == "cancelled", "urgent need gives interrupted maintenance task a terminal cancellation")
+	tf.check(interruption_starts.size() >= 2 and interruption_starts.back().get("request", {}).get("action", "") == "eat", "urgent meal starts after maintenance rest cancellation")
 	var bad := checkpoint.duplicate(true)
 	bad.suspended.retries = 500
 	tf.check(resumed.restore(bad) != "", "malformed checkpoint rejected before replacing the live job")

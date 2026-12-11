@@ -15,6 +15,7 @@ extends RefCounted
 
 const MAX_ENTRIES := 64
 const PER_CATEGORY := 10
+const UNAVAILABLE_RECHECK_MINUTES := 240.0
 
 var max_entries := MAX_ENTRIES
 var per_category := PER_CATEGORY
@@ -87,10 +88,15 @@ func has_available(category: String) -> bool:
 ## Bounded, sorted candidate list for one request. Personal memory is passed in
 ## with provenance "personal"; callers merge settlement entries themselves so
 ## they can prefer the closer/useful entry instead of a blind source priority.
-func candidates(category: String, origin: Vector3i, max_distance := 48.0, limit := 6) -> Array[Dictionary]:
+func candidates(category: String, origin: Vector3i, max_distance := 48.0, limit := 6, now_minutes := -1.0) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for entry: Dictionary in entries.values():
 		if String(entry.get("category", "")) != category:
+			continue
+		# A depleted location remains eligible for later reconsideration, but
+		# should not consume a memory attempt on every intervening task request.
+		if now_minutes >= 0.0 and not bool(entry.get("available", false)) \
+			and now_minutes < float(entry.get("seen", 0.0)) + UNAVAILABLE_RECHECK_MINUTES:
 			continue
 		var cell := cell_of(entry)
 		var distance := Vector3(cell).distance_to(Vector3(origin))

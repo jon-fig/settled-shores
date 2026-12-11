@@ -14,6 +14,8 @@ const PER_CATEGORY := 24
 var directories: Dictionary = {}
 var shared_records := 0
 var shared_uses := 0
+var shared_candidates_returned := 0
+var shared_candidate_uses := 0
 
 func directory_id(villager_id: String, registry: SettlementRegistry) -> String:
 	if registry == null:
@@ -42,12 +44,16 @@ func record(settlement_id: String, cell: Vector3i, category: String, block: int,
 		shared_records += 1
 	return stored
 
-func entries_for(settlement_id: String, category: String, origin: Vector3i, max_distance := 48.0, limit := 6) -> Array[Dictionary]:
+func entries_for(settlement_id: String, category: String, origin: Vector3i, max_distance := 48.0, limit := 6, now_minutes := -1.0) -> Array[Dictionary]:
 	var memory := directory(settlement_id, false)
 	if memory == null:
 		return []
 	shared_uses += 1
-	return memory.candidates(category, origin, max_distance, limit)
+	var result := memory.candidates(category, origin, max_distance, limit, now_minutes)
+	shared_candidates_returned += result.size()
+	if not result.is_empty():
+		shared_candidate_uses += 1
+	return result
 
 func mark_success(settlement_id: String, cell: Vector3i, stand: Vector3i, block: int, now_minutes: float) -> void:
 	var memory := directory(settlement_id, false)
@@ -83,9 +89,13 @@ func clear() -> void:
 	directories.clear()
 	shared_records = 0
 	shared_uses = 0
+	shared_candidates_returned = 0
+	shared_candidate_uses = 0
 
 func diagnostics(settlement_id := "") -> Dictionary:
-	var result := {"settlements": directories.size(), "entries": total_entries(), "shared_records": shared_records, "shared_uses": shared_uses}
+	var result := {"settlements": directories.size(), "entries": total_entries(), "shared_records": shared_records,
+		"shared_uses": shared_uses, "shared_candidate_uses": shared_candidate_uses,
+		"shared_candidates_returned": shared_candidates_returned}
 	if settlement_id != "":
 		var memory := directory(settlement_id, false)
 		result["settlement_id"] = settlement_id

@@ -63,6 +63,7 @@ var _memory_last := Vector3i.ZERO
 var _target_stand := Vector3i.ZERO
 var _task_origin := Vector3i.ZERO
 var _task_resource := ""
+var _task_sequence := 0
 ## Lightweight counters consumed by benchmark-only instrumentation. These do
 ## not alter task selection or execution and remain bounded scalar values.
 var memory_metrics := {
@@ -248,10 +249,12 @@ func _start(npc: Villager, request: Dictionary, maintenance: bool) -> void:
 	npc.stop_moving()
 	rest.reset(npc)
 	_reset_execution()
+	_task_sequence += 1
 	_social_suspended = false
 	current = {
 		"request": request.duplicate(true), "status": "pending", "collected": 0,
 		"remaining": TIMEOUT, "retries": 0, "maintenance": maintenance,
+		"task_id": "%s:%d" % [npc.npc_id, _task_sequence],
 	}
 	_task_origin = npc.get_cell()
 	_task_resource = String(request.get("resource", request.get("action", "")))
@@ -306,6 +309,7 @@ func _reset_execution() -> void:
 func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
 	var result: Dictionary = current.request.duplicate(true)
 	result.status = status
+	result.task_id = String(current.get("task_id", ""))
 	if not _diagnostics.is_empty():
 		result.diagnostics = _diagnostics.duplicate(true)
 	if result.action == "gather":
@@ -451,9 +455,10 @@ func _check_needs(npc: Villager, delta: float) -> void:
 		if need_resource != "" and reserve > critical_threshold and npc.failures.is_blocked(action, need_resource, npc.get_cell(), npc.world.clock.total_minutes):
 			continue
 		if not current.is_empty():
-			if current.request.action == action or reserve > critical_threshold:
+			var active_request: Dictionary = current.get("request", {})
+			if active_request.get("action", "") == action or reserve > critical_threshold:
 				continue
-			if current.request.action in ["eat", "drink"]:
+			if active_request.get("action", "") in ["eat", "drink"]:
 				continue
 		if reserve < lowest:
 			lowest = reserve
@@ -465,10 +470,17 @@ func _check_needs(npc: Villager, delta: float) -> void:
 	if candidate == "":
 		return
 	if not current.is_empty():
-		if current.request.action == "rest":
-			last_rest_result = {"action": "rest", "status": "interrupted", "reason": "Critical need: " + candidate}
+		var active_request: Dictionary = current.get("request", {})
+		if active_request.get("action", "") == "rest":
+			var rest_interruption := {"action": "rest", "status": "interrupted", "reason": "Critical need: " + candidate}
+			last_rest_result = rest_interruption
 			_cooldowns.rest = NEED_COOLDOWN
-		if not current.maintenance:
+			if bool(current.get("maintenance", false)):
+				# Maintenance work has no suspended task to resume. Finish the
+				# interrupted rest explicitly so every started task has an outcome.
+				_finish(npc, "cancelled", "Interrupted by critical need: " + candidate)
+				last_rest_result = rest_interruption
+		if not current.is_empty() and not bool(current.get("maintenance", false)):
 			current.status = "suspended"
 			suspended = current
 	_start(npc, {"action": candidate}, true)

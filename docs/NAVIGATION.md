@@ -39,12 +39,14 @@ unit scans one bounded-height column or expands one flood cell. The ceiling is
 checked between units, so it is a tuning target, not a hard frame-time guarantee.
 Diagnostics report work units separately from resource-specific A* expansions.
 
-The scheduler still gives all queued requests equal service; round robin
-prevents starvation. The task-selection layer adds Phase 2 gating without
-rejecting explicit submissions: a need latched by survival thresholds
-suspends non-essential active work, and a locally failed resource is
-deprioritized for the same locality only while its failure cooldown is
-active.
+The scheduler uses weighted round robin: urgent survival requests receive up
+to four work units per turn, preventive requests two, and ordinary and idle
+requests one each. Every queued request receives a turn; aging promotes a
+waiting request one class after each eight frames, preventing indefinite
+starvation. The task-selection layer adds gating without rejecting explicit
+submissions: a need latched by survival thresholds suspends non-essential
+active work, and a locally failed resource is deprioritized for the same
+locality only while its failure cooldown is active.
 Owners are weakly referenced. Cancellation removes queued work; actor teardown,
 world clear, load and menu teardown cancel transient requests. Completed A*
 frontiers and caches are released. Queues and frontiers are never serialized.
@@ -100,6 +102,9 @@ discovery updates the existing entry in place. Bounds are 64 total entries and
 10 per category; eviction prefers unavailable, failure-prone and older
 entries. Candidates are distance-bounded and ordered by usefulness: available
 entries score above unavailable ones, then distance, then failure counts.
+Unavailable entries are temporarily omitted for 240 simulation minutes after
+their last unavailability check, then become candidates again so regrowth or a
+world change can be discovered without repeating stale checks on every task.
 
 Every use revalidates the live voxel data: the block must still match the
 category, placed (built) cells are never targets, and the remembered

@@ -705,13 +705,14 @@ func _update_sleep_pose(delta: float) -> void:
 ## entries win ties; a substantially closer settlement discovery can still win.
 func resource_candidates(category: String, origin: Vector3i, max_distance := 48.0, limit := 6) -> Array[Dictionary]:
 	var merged: Dictionary = {}
-	for entry: Dictionary in memory.candidates(category, origin, max_distance, limit):
+	var now_minutes := world.clock.total_minutes if world != null else -1.0
+	for entry: Dictionary in memory.candidates(category, origin, max_distance, limit, now_minutes):
 		entry["provenance"] = "personal"
 		merged[ResourceMemory.key_of(ResourceMemory.cell_of(entry))] = entry
 	if world != null:
 		var settlement_id: String = world.settlement_knowledge.directory_id(npc_id, world.settlements)
 		if settlement_id != "":
-			for entry: Dictionary in world.settlement_knowledge.entries_for(settlement_id, category, origin, max_distance, limit):
+			for entry: Dictionary in world.settlement_knowledge.entries_for(settlement_id, category, origin, max_distance, limit, now_minutes):
 				var key := ResourceMemory.key_of(ResourceMemory.cell_of(entry))
 				if merged.has(key):
 					continue
