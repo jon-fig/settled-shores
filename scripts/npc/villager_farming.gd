@@ -106,12 +106,15 @@ func _approach(npc: Villager, target: Vector3i) -> Variant:
 
 ## The deterministic gardeners share a small area around their home. Planning
 ## runs on the controller's work cadence. It never runs a navigation search.
-static func next_job(npc: Villager, skip: Vector3i) -> Dictionary:
+static func next_job(npc: Villager, skip: Vector3i, preferred := BedSites.NONE) -> Dictionary:
 	var world := npc.world
 	var bag := npc.survival.inventory
 	var plots := world.farm.nearby(npc.home_cell, PLOT_RADIUS, 3)
 	var origin := npc.get_cell()
-	plots.sort_custom(func(a: Agriculture.Plot, b: Agriculture.Plot) -> bool: return a.cell.distance_squared_to(origin) < b.cell.distance_squared_to(origin))
+	plots.sort_custom(func(a: Agriculture.Plot, b: Agriculture.Plot) -> bool:
+		if preferred != BedSites.NONE and (a.cell == preferred) != (b.cell == preferred):
+			return a.cell == preferred
+		return a.cell.distance_squared_to(origin) < b.cell.distance_squared_to(origin))
 	for plot: Agriculture.Plot in plots:
 		if plot.cell == skip or owner(world, plot.cell) != null:
 			continue
@@ -136,7 +139,7 @@ static func next_job(npc: Villager, skip: Vector3i) -> Dictionary:
 			if bag.count("bucket_water") > 0:
 				return {"action": "water", "soil": at}
 			if bag.count("bucket_empty") > 0:
-				return {"action": "fill_bucket"}
+				return {"action": "fill_bucket", "soil": VillagerRest.coordinates(plot.cell)}
 			return _make(bag, "bucket_empty")
 	if plots.size() >= LOCAL_PLOTS or world.farm.plots.size() + world.farm.reservations.size() >= VILLAGE_PLOTS:
 		return {}
@@ -146,6 +149,26 @@ static func next_job(npc: Villager, skip: Vector3i) -> Dictionary:
 	if bag.count("stone_hoe") == 0:
 		return _make(bag, "stone_hoe")
 	return {"action": "till", "soil": VillagerRest.coordinates(soil_cell)}
+
+## Selects a mature settlement crop that can be committed to the villager's
+## inventory. Need maintenance uses this before searching for wild berries.
+static func mature_food_job(npc: Villager) -> Dictionary:
+	var world := npc.world
+	var bag := npc.survival.inventory
+	var plots := world.farm.nearby(npc.home_cell, PLOT_RADIUS, 3)
+	plots.sort_custom(func(a: Agriculture.Plot, b: Agriculture.Plot) -> bool:
+		return a.cell.distance_squared_to(npc.get_cell()) < b.cell.distance_squared_to(npc.get_cell()))
+	for plot: Agriculture.Plot in plots:
+		var held := owner(world, plot.cell)
+		if held != null and held != npc:
+			continue
+		world.farm.settle(plot)
+		if not plot.mature():
+			continue
+		var crop_yield: Dictionary = Crops.TYPES[plot.crop]["yield"]
+		if bag.can_exchange({}, crop_yield) == "":
+			return {"action": "harvest", "soil": VillagerRest.coordinates(plot.cell)}
+	return {}
 
 static func till_site(npc: Villager, skip := BedSites.NONE) -> Vector3i:
 	var home := npc.home_cell

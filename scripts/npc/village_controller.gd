@@ -27,7 +27,14 @@ func update(npc: Node, delta: float) -> void:
 			var last := villager.tasks.last_result
 			if last.get("status") == "failed" and last.has("soil"):
 				_last_failed_plot = VillagerFarming.soil_of(last)
-			request = VillagerFarming.next_job(villager, _last_failed_plot)
+			var objective: Dictionary = villager.tasks.active_objective
+			var preferred := Vector3i.ZERO
+			if objective.get("kind", "") == "farm":
+				preferred = objective.get("target_pos", Vector3i.ZERO)
+			request = VillagerFarming.next_job(villager, _last_failed_plot, preferred)
+			if preferred != Vector3i.ZERO and request.get("action", "") != "fill_bucket" \
+				and (not request.has("soil") or VillagerFarming.soil_of(request) != preferred):
+				villager.tasks._clear_objective()
 			# Hungry gardeners can harvest or maintain an existing crop.
 			# Watering and filling a bucket do not consume food, and letting a
 			# thirsty crop stall can prevent the next harvest that feeds them.

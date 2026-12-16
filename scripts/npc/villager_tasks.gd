@@ -64,6 +64,12 @@ var _target_stand := Vector3i.ZERO
 var _task_origin := Vector3i.ZERO
 var _task_resource := ""
 var _task_sequence := 0
+## Session-only high-level need/work intention retained across prerequisite tasks.
+var active_objective := {"kind": "none", "phase": "resolve_prereq", "target_pos": Vector3i.ZERO,
+	"target_id": "", "started_at": 0.0, "attempt_sig": "", "failure_count": 0}
+## A failed need can be temporarily displaced by the other survival need. Keep
+## its unchanged-state suppression signature until that need's context changes.
+var _need_suppressed_signatures := {}
 ## Lightweight counters consumed by benchmark-only instrumentation. These do
 ## not alter task selection or execution and remain bounded scalar values.
 var memory_metrics := {
@@ -214,7 +220,14 @@ static func validate_request(raw: Variant) -> String:
 			if not raw.name is String or String(raw.name).strip_edges() == "":
 				return "Invalid settlement name."
 		"eat", "drink", "rest", "fill_bucket":
-			pass
+			if raw.action == "fill_bucket" and raw.has("soil"):
+				allowed.append("soil")
+				var soil_coords: Variant = raw.soil
+				if not soil_coords is Array or soil_coords.size() != 3:
+					return "Expected three coordinates for soil."
+				for axis: Variant in soil_coords:
+					if not Items.whole(axis, 0, 65535):
+						return "Invalid soil coordinate."
 		_:
 			return "Unknown task."
 	for key: Variant in raw:
@@ -249,6 +262,12 @@ func submit(npc: Villager, request: Variant) -> Dictionary:
 	return {"status": "pending", "action": request.action}
 
 func _start(npc: Villager, request: Dictionary, maintenance: bool) -> void:
+	if request.action in FarmActions.ACTIONS and not maintenance:
+		active_objective = {"kind": "farm", "phase": "acquire", "target_pos": VillagerFarming.soil_of(request),
+			"target_id": "", "started_at": npc.world.clock.total_minutes, "attempt_sig": "", "failure_count": 0}
+	elif request.action == "fill_bucket" and request.has("soil"):
+		active_objective = {"kind": "farm", "phase": "resolve_prereq", "target_pos": VillagerFarming.soil_of(request),
+			"target_id": "", "started_at": npc.world.clock.total_minutes, "attempt_sig": "", "failure_count": 0}
 	npc.stop_moving()
 	rest.reset(npc)
 	_reset_execution()
@@ -310,6 +329,8 @@ func _reset_execution() -> void:
 	_target_stand = Vector3i.ZERO
 
 func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
+	var failed_need_kind := String(active_objective.get("kind", "")) \
+		if status == "failed" and active_objective.get("kind", "") in ["food", "water"] else ""
 	var result: Dictionary = current.request.duplicate(true)
 	result.status = status
 	result.task_id = String(current.get("task_id", ""))
@@ -323,6 +344,19 @@ func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
 		last_rest_result = result.duplicate(true)
 		if status == "completed":
 			_need_latched.erase("energy")
+	if active_objective.kind in ["food", "water"]:
+		if status == "completed" and ((active_objective.kind == "food" and result.action == "eat") or (active_objective.kind == "water" and result.action == "drink")):
+			_clear_objective()
+		elif (active_objective.kind == "food" and npc.survival.meal_slot() >= 0) or (active_objective.kind == "water" and npc.survival.inventory.count("water") > 0):
+			active_objective.phase = "execute"
+		elif status == "failed":
+			active_objective.failure_count += 1
+			active_objective.attempt_sig = _objective_signature(npc, String(active_objective.kind))
+			if active_objective.failure_count >= MAX_RETRIES + 1:
+				_clear_objective()
+	elif active_objective.kind == "farm" and result.action in FarmActions.ACTIONS:
+		if status == "completed" or status == "failed":
+			_clear_objective()
 	if current.maintenance:
 		last_need_result = result
 		if status != "completed":
@@ -330,6 +364,11 @@ func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
 	else:
 		last_result = result
 	_record_outcome(npc, result, status)
+	if failed_need_kind != "":
+		var failure_signature := _objective_signature(npc, failed_need_kind)
+		_need_suppressed_signatures[failed_need_kind] = failure_signature
+		if active_objective.kind == failed_need_kind and active_objective.failure_count > 0:
+			active_objective.attempt_sig = failure_signature
 	npc.stop_moving()
 	rest.reset(npc)
 	_reset_execution()
@@ -417,6 +456,10 @@ func is_socially_suspended() -> bool:
 
 func _retry(npc: Villager, reason: String) -> void:
 	_diagnostics.code = "PATH_BLOCKED" if reason == "Route blocked." else "TARGET_INVALIDATED"
+	if active_objective.kind in ["food", "water"] and _diagnostics.code in ["PATH_BLOCKED", "TARGET_INVALIDATED"]:
+		active_objective.phase = "resolve_prereq"
+		active_objective.target_pos = Vector3i.ZERO
+		active_objective.target_id = ""
 	current.retries += 1
 	if current.retries > MAX_RETRIES:
 		_finish(npc, "failed", reason)
@@ -449,7 +492,21 @@ func _check_needs(npc: Villager, delta: float) -> void:
 		elif reserve + pending > recovered_threshold:
 			_need_latched.erase(key)
 		# A reserve that is already restoring needs no second action.
-		if not _need_latched.has(key) or _cooldowns[action] > 0.0 or pending > 0.0:
+		if not _need_latched.has(key) or pending > 0.0:
+			continue
+		var objective_kind := "food" if action == "eat" else ("water" if action == "drink" else "")
+		if objective_kind != "" and _need_suppressed_signatures.has(objective_kind):
+			if _need_suppressed_signatures[objective_kind] == _objective_signature(npc, objective_kind):
+				continue
+			_need_suppressed_signatures.erase(objective_kind)
+			_cooldowns[action] = 0.0
+		if objective_kind != "" and active_objective.kind == objective_kind and active_objective.failure_count > 0:
+			if active_objective.attempt_sig == _objective_signature(npc, objective_kind):
+				continue
+			active_objective.failure_count = 0
+			active_objective.attempt_sig = ""
+			_cooldowns[action] = 0.0
+		if _cooldowns[action] > 0.0:
 			continue
 		# Do not hammer a locally failed resource. Urgent survival may try once
 		# per need cooldown, but routine prevention waits for the cooldown or a
@@ -459,13 +516,37 @@ func _check_needs(npc: Villager, delta: float) -> void:
 			continue
 		if not current.is_empty():
 			var active_request: Dictionary = current.get("request", {})
-			if active_request.get("action", "") == action or reserve > critical_threshold:
+			if _task_acquires_need(active_request, action):
+				var acquiring_kind := "food" if action == "eat" else ("water" if action == "drink" else "")
+				if acquiring_kind != "" and active_objective.kind != acquiring_kind:
+					active_objective = {"kind": acquiring_kind, "phase": "acquire", "target_pos": _target,
+						"target_id": str(active_request.get("resource", active_request.get("action", ""))),
+						"started_at": npc.world.clock.total_minutes, "attempt_sig": "", "failure_count": 0}
+				if acquiring_kind == "food" and npc.survival.meal_slot() >= 0:
+					active_objective.phase = "execute"
+				elif acquiring_kind == "water" and npc.survival.inventory.count("water") > 0:
+					active_objective.phase = "execute"
 				continue
-			if active_request.get("action", "") in ["eat", "drink"]:
+			if active_request.get("action", "") == action:
+				continue
+			if reserve > critical_threshold or active_request.get("action", "") in ["eat", "drink"]:
 				continue
 		if reserve < lowest:
 			lowest = reserve
 			candidate = action
+	if candidate in ["eat", "drink"]:
+		var kind := "food" if candidate == "eat" else "water"
+		if active_objective.kind != kind:
+			_clear_objective()
+			active_objective = {"kind": kind, "phase": "resolve_prereq", "target_pos": Vector3i.ZERO,
+				"target_id": "", "started_at": npc.world.clock.total_minutes, "attempt_sig": "", "failure_count": 0}
+		if candidate == "eat" and npc.survival.meal_slot() == -1:
+			var crop_job := VillagerFarming.mature_food_job(npc)
+			if not crop_job.is_empty():
+				active_objective.phase = "acquire"
+				active_objective.target_pos = VillagerFarming.soil_of(crop_job)
+				_start(npc, crop_job, true)
+				return
 	if candidate == "" and current.is_empty() and _cooldowns.rest == 0.0:
 		var phase_name := DailyRoutine.phase(npc.world.clock, npc.npc_id)
 		if DailyRoutine.prefers_sleep(phase_name, npc.survival.needs.energy):
@@ -487,6 +568,57 @@ func _check_needs(npc: Villager, delta: float) -> void:
 			current.status = "suspended"
 			suspended = current
 	_start(npc, {"action": candidate}, true)
+
+func _task_acquires_need(request: Dictionary, need: String) -> bool:
+	if need in ["eat", "satiety"]:
+		return request.get("action", "") == "eat" or (request.get("action", "") == "harvest") or (request.get("action", "") == "gather" and request.get("resource", "") in ["food", "carrot", "potato"])
+	if need in ["drink", "hydration"]:
+		return request.get("action", "") == "drink"
+	return false
+
+func _objective_signature(npc: Villager, need_kind := "") -> String:
+	var origin := npc.get_cell()
+	var area := FailureMemory.area_of(origin)
+	var food_knowledge := _stable_knowledge(npc, "food", origin)
+	var water_knowledge := _stable_knowledge(npc, "water", origin)
+	var kind := String(need_kind) if need_kind != "" else String(active_objective.get("kind", ""))
+	var inventory_signature := _need_inventory_signature(npc, kind)
+	var mature_food := VillagerFarming.mature_food_job(npc) if kind == "food" else {}
+	return "%s:%d:%d:%s:%s:%s:%s" % [inventory_signature, area.x, area.z,
+		str(food_knowledge), str(water_knowledge), str(mature_food), kind]
+
+func _need_inventory_signature(npc: Villager, kind: String) -> String:
+	var bag := npc.survival.inventory
+	var relevant := {}
+	if kind == "food":
+		var food_ids: Array[String] = []
+		for item: String in Items.DEFINITIONS:
+			if String(Items.DEFINITIONS[item].get("category", "")) == "food":
+				food_ids.append(item)
+		food_ids.sort()
+		for item: String in food_ids:
+			relevant[item] = {"count": bag.count(item), "can_add": bag.can_exchange({}, {item: 1}) == ""}
+	elif kind == "water":
+		for item: String in ["water", "empty_flask"]:
+			relevant[item] = bag.count(item)
+	return str(relevant)
+
+func _stable_knowledge(npc: Villager, category: String, origin: Vector3i) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for entry: Dictionary in npc.resource_candidates(category, origin, 48.0, ResourceMemory.MAX_ENTRIES):
+		# Access attempts refresh recency and failure counts. Those are outcomes
+		# of the same search, not new resource knowledge, so they must not reopen
+		# a suppressed objective on the next tick.
+		for volatile_key: String in ["distance", "seen", "failures", "success", "inconclusive"]:
+			entry.erase(volatile_key)
+		result.append(entry)
+	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return ResourceMemory.key_of(ResourceMemory.cell_of(a)) < ResourceMemory.key_of(ResourceMemory.cell_of(b)))
+	return result
+
+func _clear_objective() -> void:
+	active_objective = {"kind": "none", "phase": "resolve_prereq", "target_pos": Vector3i.ZERO,
+		"target_id": "", "started_at": 0.0, "attempt_sig": "", "failure_count": 0}
 
 ## Preventive hydration applies only when the villager already carries water or
 ## an empty flask and knows a water source. Food prevention applies only when a
@@ -1034,6 +1166,10 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 			}, true)
 			_target = found.cell
 			_target_stand = found.stand
+			if active_objective.kind in ["food", "water"]:
+				active_objective.phase = "acquire"
+				active_objective.target_pos = found.cell
+				active_objective.target_id = str(block)
 			var category := ResourceKinds.category_for_block(block)
 			if category != "":
 				npc.remember_resource(found.cell, category, block, found.stand, npc.world.clock.total_minutes, "search")
@@ -1073,7 +1209,17 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 			return
 		if _memory_active:
 			memory_metrics.remembered_route_resolutions += 1
+			if active_objective.kind in ["food", "water"]:
+				active_objective.phase = "acquire"
+				active_objective.target_pos = _target
+				active_objective.target_id = str(block)
 		if block == Blocks.SPRING:
+			if not _valid_water_stand(npc, eye, _target):
+				if not npc.move_to_cell(_target_stand, NavigationPolicy.FARM_NODES):
+					_retry(npc, "No reachable stand beside water.")
+					return
+				_phase = "approaching"
+				return
 			if current.request.action == "fill_bucket":
 				var fill_error := WaterActions.fill_bucket(npc.world, bag, eye, _target)
 				if fill_error == "":
@@ -1114,6 +1260,11 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 			_finish(npc, "completed")
 		else:
 			_phase = ""
+
+func _valid_water_stand(npc: Villager, eye: Vector3, water: Vector3i) -> bool:
+	if not npc.world.is_walkable(npc.get_cell()) or npc.get_cell() != _target_stand:
+		return false
+	return HarvestAction.can_reach(npc.world, eye, Vector3(water) + Vector3.ONE * 0.5)
 
 ## Only committed units, budgets and intentions cross a save boundary. A load
 ## must find the target and perform any unfinished swing again.

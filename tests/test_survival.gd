@@ -314,7 +314,8 @@ func _tasks(tf: TestFramework) -> void:
 	tf.equal(jobs.last_need_result.get("status"), "failed", "unavailable food yields a result")
 	npc.survival.inventory.add("food")
 	jobs.tick(npc, 1.0)
-	tf.equal(npc.survival.inventory.count("food"), 1, "failed need is on cooldown")
+	tf.equal([jobs.last_need_result.get("status", ""), npc.survival.inventory.count("food")], ["completed", 0],
+		"new food inventory permits an immediate retry after a failed need")
 	jobs.submit(npc, request)
 	for _i in range(80):
 		jobs.tick(npc, 0.1)
@@ -568,17 +569,99 @@ func _hungry_farm_maintenance(tf: TestFramework) -> void:
 	npc.survival.inventory.restore({"stacks":[],"equipped":""})
 	npc.survival.inventory.add("bucket_empty")
 	npc.survival.needs.satiety = 0.0
+	npc.survival.inventory.add("food")
+	var meal_tasks := VillagerTasks.new()
+	meal_tasks.tick(npc, 0.1)
+	tf.equal(meal_tasks.last_need_result.get("status", ""), "completed", "hungry villager consumes carried food immediately")
+	npc.survival.pending.satiety.clear()
+	npc.survival.pending.hydration.clear()
+	npc.survival.inventory.restore({"stacks": [], "equipped": ""})
+	plot.growth = float(Crops.TYPES["carrot"].minutes)
+	plot.moisture = Agriculture.MOIST_MINUTES
+	var hungry_tasks := VillagerTasks.new()
+	hungry_tasks.tick(npc, 0.1)
+	tf.equal(hungry_tasks.current.get("request", {}).get("action", ""), "harvest", "empty-handed hungry villager selects a mature settlement crop")
+	tf.equal(hungry_tasks.active_objective.get("kind", ""), "food", "crop acquisition retains the food objective")
+	# Resolve the acquisition through the same terminal task boundary after
+	# crediting its authoritative crop yield, then let maintenance start eating.
+	npc.survival.inventory.add("carrot", 3)
+	hungry_tasks._finish(npc, "completed")
+	tf.equal(hungry_tasks.active_objective.get("phase", ""), "execute", "crop acquisition advances the retained objective to eating")
+	hungry_tasks.tick(npc, 0.1)
+	tf.equal(hungry_tasks.last_need_result.get("status", ""), "completed", "retained crop objective executes the authoritative eat action")
+	world.set_block(soil + Vector3i.UP, Blocks.CARROT)
+	plot = world.farm.plots[soil]
+	plot.growth = 120.0
+	plot.moisture = 100.0
+	var acquiring := VillagerTasks.new()
+	npc.survival.inventory.restore({"stacks": [], "equipped": ""})
+	npc.survival.pending.satiety.clear()
+	npc.survival.pending.hydration.clear()
+	npc.survival.needs.satiety = SurvivalState.CRITICAL_RESERVE
+	world.set_block(Vector3i(9, 11, 8), Blocks.BUSH)
+	acquiring.submit(npc, {"action": "gather", "resource": "food"})
+	acquiring.tick(npc, 0.1)
+	acquiring._check_needs(npc, 0.1)
+	tf.equal(acquiring.current.get("request", {}).get("action", ""), "gather", "critical hunger does not preempt an active food acquisition")
+	tf.equal(acquiring.active_objective.get("kind", ""), "food", "active food gathering retains its high-level objective")
+	tf.check(acquiring.suspended.is_empty(), "food acquisition is not incorrectly suspended")
+	if not acquiring.current.is_empty():
+		acquiring.cancel(npc)
+	var suppressed := VillagerTasks.new()
+	npc.survival.needs.satiety = 0.0
+	npc.survival.inventory.restore({"stacks": [], "equipped": ""})
+	npc.survival.pending.satiety.clear()
+	npc.survival.pending.hydration.clear()
+	suppressed.active_objective.kind = "food"
+	suppressed.active_objective.failure_count = 1
+	suppressed.active_objective.attempt_sig = suppressed._objective_signature(npc)
+	suppressed._need_suppressed_signatures["food"] = suppressed.active_objective.attempt_sig
+	suppressed._need_latched.satiety = true
+	var unchanged_failure_signature: String = suppressed.active_objective.attempt_sig
+	suppressed._check_needs(npc, 0.1)
+	tf.check(suppressed.current.is_empty(), "unchanged failed food objective is suppressed")
+	npc.position += Vector3.RIGHT
+	tf.equal(suppressed._objective_signature(npc), unchanged_failure_signature,
+		"walking within the same local area does not bypass failed objective suppression")
+	npc.remember_resource(Vector3i(7, 11, 8), "food", Blocks.BUSH, Vector3i(7, 12, 8), 0.0, "search")
+	tf.check(suppressed.active_objective.attempt_sig != suppressed._objective_signature(npc), "new remembered resource changes the retry signature")
+	suppressed._check_needs(npc, 0.1)
+	tf.check(not suppressed.current.is_empty(), "changed resource knowledge allows an immediate retry")
+	suppressed.cancel(npc)
+	npc.survival.needs.satiety = 0.0
+	npc.survival.inventory.restore({"stacks": [], "equipped": ""})
+	npc.survival.inventory.add("bucket_empty")
 	var controller := VillageController.new()
 	controller.setup(11, npc.home_cell)
 	controller.update(npc, 20.0)
 	tf.equal(npc.tasks.current.get("request", {}).get("action", ""), "fill_bucket",
 		"a hungry gardener can refill water for an existing dry crop")
+	tf.equal(npc.tasks.active_objective.get("kind", ""), "farm", "bucket refill retains the target plot objective")
+	tf.equal(npc.tasks.active_objective.get("target_pos", Vector3i.ZERO), soil, "farm objective keeps the same plot through refill")
 	npc.tasks.cancel(npc)
 	npc.survival.inventory.restore({"stacks":[],"equipped":""})
 	npc.survival.inventory.add("bucket_water")
 	controller.update(npc, 20.0)
 	tf.equal(npc.tasks.current.get("request", {}).get("action", ""), "water",
 		"a hungry gardener can water an existing crop")
+	tf.equal(npc.tasks.active_objective.get("target_pos", Vector3i.ZERO), soil, "watering resumes at the retained plot")
+	var other: Villager = preload("res://scenes/villager.tscn").instantiate()
+	other.world = world
+	world.farm.reservations[soil] = weakref(other)
+	npc.tasks.cancel(npc)
+	controller.update(npc, 20.0)
+	tf.check(npc.tasks.active_objective.get("kind", "") != "farm", "plot claim by another villager invalidates the retained objective")
+	other.free()
+	npc.position = world.spawn_position
+	var water := npc.get_cell() + Vector3i.RIGHT
+	world.set_block(water, Blocks.SPRING)
+	var water_tasks := VillagerTasks.new()
+	water_tasks._target_stand = npc.get_cell()
+	tf.check(water_tasks._valid_water_stand(npc, npc.get_world_position() + Vector3.UP * 1.35, water),
+		"refill execution accepts a reachable adjacent standing cell")
+	water_tasks._target_stand = npc.get_cell() + Vector3i.RIGHT
+	tf.check(not water_tasks._valid_water_stand(npc, npc.get_world_position() + Vector3.UP * 1.35, water),
+		"refill execution rejects a villager outside its validated stand cell")
 	npc.free()
 	world.free()
 
