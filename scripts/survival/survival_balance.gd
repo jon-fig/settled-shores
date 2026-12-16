@@ -60,19 +60,19 @@ const DEFAULT_CRAFT_SECONDS := 2.0
 ## time the restoration takes to drip in after the eating/drinking moment.
 ## Water is not food, so its satiety value is zero.
 const NUTRITION := {
-	"food": {"satiety": 4.0, "hydration": 3.0, "seconds": 5.0},
-	"carrot": {"satiety": 8.0, "hydration": 3.0, "seconds": 6.0},
-	"tomato": {"satiety": 6.0, "hydration": 7.0, "seconds": 6.0},
-	"potato": {"satiety": 12.0, "hydration": 1.0, "seconds": 7.0},
-	"coconut": {"satiety": 15.0, "hydration": 20.0, "seconds": 8.0},
-	"wheat": {"satiety": 3.0, "hydration": 0.0, "seconds": 5.0},
+	"food": {"satiety": 8.0, "hydration": 5.0, "seconds": 5.0},
+	"wheat": {"satiety": 6.0, "hydration": 0.0, "seconds": 5.0},
+	"tomato": {"satiety": 14.0, "hydration": 10.0, "seconds": 6.0},
+	"carrot": {"satiety": 18.0, "hydration": 4.0, "seconds": 6.0},
+	"potato": {"satiety": 20.0, "hydration": 2.0, "seconds": 7.0},
+	"coconut": {"satiety": 24.0, "hydration": 28.0, "seconds": 8.0},
 	"water": {"satiety": 0.0, "hydration": 30.0, "seconds": 4.0},
 	# Round 4 prepared meals use the same gradual restoration queue. Soup and
 	# stew replace a container that is returned atomically with the meal.
-	"baked_potato": {"satiety": 20.0, "hydration": 1.0, "seconds": 8.0},
-	"bread": {"satiety": 25.0, "hydration": 0.0, "seconds": 10.0},
-	"vegetable_soup": {"satiety": 28.0, "hydration": 18.0, "seconds": 10.0},
-	"hearty_vegetable_stew": {"satiety": 55.0, "hydration": 22.0, "seconds": 14.0},
+	"baked_potato": {"satiety": 34.0, "hydration": 2.0, "seconds": 8.0},
+	"bread": {"satiety": 42.0, "hydration": 0.0, "seconds": 10.0},
+	"vegetable_soup": {"satiety": 48.0, "hydration": 25.0, "seconds": 10.0},
+	"hearty_vegetable_stew": {"satiety": 75.0, "hydration": 30.0, "seconds": 14.0},
 }
 const EMPTY_NUTRITION := {"satiety": 0.0, "hydration": 0.0, "seconds": 0.0}
 ## Meals that consume a reusable container and return it in the same

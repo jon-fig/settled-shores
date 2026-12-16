@@ -10,6 +10,7 @@ func run(tf: TestFramework) -> void:
 	_character_family(tf)
 	_inventory(tf)
 	_recipes(tf)
+	_nutrition_values(tf)
 	_time_and_needs(tf)
 	_harvesting(tf)
 	_water_refill(tf)
@@ -87,6 +88,24 @@ func _recipes(tf: TestFramework) -> void:
 	tf.equal(small.count("log"), 2, "no ingredient lost to overflow")
 	tf.equal(Recipes.craft(small, "plank", 2), "", "batch can use the slot its ingredients free")
 
+func _nutrition_values(tf: TestFramework) -> void:
+	tf.begin_suite("Round 2A tiered nutrition values")
+	var expected := {
+		"food": {"satiety": 8.0, "hydration": 5.0, "seconds": 5.0},
+		"wheat": {"satiety": 6.0, "hydration": 0.0, "seconds": 5.0},
+		"tomato": {"satiety": 14.0, "hydration": 10.0, "seconds": 6.0},
+		"carrot": {"satiety": 18.0, "hydration": 4.0, "seconds": 6.0},
+		"potato": {"satiety": 20.0, "hydration": 2.0, "seconds": 7.0},
+		"coconut": {"satiety": 24.0, "hydration": 28.0, "seconds": 8.0},
+		"baked_potato": {"satiety": 34.0, "hydration": 2.0, "seconds": 8.0},
+		"bread": {"satiety": 42.0, "hydration": 0.0, "seconds": 10.0},
+		"vegetable_soup": {"satiety": 48.0, "hydration": 25.0, "seconds": 10.0},
+		"hearty_vegetable_stew": {"satiety": 75.0, "hydration": 30.0, "seconds": 14.0},
+		"water": {"satiety": 0.0, "hydration": 30.0, "seconds": 4.0},
+	}
+	for item: String in expected:
+		tf.equal(SurvivalBalance.nutrition(item), expected[item], item + " nutrition matches Round 2A")
+
 func _time_and_needs(tf: TestFramework) -> void:
 	tf.begin_suite("Clock and survival reserves")
 	var clock := SimulationClock.new()
@@ -120,8 +139,8 @@ func _time_and_needs(tf: TestFramework) -> void:
 	var prior: float = actor.needs.hydration
 	tf.check(actor.recover("drink") != "" and actor.needs.hydration == prior, "empty flask cannot restore thirst")
 	actor.tick_restoration(30.0)
-	tf.equal(actor.needs.satiety, 4.0, "berries restore four satiety over their period")
-	tf.equal(actor.needs.hydration, 33.0, "water and berries restore their hydration")
+	tf.equal(actor.needs.satiety, 8.0, "berries restore eight satiety over their period")
+	tf.equal(actor.needs.hydration, 35.0, "water and berries restore their hydration")
 	tf.equal(actor.pending_total(), 0.0, "a finished restoration leaves nothing pending")
 	actor.advance(180.0, 0.0, SurvivalState.GROUND_GAIN_PER_HOUR)
 	tf.equal(actor.needs.energy, 18.0, "ground rest restores six energy per simulated hour")

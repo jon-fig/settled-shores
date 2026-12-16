@@ -253,7 +253,7 @@ func _nutrition(tf: TestFramework) -> void:
 	for id: String in ["food", "carrot", "tomato", "potato", "coconut", "wheat", "water"]:
 		var value := SurvivalBalance.nutrition(id)
 		tf.check(value.has("satiety") and value.has("hydration") and value.has("seconds"), "nutrition exists for " + id)
-	tf.check(is_equal_approx(SurvivalBalance.nutrition("food")["satiety"], 4.0), "berries restore four satiety")
+	tf.check(is_equal_approx(SurvivalBalance.nutrition("food")["satiety"], 8.0), "berries restore eight satiety")
 	tf.check(is_equal_approx(SurvivalBalance.nutrition("water")["hydration"], 30.0), "water restores thirty hydration")
 	tf.check(is_equal_approx(SurvivalBalance.nutrition("wheat")["hydration"], 0.0), "wheat restores no hydration")
 	var state := SurvivalState.new(Inventory.PLAYER_CAPACITY)
@@ -266,10 +266,10 @@ func _nutrition(tf: TestFramework) -> void:
 	tf.equal(state.needs.satiety, 50.0, "consumption alone does not change the meter")
 	tf.check(state.pending_gain("satiety") > 0.0, "the coconut queues satiety restoration")
 	state.tick_restoration(SurvivalBalance.nutrition("coconut")["seconds"] * 0.5)
-	tf.check(state.needs.satiety > 50.0 and state.needs.satiety < 65.0, "restoration drips in rather than jumping")
-	tf.check(state.needs.hydration > 50.0 and state.needs.hydration < 70.0, "hydration drips in alongside")
+	tf.check(state.needs.satiety > 50.0 and state.needs.satiety < 74.0, "restoration drips in rather than jumping")
+	tf.check(state.needs.hydration > 50.0 and state.needs.hydration < 78.0, "hydration drips in alongside")
 	state.tick_restoration(60.0)
-	tf.check(is_equal_approx(state.needs.satiety, 65.0) and is_equal_approx(state.needs.hydration, 70.0), "the full coconut value is delivered")
+	tf.check(is_equal_approx(state.needs.satiety, 74.0) and is_equal_approx(state.needs.hydration, 78.0), "the full coconut value is delivered")
 	tf.equal(state.pending_total(), 0.0, "nothing remains pending after delivery")
 	# Multiple consumption events stack and are delivered together.
 	state.inventory.add("carrot", 2)
@@ -279,7 +279,7 @@ func _nutrition(tf: TestFramework) -> void:
 	state.recover("eat", _slot_of(state.inventory, "carrot"))
 	tf.check(state.pending_gain("satiety") > 15.0, "two carrots queue both restorations")
 	state.tick_restoration(60.0)
-	tf.check(is_equal_approx(state.needs.satiety, 36.0) and is_equal_approx(state.needs.hydration, 26.0), "two carrots deliver both values")
+	tf.check(is_equal_approx(state.needs.satiety, 56.0) and is_equal_approx(state.needs.hydration, 28.0), "two carrots deliver both values")
 	# Water restores only hydration and keeps the flask cycle.
 	state.needs.hydration = 50.0
 	state.needs.satiety = 50.0
