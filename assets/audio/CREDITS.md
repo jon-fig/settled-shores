@@ -58,7 +58,7 @@ The following sound effects are sourced from the **400+ Sounds Pack** & **96 Ext
 | `sfx/footsteps/wood_1..3.wav` | Wood footsteps |
 | `sfx/interactions/impact_1..3.wav` | Muffled impacts for punching and harvesting |
 | `sfx/interactions/swing_1..2.wav` | Swing sound effects |
-| `sfx/consumption/eat_1..3.wav` | Eating sounds adapted from leaf rustling and paper crunching |
+| `sfx/consumption/eat_1..3.wav` | Paper crunching and munching sfx for eating |
 | `sfx/consumption/drink_1..2.wav` | Gulping and slurping sounds |
 | `sfx/environment/block_place_1..2.wav` | Muffled impacts to place blocks |
 | `sfx/environment/hoe_till_1..2.wav` | Hoe tilling sounds adapted from gravel footsteps |
