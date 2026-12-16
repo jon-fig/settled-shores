@@ -21,10 +21,12 @@ Rules:
 - If an action repeatedly fails, choose a different useful action or wait. Urgent survival matters, but do not loop on the same inaccessible target.
 - If a need is low, handle it first. If unsure, use "wait" or "continue".
 - The "intent" field is a short player-readable reason. The optional "reply" field is a short spoken line.
+- Utility crafting uses the same validated inventory transaction as every other craft. Use exact recipe IDs: torch, wooden_bowl, bucket_empty, or campfire. Deterministic villagers keep their existing night-safety behavior; only choose a torch when it helps your current task.
 
 Actions:
 - {"action":"gather","resource":"wood|stone|food|wheat_seed|carrot|potato|tomato|carrot_seeds|potato_seeds|tomato_seeds","quantity":1-8}
 - {"action":"craft","recipe":"plank|stick|stone_axe|stone_pickaxe|stone_hoe|bed|bucket_empty|wooden_bowl|boat|torch|campfire","quantity":1-4}
+- {"action":"give_item","target_villager":"nearby villager ID","item_id":"known item ID","count":1-32,"requested_item":"optional item ID","reason":"optional short reason"} — walk within giving range, then make an authoritative gift or item-for-item trade
 - {"action":"move","destination":[x,y,z]}
 - {"action":"till|water|harvest","soil":[x,y,z]} / {"action":"fill_bucket"}
 - {"action":"plant","crop":"wheat|carrot|potato|tomato","soil":[x,y,z]}
@@ -59,6 +61,7 @@ static func action_catalog() -> Array:
 		{"action": "tend_campfire", "arguments": {"fire": "optional campfire cell [x,y,z]", "recipe": ProcessingRecipes.recipes_for(ProcessingRecipes.STATION_CAMPFIRE)}},
 		{"action": "return_home", "arguments": {}},
 		{"action": "tend_hearth", "arguments": {"fire": "optional hearth cell [x,y,z]"}},
+		{"action": "give_item", "arguments": {"target_villager": "nearby villager ID", "item_id": "registered item ID", "count": [1, 32], "requested_item": "optional registered item ID", "reason": "optional short reason"}},
 		{"action": "speak", "arguments": {"text": "plain text", "target": "optional actor id"}},
 		{"action": "inspect", "arguments": {"target": "optional resource or actor id"}},
 		{"action": "wait", "arguments": {}},

@@ -8,6 +8,7 @@ func run(tf: TestFramework) -> void:
 	_settings_roundtrip(tf)
 	_scheduler_budgets(tf)
 	_decision_validation(tf)
+	_npc_trading(tf)
 	_personalities(tf)
 	_observations(tf)
 	_controller_switching(tf)
@@ -159,6 +160,22 @@ func _decision_validation(tf: TestFramework) -> void:
 	tf.equal(gather.intent, "Collect wood.", "the optional intent is preserved")
 	var craft := LlmDecision.evaluate("{\"action\":\"craft\",\"recipe\":\"plank\",\"quantity\":2}", "vlg_1")
 	tf.check(bool(craft.ok) and craft.request.recipe == "plank", "a valid craft decision maps to a recipe")
+	for utility: String in ["torch", "wooden_bowl", "bucket_empty", "campfire"]:
+		var utility_decision := LlmDecision.evaluate(JSON.stringify({"action":"craft", "recipe":utility}), "vlg_1")
+		tf.check(bool(utility_decision.ok) and utility_decision.request.get("recipe") == utility,
+			"LLM can select utility recipe " + utility)
+	var gift := LlmDecision.evaluate(JSON.stringify({"action":"give_item", "target_villager":"vlg_2",
+		"item_id":"food", "count":2, "reason":"You need this."}), "vlg_1")
+	tf.check(bool(gift.ok) and gift.request.get("action") == "give_item" and gift.request.get("target_villager") == "vlg_2",
+		"LLM item gift maps to the validated NPC task")
+	var barter := LlmDecision.evaluate(JSON.stringify({"action":"give_item", "target_villager":"vlg_2",
+		"item_id":"log", "count":1, "requested_item":"stone"}), "vlg_1")
+	tf.check(bool(barter.ok) and barter.request.get("requested_item") == "stone",
+		"LLM item trade preserves requested return item")
+	var catalog := JSON.stringify(LlmPrompts.action_catalog())
+	for utility: String in ["torch", "wooden_bowl", "bucket_empty", "campfire"]:
+		tf.check(catalog.contains(utility), "LLM action catalog exposes " + utility)
+	tf.check(catalog.contains("give_item"), "LLM action catalog exposes NPC item giving")
 	var move := LlmDecision.evaluate("{\"action\":\"move\",\"destination\":[8,11,8]}", "vlg_1")
 	tf.check(bool(move.ok) and move.request.destination == [8, 11, 8], "a valid move maps to a standing cell")
 	var speak := LlmDecision.evaluate("{\"action\":\"speak\",\"text\":\"Morning.\",\"target\":\"player\"}", "vlg_1")
@@ -184,6 +201,42 @@ func _decision_validation(tf: TestFramework) -> void:
 	}
 	for label: String in cases:
 		tf.check(not bool(LlmDecision.evaluate(cases[label], "vlg_1").ok), "%s is rejected" % label)
+
+func _npc_trading(tf: TestFramework) -> void:
+	tf.begin_suite("LLM-exclusive NPC trading")
+	var setup := _manager_with_villagers(["vlg_1", "vlg_2"])
+	var manager: NpcManager = setup.manager
+	var ada: Villager = manager.get_by_id("vlg_1")
+	var milo: Villager = manager.get_by_id("vlg_2")
+	manager.name = "NpcManager"
+	(setup.world as VoxelWorld).add_child(manager)
+	ada.position = Vector3(2.5, 11.0, 8.0)
+	milo.position = Vector3(9.5, 11.0, 8.0)
+	ada.set_controller(LlmVillagerController.new(manager.llm, ada.npc_id))
+	ada.survival.inventory.add("log", 2)
+	milo.survival.inventory.add("stone", 1)
+	var request := {"action":"give_item", "target_villager":"vlg_2", "item_id":"log", "count":1,
+		"requested_item":"stone", "trade_reason":"Trade spare materials."}
+	var refused := VillagerTasks.new().submit(milo, {"action":"give_item", "target_villager":"vlg_1", "item_id":"stone", "count":1})
+	tf.equal(refused.status, "failed", "deterministic villagers cannot initiate unsolicited trades")
+	var events: Array[Dictionary] = []
+	manager.events.published.connect(func(event: Dictionary) -> void: events.append(event))
+	tf.equal(ada.request_task(request).status, "pending", "LLM-directed recipient trade is accepted")
+	ada.tasks.tick(ada, 0.1)
+	tf.equal([ada.survival.inventory.count("log"), milo.survival.inventory.count("log")], [2, 0],
+		"items stay put while the recipient is outside giving range")
+	ada.position = milo.position + Vector3(1.0, 0.0, 0.0)
+	ada.tasks.tick(ada, 0.1)
+	tf.equal([ada.survival.inventory.count("log"), milo.survival.inventory.count("log")], [1, 1],
+		"nearby trade transfers offered items only when task executes")
+	tf.equal([ada.survival.inventory.count("stone"), milo.survival.inventory.count("stone")], [1, 0],
+		"barter transaction exchanges the requested item atomically")
+	tf.equal(ada.tasks.last_result.get("status"), "completed", "valid nearby trade completes")
+	var trade_event := events.filter(func(event: Dictionary) -> bool:
+		return String(event.get("metadata", {}).get("activity_event_type", "")) == "trade")
+	tf.check(not trade_event.is_empty() and String(trade_event[0].text).contains("traded"),
+		"successful trade publishes an activity-feed event")
+	_cleanup(setup)
 
 func _personalities(tf: TestFramework) -> void:
 	tf.begin_suite("Villager identities")

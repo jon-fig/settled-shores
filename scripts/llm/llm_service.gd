@@ -551,6 +551,20 @@ func on_task_finished(villager: Villager, result: Dictionary) -> void:
 	if villager.controller is LlmVillagerController:
 		villager.controller.notify_task_outcome(outcome)
 
+## Publishes only the model's short player-readable intent summary. Hidden
+## reasoning and provider response bodies never enter the activity feed.
+func publish_decision_summary(actor_id: String, action: String, intent: String) -> void:
+	if manager == null or manager.events == null:
+		return
+	var villager: Villager = manager.get_by_id(actor_id)
+	if villager == null:
+		return
+	var text := "%s decided to %s: %s" % [villager.display_name, action, intent]
+	manager.events.publish(WorldEvent.TYPE_WORLD, actor_id, "", text, 0.45, {
+		"activity_event_type": "thought",
+		"action": action,
+	})
+
 func forget_actor(actor_id: String) -> void:
 	_states.erase(actor_id)
 

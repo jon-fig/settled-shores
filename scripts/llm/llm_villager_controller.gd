@@ -149,6 +149,9 @@ func _apply_pending(npc: Villager) -> void:
 	var trigger := String(pending.get("trigger", ""))
 	var action := String(decision.get("action", ""))
 	service.acknowledge_events(actor_id, pending.get("event_ids", []))
+	var intent := String(decision.get("intent", ""))
+	if intent != "":
+		service.publish_decision_summary(actor_id, action, intent)
 
 	var reply_target := String(pending.get("reply_target", ""))
 	var reply := String(decision.get("reply", ""))

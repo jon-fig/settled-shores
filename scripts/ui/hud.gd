@@ -5,6 +5,7 @@ extends Control
 ##
 ## The HUD is a view only. It reads Player/SurvivalState/VoxelWorld state and
 ## listens to signals; it never owns or mutates authoritative gameplay data.
+signal notification_shown(text: String, kind: String, source: String)
 ## Every gameplay-changing action still goes through the existing Inventory,
 ## BuildingTool or VoxelWorld APIs.
 
@@ -260,6 +261,7 @@ func show_notification(text: String, seconds := TOAST_SECONDS, kind := "", sourc
 	_toast_stack.add_child(panel)
 
 	_toasts.append({"node": panel, "text": text, "key": key, "time": seconds})
+	notification_shown.emit(text, resolved_kind, source)
 	while _toasts.size() > TOAST_LIMIT:
 		var oldest: Dictionary = _toasts.pop_front()
 		var node: PanelContainer = oldest["node"]

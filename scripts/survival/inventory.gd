@@ -311,6 +311,29 @@ func transfer(other: Inventory, id: String, quantity: Variant) -> String:
 	other.changed.emit()
 	return ""
 
+## Atomically trades the same quantity of two ordinary stacked items between
+## inventories. Gifts use transfer(); active torch instances keep their
+## specialized one-way transfer semantics.
+func trade(other: Inventory, offered_id: String, requested_id: String, quantity: Variant) -> String:
+	if other == null or other == self:
+		return "Choose another inventory."
+	if not Items.whole(quantity, 1, 32768) or offered_id == requested_id:
+		return "Choose different items and a positive quantity."
+	if _is_torch_instance(offered_id) or _is_torch_instance(requested_id):
+		return "Torch instances can be given as gifts, but cannot be bartered."
+	var amount := int(quantity)
+	var own_plan := _plan({offered_id: amount}, {requested_id: amount})
+	if own_plan.error != "":
+		return own_plan.error
+	var other_plan := other._plan({requested_id: amount}, {offered_id: amount})
+	if other_plan.error != "":
+		return other_plan.error
+	_apply(own_plan.slots)
+	other._apply(other_plan.slots)
+	changed.emit()
+	other.changed.emit()
+	return ""
+
 ## Moves items out of one explicit slot instead of the last matching stack. The
 ## processing interface selects a visible stack, so the transfer must debit the
 ## stack the player actually clicked.

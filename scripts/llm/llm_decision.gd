@@ -5,7 +5,7 @@ extends RefCounted
 ## This layer never changes the world. It only turns model text into a validated
 ## high-level intention that [VillagerTasks] still re-checks at execution time.
 
-const ALLOWED_ACTIONS := ["gather", "craft", "move", "till", "plant", "water", "harvest", "fill_bucket", "tend_furnace", "tend_campfire", "return_home", "tend_hearth", "eat", "drink", "rest", "speak", "inspect", "wait", "continue"]
+const ALLOWED_ACTIONS := ["gather", "craft", "move", "till", "plant", "water", "harvest", "fill_bucket", "tend_furnace", "tend_campfire", "return_home", "tend_hearth", "give_item", "eat", "drink", "rest", "speak", "inspect", "wait", "continue"]
 const MAX_QUANTITY := 8
 const MAX_BATCH := 4
 const MAX_INTENT := 160
@@ -43,6 +43,8 @@ static func evaluate(text: String, _actor_id: String) -> Dictionary:
 			allowed.append_array(["station", "recipe"])
 		"tend_campfire":
 			allowed.append_array(["fire", "recipe"])
+		"give_item":
+			allowed.append_array(["target_villager", "item_id", "count", "requested_item", "reason"])
 		"return_home":
 			pass
 		"tend_hearth":
@@ -131,6 +133,34 @@ static func evaluate(text: String, _actor_id: String) -> Dictionary:
 			var fire_error := VillagerTasks.validate_request(request)
 			if fire_error != "":
 				return _failure(fire_error)
+		"give_item":
+			var target_villager := String(raw.get("target_villager", "")).strip_edges()
+			var item_id := String(raw.get("item_id", "")).strip_edges()
+			var amount: Variant = raw.get("count", 1)
+			if target_villager == "" or target_villager.length() > MAX_TARGET or _has_control(target_villager):
+				return _failure("Give item needs a valid target villager ID.")
+			if NpcDefinition.canonical_id(target_villager) == NpcDefinition.canonical_id(_actor_id):
+				return _failure("A villager cannot give an item to itself.")
+			if not Items.DEFINITIONS.has(item_id) or not Items.whole(amount, 1, 32):
+				return _failure("Choose a known item and a count from 1 to 32.")
+			var requested_item := String(raw.get("requested_item", "")).strip_edges()
+			if requested_item != "" and (not Items.DEFINITIONS.has(requested_item) or requested_item == item_id):
+				return _failure("The requested trade item is invalid.")
+			var reason := String(raw.get("reason", "")).strip_edges()
+			if not _valid_text(reason, MAX_INTENT):
+				return _failure("The trade reason must be short plain text.")
+			decision["target_villager"] = NpcDefinition.canonical_id(target_villager)
+			decision["item_id"] = item_id
+			decision["count"] = int(amount)
+			decision["requested_item"] = requested_item
+			decision["reason"] = reason
+			request = {
+				"action": "give_item", "target_villager": NpcDefinition.canonical_id(target_villager),
+				"item_id": item_id, "count": int(amount), "requested_item": requested_item, "trade_reason": reason,
+			}
+			var trade_error := VillagerTasks.validate_request(request)
+			if trade_error != "":
+				return _failure(trade_error)
 		"speak":
 			var speech := String(raw.get("text", "")).strip_edges()
 			if speech == "" or not _valid_text(speech, MAX_TEXT):

@@ -34,6 +34,8 @@ var settings_path := GameSettings.PATH
 var settings: GameSettings = null
 ## Session audio owner: buses, music schedule, ambience and gameplay effects.
 var audio: AudioDirector = null
+## Created only when --activity-log is supplied at process launch.
+var activity_logger: ActivityEventLogger = null
 
 var _console_was_captured := false
 var _settings_error := ""
@@ -83,6 +85,7 @@ func _ready() -> void:
 	hud.visible = false
 	ui_layer.add_child(hud)
 	hud.set_debug_visible(settings.debug_overlay_visible)
+	_start_activity_logger()
 
 	dialogue = DialogueUi.new()
 	dialogue.name = "Dialogue"
@@ -180,6 +183,107 @@ func _start_bridge_from_command_line() -> void:
 	var result: Dictionary = dev_bridge.start(requested_port)
 	if not bool(result["ok"]):
 		push_warning("Dev bridge not started: %s" % String(result["error"]))
+
+func _start_activity_logger() -> void:
+	var output_path := _activity_log_path_from_command_line()
+	if output_path == "":
+		return
+	var logger := ActivityEventLogger.new()
+	var error := logger.start(output_path)
+	if error != "":
+		push_warning("Activity log not started: %s" % error)
+		return
+	activity_logger = logger
+	hud.notification_shown.connect(_activity_feed_notification)
+
+func _activity_log_path_from_command_line() -> String:
+	var arguments: Array = OS.get_cmdline_args()
+	arguments.append_array(OS.get_cmdline_user_args())
+	for index in range(arguments.size()):
+		var argument := String(arguments[index])
+		if argument.begins_with("--activity-log="):
+			return argument.trim_prefix("--activity-log=").strip_edges()
+		if argument == "--activity-log" and index + 1 < arguments.size():
+			return String(arguments[index + 1]).strip_edges()
+	return ""
+
+func _exit_tree() -> void:
+	if activity_logger != null:
+		activity_logger.close()
+
+func _activity_feed_notification(text: String, kind: String, source: String) -> void:
+	if activity_logger == null:
+		return
+	var actor_id := "session"
+	var actor_name := "Game"
+	if text.begins_with("Player:") or text.begins_with("You:"):
+		actor_id = "player"
+		actor_name = "Player"
+	elif npc_manager != null:
+		for villager: Villager in npc_manager.npcs:
+			if text.begins_with(villager.display_name + ":") or text.begins_with(villager.display_name + " "):
+				actor_id = villager.npc_id
+				actor_name = villager.display_name
+				break
+	_log_activity("feed", actor_id, actor_name, _activity_controller_mode(actor_id), text, {
+		"source": source, "kind": kind,
+	})
+
+func _log_world_activity(event: Dictionary, actor: Villager) -> void:
+	if activity_logger == null:
+		return
+	var event_kind := String(event.get("type", ""))
+	var metadata: Dictionary = (event.get("metadata", {}) as Dictionary).duplicate(true)
+	var actor_id := String(event.get("source", ""))
+	var actor_name := String(metadata.get("speaker_name", actor.display_name if actor != null else ("Player" if actor_id == "player" else "Game")))
+	var text := String(event.get("text", ""))
+	var event_type := "feed"
+	match event_kind:
+		WorldEvent.TYPE_SPEECH:
+			event_type = "dialogue"
+			text = "%s: \"%s\"" % [actor_name, text]
+		WorldEvent.TYPE_TASK_STARTED:
+			event_type = "task_start"
+			text = "%s started %s." % [actor_name, _task_summary(metadata)]
+		WorldEvent.TYPE_TASK_COMPLETED:
+			event_type = "task_complete"
+			text = "%s finished %s." % [actor_name, _task_summary(metadata)]
+		WorldEvent.TYPE_TASK_FAILED:
+			event_type = "task_fail"
+			text = "%s: %s" % [actor_name, String(metadata.get("reason", "the task could not be completed"))]
+		WorldEvent.TYPE_NEED_CHANGED:
+			if String(metadata.get("band", "")) != SocialPipeline.NEED_BAND_CRITICAL:
+				return
+			event_type = "need_alert"
+			text = "%s is in urgent need of %s." % [actor_name, String(metadata.get("need", "rest"))]
+		WorldEvent.TYPE_STATUS:
+			event_type = "feed"
+		WorldEvent.TYPE_WORLD:
+			event_type = String(metadata.get("activity_event_type", "feed"))
+	if actor == null and actor_id != "player":
+		actor_name = String(metadata.get("actor_name", actor_name))
+	_log_activity(event_type, actor_id, actor_name, _activity_controller_mode(actor_id), text, metadata)
+	if event_kind == WorldEvent.TYPE_TASK_COMPLETED:
+		var action := String(metadata.get("action", ""))
+		var milestone_type := ""
+		match action:
+			"craft": milestone_type = "craft"
+			"tend_furnace", "tend_campfire": milestone_type = "cook"
+			"harvest": milestone_type = "harvest"
+			"give_item": milestone_type = "trade"
+		if milestone_type != "":
+			_log_activity(milestone_type, actor_id, actor_name, _activity_controller_mode(actor_id), text, metadata)
+
+func _activity_controller_mode(actor_id: String) -> String:
+	if actor_id == "player" or npc_manager == null:
+		return "deterministic"
+	var actor := npc_manager.get_by_id(actor_id)
+	return "llm" if actor != null and actor.controller is LlmVillagerController else "deterministic"
+
+func _log_activity(event_type: String, actor_id: String, actor_name: String, controller_mode: String, text: String, metadata: Dictionary) -> void:
+	if activity_logger == null:
+		return
+	activity_logger.record(event_type, actor_id, actor_name, controller_mode, text, metadata)
 
 func _on_new_world_requested(
 	seed_value: int,
@@ -312,6 +416,8 @@ func _create_session() -> bool:
 	npc_manager.name = "NpcManager"
 	world.add_child(npc_manager)
 	npc_manager.setup(world, player)
+	if activity_logger != null:
+		activity_logger.set_clock(world.clock)
 	npc_manager.apply_ai_settings(settings)
 	audio.bind_npcs(npc_manager)
 	npc_spectator = NpcSpectator.new()
@@ -1103,7 +1209,7 @@ func _on_console_closed() -> void:
 ## Presentation for the event stream. Bus events are published once; this guard
 ## also suppresses a duplicate delivery after a reload or manual replay.
 func _on_world_event(event: Dictionary) -> void:
-	if hud == null or event.is_empty():
+	if event.is_empty():
 		return
 	var event_id := String(event.get("id", ""))
 	if event_id == "" or _seen_activity_ids.has(event_id):
@@ -1117,6 +1223,9 @@ func _on_world_event(event: Dictionary) -> void:
 	var type := String(event.get("type", ""))
 	var metadata: Dictionary = event.get("metadata", {})
 	var actor = npc_manager.get_by_id(String(event.get("source", ""))) if npc_manager != null else null
+	_log_world_activity(event, actor)
+	if hud == null:
+		return
 	var who := String(metadata.get("speaker_name", actor.display_name if actor != null else "Someone"))
 	var text := ""
 	var kind := "info"
@@ -1181,6 +1290,15 @@ func _task_summary(result: Dictionary) -> String:
 			return "walking to the destination"
 		"eat", "drink", "rest":
 			return action
+		"give_item":
+			var count := int(result.get("count", 1))
+			var item_name := Items.label(String(result.get("item_id", "item")))
+			var target_name := String(result.get("target_villager", "another villager"))
+			if npc_manager != null:
+				var target := npc_manager.get_by_id(target_name)
+				if target != null:
+					target_name = target.display_name
+			return "giving %d × %s to %s" % [count, item_name, target_name]
 		_:
 			return "the task"
 

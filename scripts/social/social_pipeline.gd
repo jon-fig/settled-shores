@@ -175,9 +175,16 @@ func publish_task_started(villager: Villager, task: Dictionary) -> void:
 		"",
 		0.3,
 		{
+			"speaker_name": villager.display_name,
+			"task_id": String(task.get("task_id", "")),
 			"action": String(request.get("action", "")),
 			"resource": String(request.get("resource", "")),
 			"recipe": String(request.get("recipe", "")),
+			"target_villager": String(request.get("target_villager", "")),
+			"item_id": String(request.get("item_id", "")),
+			"count": int(request.get("count", 0)),
+			"requested_item": String(request.get("requested_item", "")),
+			"trade_reason": String(request.get("trade_reason", request.get("reason", ""))),
 			"maintenance": bool(task.get("maintenance", false)),
 		}
 	)
@@ -194,10 +201,17 @@ func publish_task_finished(villager: Villager, result: Dictionary) -> void:
 		"",
 		0.7 if status == "completed" else 0.8,
 		{
+			"speaker_name": villager.display_name,
+			"task_id": String(result.get("task_id", "")),
 			"status": status,
 			"action": String(result.get("action", "")),
 			"resource": String(result.get("resource", "")),
 			"recipe": String(result.get("recipe", "")),
+			"target_villager": String(result.get("target_villager", "")),
+			"item_id": String(result.get("item_id", "")),
+			"count": int(result.get("count", 0)),
+			"requested_item": String(result.get("requested_item", "")),
+			"trade_reason": String(result.get("trade_reason", "")),
 			"collected": int(result.get("collected", 0)),
 			"reason": String(result.get("reason", "")),
 		}

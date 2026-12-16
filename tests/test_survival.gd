@@ -17,17 +17,42 @@ func run(tf: TestFramework) -> void:
 	_seeded_replant_priority(tf)
 	_campfire_permanent(tf)
 	_autonomous_campfire_cooking(tf)
+	_activity_event_logger(tf)
 	_harvesting(tf)
 	_water_refill(tf)
 	_ground_items(tf)
 	_competing_gatherers(tf)
 	_resource_search(tf)
 	_tasks(tf)
+	_utility_crafting_tasks(tf)
 	_village_routine(tf)
 	_hungry_farm_maintenance(tf)
 	_home_return_routine(tf)
 	_player_progression(tf)
 	_saves(tf)
+
+func _activity_event_logger(tf: TestFramework) -> void:
+	tf.begin_suite("Timestamped activity log")
+	var path := "user://test_activity_log_%d.jsonl" % OS.get_process_id()
+	var clock := SimulationClock.new()
+	clock.total_minutes = 1445.0
+	var logger := ActivityEventLogger.new()
+	tf.equal(logger.start(path, clock), "", "activity logger opens an opted-in JSONL path")
+	var record := logger.record("thought", "vlg_1", "Ada", "llm", "I should check the crops.", {"action":"inspect"})
+	tf.check(record.has("wall_elapsed_sec") and record.has("wall_iso"), "activity record has wall timestamps")
+	tf.equal(record.get("sim_day"), 2, "activity record has simulated day")
+	tf.equal(record.get("sim_minute"), 5, "activity record has simulated minute")
+	tf.equal(record.get("actor_name"), "Ada", "activity record has actor name")
+	tf.equal(record.get("event_type"), "thought", "activity record has event type")
+	tf.equal(record.get("text"), "I should check the crops.", "activity record preserves exact text")
+	logger.close()
+	var lines := FileAccess.get_file_as_string(path).strip_edges().split("\n")
+	var parsed: Variant = JSON.parse_string(lines[0])
+	tf.check(parsed is Dictionary and parsed.get("metadata", {}).get("action") == "inspect",
+		"flushed JSONL line preserves metadata")
+	var absolute := ProjectSettings.globalize_path(path)
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(absolute)
 
 func _seed_items(tf: TestFramework) -> void:
 	tf.begin_suite("Separate crop seeds and edible produce")
@@ -592,6 +617,28 @@ func _tasks(tf: TestFramework) -> void:
 	var bad := checkpoint.duplicate(true)
 	bad.suspended.retries = 500
 	tf.check(resumed.restore(bad) != "", "malformed checkpoint rejected before replacing the live job")
+	npc.free()
+	world.free()
+
+func _utility_crafting_tasks(tf: TestFramework) -> void:
+	tf.begin_suite("Utility crafting through NPC task executor")
+	var world := _small_world()
+	var npc: Villager = preload("res://scenes/villager.tscn").instantiate()
+	npc.world = world
+	npc.position = world.spawn_position
+	for recipe: String in ["torch", "wooden_bowl", "bucket_empty", "campfire"]:
+		var definition: Dictionary = Recipes.DEFINITIONS[recipe]
+		for item: String in definition.cost:
+			npc.survival.inventory.add(item, int(definition.cost[item]))
+		var raw := JSON.stringify({"action":"craft", "recipe":recipe})
+		var decision := LlmDecision.evaluate(raw, npc.npc_id)
+		tf.check(bool(decision.ok), "LLM action validates utility recipe " + recipe)
+		var submitted := npc.request_task(decision.request)
+		tf.equal(submitted.status, "pending", "NPC task executor accepts utility recipe " + recipe)
+		npc.tasks.tick(npc, 0.1)
+		npc.tasks.tick(npc, SurvivalBalance.craft_seconds(recipe) + 0.2)
+		tf.check(npc.survival.inventory.count(recipe) >= int(definition.yield),
+			"shared authoritative crafting produces " + recipe)
 	npc.free()
 	world.free()
 

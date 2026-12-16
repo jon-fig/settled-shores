@@ -24,6 +24,7 @@ const MAX_MEMORY_ATTEMPTS := 4
 const NEED_SEARCH_AREA_SIZE := 96
 const FOOD_NO_SOURCE_BACKOFF_MINUTES := 720.0
 const WATER_SEARCH_BACKOFF_MINUTES := 480.0
+const NPC_TRADE_RANGE := 2.6
 ## Preventive thresholds are provisional until Phase 3 balancing. They only
 ## start an action that is already possible (carried food or a known/empty
 ## flask); no nutrition, drain or duration value changes.
@@ -48,6 +49,7 @@ var farming := VillagerFarming.new()
 var _phase := ""
 var _station_rejected := {}
 var _station_goal := Vector3i.ZERO
+var _trade_target_cell := Vector3i(-1, -1, -1)
 var _search: ResourceSearch
 var _work := HarvestAction.new()
 var _craft := CraftAction.new()
@@ -222,6 +224,21 @@ static func validate_request(raw: Variant) -> String:
 				for axis: Variant in coords:
 					if not Items.whole(axis, 0, 65535):
 						return "Invalid fire coordinate."
+		"give_item":
+			allowed.append_array(["target_villager", "item_id", "count", "requested_item", "trade_reason"])
+			var target_id := String(raw.get("target_villager", "")).strip_edges()
+			var item_id := String(raw.get("item_id", "")).strip_edges()
+			var amount: Variant = raw.get("count", 1)
+			var requested_item := String(raw.get("requested_item", "")).strip_edges()
+			var trade_reason := String(raw.get("trade_reason", ""))
+			if target_id == "" or target_id.length() > 32 or WorldEvent._has_control(target_id):
+				return "Choose a nearby villager by ID."
+			if not Items.DEFINITIONS.has(item_id) or not Items.whole(amount, 1, 32):
+				return "Choose a known item and a count from 1 to 32."
+			if requested_item != "" and (not Items.DEFINITIONS.has(requested_item) or requested_item == item_id):
+				return "The requested trade item is invalid."
+			if trade_reason.length() > 160 or WorldEvent._has_control(trade_reason):
+				return "The trade reason must be short plain text."
 		"assign_home":
 			allowed.append("settlement")
 			if raw.has("settlement"):
@@ -266,6 +283,13 @@ func submit(npc: Villager, request: Variant) -> Dictionary:
 	var error := validate_request(request)
 	if error != "":
 		return {"status": "failed", "reason": error}
+	if request.action == "give_item":
+		if not npc.controller is LlmVillagerController:
+			return {"status": "failed", "reason": "NPC-to-NPC giving must be directed by an LLM decision."}
+		var manager := npc.world.get_node_or_null("NpcManager") as NpcManager if npc.world != null else null
+		var target: Villager = manager.get_by_id(String(request.target_villager)) if manager != null else null
+		if target == null or target == npc or target.world != npc.world:
+			return {"status": "failed", "reason": "Choose another villager in this world."}
 	if not current.is_empty():
 		return {"status": "failed", "reason": "Villager is busy."}
 	if FarmActions.ACTIONS.has(request.action):
@@ -331,6 +355,7 @@ func _reset_execution() -> void:
 	_station_phase = ""
 	_station_rejected.clear()
 	_station_cell = ProcessingStations.NO_CELL
+	_trade_target_cell = Vector3i(-1, -1, -1)
 	_work.active = false
 	_craft.active = false
 	cancel_navigation()
@@ -885,6 +910,9 @@ func tick(npc: Villager, delta: float) -> void:
 		"tend_campfire":
 			_tend_campfire(npc, request)
 			return
+		"give_item":
+			_give_item(npc, request)
+			return
 		"return_home":
 			var home := npc.world.home_settlement(npc.npc_id)
 			if home.is_empty():
@@ -979,6 +1007,87 @@ func _tend_hearth(npc: Villager, request: Dictionary) -> void:
 			_finish(npc, "failed", "The hearth has no fuel to ignite.")
 			return
 	_finish(npc, "completed", "")
+
+## LLM-directed giving and item-for-item barter. The task executor revalidates
+## both inventories at the moment of transfer and approaches a live recipient.
+func _give_item(npc: Villager, request: Dictionary) -> void:
+	var manager := npc.world.get_node_or_null("NpcManager") as NpcManager
+	var target: Villager = manager.get_by_id(String(request.get("target_villager", ""))) if manager != null else null
+	if target == null or target == npc or target.world != npc.world:
+		_finish(npc, "failed", "The target villager is no longer available.")
+		return
+	var target_cell := target.get_cell()
+	if target_cell != _trade_target_cell:
+		npc.stop_moving()
+		_trade_target_cell = target_cell
+		_station_phase = "approach"
+		_station_rejected.clear()
+	if npc.get_world_position().distance_to(target.get_world_position()) <= NPC_TRADE_RANGE:
+		_complete_give_item(npc, target, request)
+		return
+	if _station_phase == "walking":
+		if npc.is_walking():
+			return
+		_station_rejected[_station_goal] = true
+		_station_phase = "approach"
+	var offsets: Array[Vector3i] = [
+		Vector3i(1, 0, 0), Vector3i(0, 0, 1), Vector3i(-1, 0, 0), Vector3i(0, 0, -1),
+		Vector3i(1, 1, 0), Vector3i(0, 1, 1), Vector3i(-1, 1, 0), Vector3i(0, 1, -1),
+	]
+	var stands: Array[Vector3i] = []
+	for offset: Vector3i in offsets:
+		var stand := target_cell + offset
+		if npc.world.is_walkable(stand) and not _trade_stand_occupied(npc, stand) and not _station_rejected.has(stand):
+			stands.append(stand)
+	stands.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
+		return a.distance_squared_to(npc.get_cell()) < b.distance_squared_to(npc.get_cell()))
+	for stand: Vector3i in stands:
+		if npc.move_to_cell(stand, NavigationPolicy.STANDARD_NODES, NavigationPolicy.PRIORITY_WORK):
+			_station_goal = stand
+			_station_phase = "walking"
+			return
+	_diagnostics = {"code": "TRADE_NO_ROUTE", "target_villager": target.npc_id, "target_cell": VillagerRest.coordinates(target_cell)}
+	_finish(npc, "failed", "There is no reachable approach to that villager.")
+
+func _trade_stand_occupied(npc: Villager, cell: Vector3i) -> bool:
+	var manager := npc.world.get_node_or_null("NpcManager") as NpcManager
+	if manager == null:
+		return false
+	for actor: Villager in manager.npcs:
+		if actor != npc and is_instance_valid(actor) and actor.get_cell() == cell:
+			return true
+	return manager.player != null and manager.player.get_cell() == cell
+
+func _complete_give_item(npc: Villager, target: Villager, request: Dictionary) -> void:
+	var item_id := String(request.get("item_id", ""))
+	var count := int(request.get("count", 1))
+	var requested_item := String(request.get("requested_item", ""))
+	var source := npc.survival.inventory
+	var destination := target.survival.inventory
+	var error := source.trade(destination, item_id, requested_item, count) if requested_item != "" \
+		else source.transfer(destination, item_id, count)
+	if error != "":
+		_diagnostics = {"code": "TRADE_REJECTED", "target_villager": target.npc_id, "item_id": item_id}
+		_finish(npc, "failed", error)
+		return
+	var message := "%s gave %s %d × %s." % [npc.display_name, target.display_name, count, Items.label(item_id)]
+	if requested_item != "":
+		message = "%s traded %d × %s with %s for %d × %s." % [
+			npc.display_name, count, Items.label(item_id), target.display_name, count, Items.label(requested_item),
+		]
+	var manager := npc.world.get_node_or_null("NpcManager") as NpcManager
+	if manager != null and manager.events != null:
+		manager.events.publish(WorldEvent.TYPE_WORLD, npc.npc_id, target.npc_id, message, 0.6, {
+			"activity_event_type": "trade",
+			"speaker_name": npc.display_name,
+			"target_name": target.display_name,
+			"target_villager": target.npc_id,
+			"item_id": item_id,
+			"count": count,
+			"requested_item": requested_item,
+			"trade_reason": String(request.get("trade_reason", "")),
+		})
+	_finish(npc, "completed")
 
 ## Foundational station work: walk to a reachable side of a furnace, then use
 ## the same validated deposit/collect paths the player interface uses. This is
