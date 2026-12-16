@@ -111,9 +111,15 @@ static func next_job(npc: Villager, skip: Vector3i, preferred := BedSites.NONE) 
 	var bag := npc.survival.inventory
 	var plots := world.farm.nearby(npc.home_cell, PLOT_RADIUS, 3)
 	var origin := npc.get_cell()
+	for plot: Agriculture.Plot in plots:
+		world.farm.settle(plot)
 	plots.sort_custom(func(a: Agriculture.Plot, b: Agriculture.Plot) -> bool:
 		if preferred != BedSites.NONE and (a.cell == preferred) != (b.cell == preferred):
 			return a.cell == preferred
+		var priority_a := _job_priority(a)
+		var priority_b := _job_priority(b)
+		if priority_a != priority_b:
+			return priority_a < priority_b
 		return a.cell.distance_squared_to(origin) < b.cell.distance_squared_to(origin))
 	for plot: Agriculture.Plot in plots:
 		if plot.cell == skip or owner(world, plot.cell) != null:
@@ -149,6 +155,15 @@ static func next_job(npc: Villager, skip: Vector3i, preferred := BedSites.NONE) 
 	if bag.count("stone_hoe") == 0:
 		return _make(bag, "stone_hoe")
 	return {"action": "till", "soil": VillagerRest.coordinates(soil_cell)}
+
+static func _job_priority(plot: Agriculture.Plot) -> int:
+	if plot.mature():
+		return 0
+	if plot.crop != "" and plot.moisture < Agriculture.MOIST_MINUTES * 0.5:
+		return 1
+	if plot.crop != "":
+		return 2
+	return 3
 
 ## Selects a mature settlement crop that can be committed to the villager's
 ## inventory. Need maintenance uses this before searching for wild berries.

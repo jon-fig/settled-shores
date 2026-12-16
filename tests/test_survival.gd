@@ -569,6 +569,13 @@ func _hungry_farm_maintenance(tf: TestFramework) -> void:
 	npc.survival.inventory.restore({"stacks":[],"equipped":""})
 	npc.survival.inventory.add("bucket_empty")
 	npc.survival.needs.satiety = 0.0
+	var empty_plot := soil + Vector3i(0, 0, -1)
+	world.set_block(empty_plot, Blocks.FARMLAND)
+	var maintenance_job := VillagerFarming.next_job(npc, BedSites.NONE)
+	tf.equal(maintenance_job.get("action", ""), "fill_bucket",
+		"existing crop maintenance takes priority over a closer empty plot")
+	tf.equal(maintenance_job.get("soil", []), VillagerRest.coordinates(soil),
+		"maintenance prerequisite remains attached to the existing crop")
 	npc.survival.inventory.add("food")
 	var meal_tasks := VillagerTasks.new()
 	meal_tasks.tick(npc, 0.1)
@@ -623,11 +630,16 @@ func _hungry_farm_maintenance(tf: TestFramework) -> void:
 	npc.position += Vector3.RIGHT
 	tf.equal(suppressed._objective_signature(npc), unchanged_failure_signature,
 		"walking within the same local area does not bypass failed objective suppression")
-	npc.remember_resource(Vector3i(7, 11, 8), "food", Blocks.BUSH, Vector3i(7, 12, 8), 0.0, "search")
+	npc.remember_resource(Vector3i(7, 11, 8), "berry", Blocks.BUSH, Vector3i(7, 12, 8), 0.0, "search")
 	tf.check(suppressed.active_objective.attempt_sig != suppressed._objective_signature(npc), "new remembered resource changes the retry signature")
 	suppressed._check_needs(npc, 0.1)
 	tf.check(not suppressed.current.is_empty(), "changed resource knowledge allows an immediate retry")
 	suppressed.cancel(npc)
+	var known_carrot := npc.get_cell()
+	npc.remember_resource(known_carrot, "carrot", Blocks.WILD_CARROT,
+		known_carrot + Vector3i.UP, npc.world.clock.total_minutes, "search")
+	tf.equal(VillagerTasks.new()._remembered_food_request(npc), {"action": "gather", "resource": "carrot"},
+		"food objective selects a remembered edible wild carrot")
 	npc.survival.needs.satiety = 0.0
 	npc.survival.inventory.restore({"stacks": [], "equipped": ""})
 	npc.survival.inventory.add("bucket_empty")
@@ -653,14 +665,21 @@ func _hungry_farm_maintenance(tf: TestFramework) -> void:
 	tf.check(npc.tasks.active_objective.get("kind", "") != "farm", "plot claim by another villager invalidates the retained objective")
 	other.free()
 	npc.position = world.spawn_position
+	var eye := npc.get_world_position() + Vector3.UP * 1.35
+	var source := Vector3i(roundi(eye.x), roundi(eye.y), roundi(eye.z))
 	var water := npc.get_cell() + Vector3i.RIGHT
+	world.set_block(npc.get_cell(), Blocks.AIR)
+	world.set_block(npc.get_cell() + Vector3i.UP, Blocks.AIR)
+	world.set_block(npc.get_cell() + Vector3i.DOWN, Blocks.DIRT)
 	world.set_block(water, Blocks.SPRING)
 	var water_tasks := VillagerTasks.new()
 	water_tasks._target_stand = npc.get_cell()
-	tf.check(water_tasks._valid_water_stand(npc, npc.get_world_position() + Vector3.UP * 1.35, water),
+	tf.check(water_tasks._valid_water_stand(npc, eye, water),
 		"refill execution accepts a reachable adjacent standing cell")
+	tf.check(not VillagerTasks._refill_search_contains(eye, water + Vector3i.UP * 5),
+		"refill stand rejects water outside the refill action's bounded source scan")
 	water_tasks._target_stand = npc.get_cell() + Vector3i.RIGHT
-	tf.check(not water_tasks._valid_water_stand(npc, npc.get_world_position() + Vector3.UP * 1.35, water),
+	tf.check(not water_tasks._valid_water_stand(npc, eye, water),
 		"refill execution rejects a villager outside its validated stand cell")
 	npc.free()
 	world.free()

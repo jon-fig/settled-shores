@@ -547,6 +547,12 @@ func _check_needs(npc: Villager, delta: float) -> void:
 				active_objective.target_pos = VillagerFarming.soil_of(crop_job)
 				_start(npc, crop_job, true)
 				return
+			var remembered_food := _remembered_food_request(npc)
+			if not remembered_food.is_empty():
+				active_objective.phase = "acquire"
+				active_objective.target_id = String(remembered_food.get("resource", ""))
+				_start(npc, remembered_food, true)
+				return
 	if candidate == "" and current.is_empty() and _cooldowns.rest == 0.0:
 		var phase_name := DailyRoutine.phase(npc.world.clock, npc.npc_id)
 		if DailyRoutine.prefers_sleep(phase_name, npc.survival.needs.energy):
@@ -579,7 +585,7 @@ func _task_acquires_need(request: Dictionary, need: String) -> bool:
 func _objective_signature(npc: Villager, need_kind := "") -> String:
 	var origin := npc.get_cell()
 	var area := FailureMemory.area_of(origin)
-	var food_knowledge := _stable_knowledge(npc, "food", origin)
+	var food_knowledge := _stable_food_knowledge(npc, origin)
 	var water_knowledge := _stable_knowledge(npc, "water", origin)
 	var kind := String(need_kind) if need_kind != "" else String(active_objective.get("kind", ""))
 	var inventory_signature := _need_inventory_signature(npc, kind)
@@ -615,6 +621,33 @@ func _stable_knowledge(npc: Villager, category: String, origin: Vector3i) -> Arr
 	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return ResourceMemory.key_of(ResourceMemory.cell_of(a)) < ResourceMemory.key_of(ResourceMemory.cell_of(b)))
 	return result
+
+func _stable_food_knowledge(npc: Villager, origin: Vector3i) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for category: String in ResourceKinds.FOOD_CATEGORIES:
+		result.append_array(_stable_knowledge(npc, category, origin))
+	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return ResourceMemory.key_of(ResourceMemory.cell_of(a)) < ResourceMemory.key_of(ResourceMemory.cell_of(b)))
+	return result
+
+## Prefer a previously discovered edible wild plant over repeating a berry
+## discovery search. The task executor still revalidates the live block and
+## route before collecting anything.
+func _remembered_food_request(npc: Villager) -> Dictionary:
+	var sources: Array[Array] = [["berry", "food"], ["carrot", "carrot"], ["potato", "potato"]]
+	var origin := npc.get_cell()
+	var best_resource := ""
+	var best_distance := INF
+	for source: Array in sources:
+		var category := String(source[0])
+		for entry: Dictionary in npc.resource_candidates(category, origin, 48.0, ResourceMemory.MAX_ENTRIES):
+			if not bool(entry.get("available", false)):
+				continue
+			var distance := Vector3(ResourceMemory.cell_of(entry)).distance_to(Vector3(origin))
+			if distance < best_distance:
+				best_distance = distance
+				best_resource = String(source[1])
+	return {"action": "gather", "resource": best_resource} if best_resource != "" else {}
 
 func _clear_objective() -> void:
 	active_objective = {"kind": "none", "phase": "resolve_prereq", "target_pos": Vector3i.ZERO,
@@ -1215,7 +1248,9 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 				active_objective.target_id = str(block)
 		if block == Blocks.SPRING:
 			if not _valid_water_stand(npc, eye, _target):
-				if not npc.move_to_cell(_target_stand, NavigationPolicy.FARM_NODES):
+				_target_stand = _water_refill_stand(npc, _target)
+				if _target_stand == Vector3i.ZERO or _target_stand == npc.get_cell() \
+					or not npc.move_to_cell(_target_stand, NavigationPolicy.FARM_NODES):
 					_retry(npc, "No reachable stand beside water.")
 					return
 				_phase = "approaching"
@@ -1264,7 +1299,30 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 func _valid_water_stand(npc: Villager, eye: Vector3, water: Vector3i) -> bool:
 	if not npc.world.is_walkable(npc.get_cell()) or npc.get_cell() != _target_stand:
 		return false
+	if not _refill_search_contains(eye, water):
+		return false
 	return HarvestAction.can_reach(npc.world, eye, Vector3(water) + Vector3.ONE * 0.5)
+
+func _water_refill_stand(npc: Villager, water: Vector3i) -> Vector3i:
+	var stands: Array[Vector3i] = []
+	for direction: Vector2i in VoxelNavigation.DIRS_4:
+		for dy: int in [1, 0, 2, -1]:
+			var stand := water + Vector3i(direction.x, dy, direction.y)
+			if not npc.world.is_walkable(stand):
+				continue
+			var stand_eye := VoxelNavigation.center_of(stand) + Vector3.UP * 1.35
+			if not _refill_search_contains(stand_eye, water):
+				continue
+			if HarvestAction.can_reach(npc.world, stand_eye, Vector3(water) + Vector3.ONE * 0.5):
+				stands.append(stand)
+	stands.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
+		return a.distance_squared_to(npc.get_cell()) < b.distance_squared_to(npc.get_cell()))
+	return stands[0] if not stands.is_empty() else Vector3i.ZERO
+
+static func _refill_search_contains(eye: Vector3, water: Vector3i) -> bool:
+	var source := Vector3i(roundi(eye.x), roundi(eye.y), roundi(eye.z))
+	return absi(water.x - source.x) <= 3 and absi(water.z - source.z) <= 3 \
+		and water.y >= maxi(0, source.y - 2) and water.y <= mini(WorldConfig.WORLD_HEIGHT - 1, source.y + 2)
 
 ## Only committed units, budgets and intentions cross a save boundary. A load
 ## must find the target and perform any unfinished swing again.
