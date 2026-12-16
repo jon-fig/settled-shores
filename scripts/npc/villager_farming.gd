@@ -116,8 +116,8 @@ static func next_job(npc: Villager, skip: Vector3i, preferred := BedSites.NONE) 
 	plots.sort_custom(func(a: Agriculture.Plot, b: Agriculture.Plot) -> bool:
 		if preferred != BedSites.NONE and (a.cell == preferred) != (b.cell == preferred):
 			return a.cell == preferred
-		var priority_a := _job_priority(a)
-		var priority_b := _job_priority(b)
+		var priority_a := _job_priority(a, bag)
+		var priority_b := _job_priority(b, bag)
 		if priority_a != priority_b:
 			return priority_a < priority_b
 		return a.cell.distance_squared_to(origin) < b.cell.distance_squared_to(origin))
@@ -126,7 +126,7 @@ static func next_job(npc: Villager, skip: Vector3i, preferred := BedSites.NONE) 
 			continue
 		world.farm.settle(plot)
 		var at := VillagerRest.coordinates(plot.cell)
-		if plot.mature() and bag.can_exchange({}, Crops.TYPES[plot.crop]["yield"]) == "":
+		if plot.mature() and bag.can_exchange({}, Crops.harvest_yield(plot.crop, plot.cell, world.world_seed)) == "":
 			return {"action": "harvest", "soil": at}
 		if plot.crop == "" and FarmActions.clear_above(world, plot.cell):
 			var choices := Crops.TYPES.keys()
@@ -156,14 +156,49 @@ static func next_job(npc: Villager, skip: Vector3i, preferred := BedSites.NONE) 
 		return _make(bag, "stone_hoe")
 	return {"action": "till", "soil": VillagerRest.coordinates(soil_cell)}
 
-static func _job_priority(plot: Agriculture.Plot) -> int:
+static func _job_priority(plot: Agriculture.Plot, bag: Inventory = null) -> int:
 	if plot.mature():
 		return 0
-	if plot.crop != "" and plot.moisture < Agriculture.MOIST_MINUTES * 0.5:
+	if plot.crop == "" and bag != null and _carried_seed_crop(bag) != "":
 		return 1
-	if plot.crop != "":
+	if plot.crop != "" and plot.moisture < Agriculture.MOIST_MINUTES * 0.5:
 		return 2
-	return 3
+	if plot.crop != "":
+		return 3
+	return 4
+
+## Replant one empty plot after available settlement food has been harvested.
+## Any villager who holds the crop's separate seeds can carry this small
+## settlement task, including a hungry non-gardener that harvested a crop.
+static func replant_job(npc: Villager) -> Dictionary:
+	var bag := npc.survival.inventory
+	var crop := _carried_seed_crop(bag)
+	if crop == "":
+		return {}
+	var plots := npc.world.farm.nearby(npc.home_cell, PLOT_RADIUS, 3)
+	for plot: Agriculture.Plot in plots:
+		npc.world.farm.settle(plot)
+		if plot.mature() and owner(npc.world, plot.cell) == null:
+			var harvest := Crops.harvest_yield(plot.crop, plot.cell, npc.world.world_seed)
+			if bag.can_exchange({}, harvest) == "":
+				return {}
+	plots.sort_custom(func(a: Agriculture.Plot, b: Agriculture.Plot) -> bool:
+		return a.cell.distance_squared_to(npc.get_cell()) < b.cell.distance_squared_to(npc.get_cell()))
+	for plot: Agriculture.Plot in plots:
+		if plot.crop != "" or owner(npc.world, plot.cell) != null or not FarmActions.clear_above(npc.world, plot.cell):
+			continue
+		return {"action": "plant", "crop": crop, "soil": VillagerRest.coordinates(plot.cell)}
+	return {}
+
+static func _carried_seed_crop(bag: Inventory) -> String:
+	var best := ""
+	var best_count := 0
+	for crop: String in Crops.TYPES:
+		var count := bag.count(String(Crops.TYPES[crop].seed))
+		if count > best_count:
+			best = crop
+			best_count = count
+	return best
 
 ## Selects a mature settlement crop that can be committed to the villager's
 ## inventory. Need maintenance uses this before searching for wild berries.
@@ -180,7 +215,7 @@ static func mature_food_job(npc: Villager) -> Dictionary:
 		world.farm.settle(plot)
 		if not plot.mature():
 			continue
-		var crop_yield: Dictionary = Crops.TYPES[plot.crop]["yield"]
+		var crop_yield: Dictionary = Crops.harvest_yield(plot.crop, plot.cell, world.world_seed)
 		if bag.can_exchange({}, crop_yield) == "":
 			return {"action": "harvest", "soil": VillagerRest.coordinates(plot.cell)}
 	return {}

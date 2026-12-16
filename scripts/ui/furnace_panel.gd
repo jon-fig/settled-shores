@@ -9,7 +9,7 @@ extends CenterContainer
 ##
 ## Both station kinds use this one panel. A campfire simply has no fuel slot:
 ## its heat comes from the persistent [FireState] that already burns in the
-## world, and refuelling stays on the existing campfire interaction.
+## world; a lit campfire supplies permanent heat without a fuel slot.
 
 signal closed
 
@@ -342,9 +342,7 @@ func _refresh_status() -> void:
 
 func _status_reason(status: Dictionary) -> String:
 	if station.uses_shared_heat() and String(status.state) == ProcessingStation.STATE_EXTINGUISHED:
-		if station.heat_source != null and station.heat_source.stored_fuel > FireState.EPSILON:
-			return "Close the panel and hold E to relight the campfire."
-		return "Close the panel, right-click the campfire to add fuel, then hold E to light it."
+		return "Close the panel and hold E to light the campfire."
 	var reason := String(status.reason)
 	return reason if reason != "" else _state_text(status)
 
@@ -380,10 +378,8 @@ func _heat_text(status: Dictionary) -> String:
 	if station.uses_shared_heat():
 		var fire: FireState = world.fire_sources.get_state(station.cell) if world != null else null
 		if fire != null and fire.is_burning():
-			return "Campfire heat  ·  %s left" % _duration(fire.burn_remaining)
-		if fire != null and fire.stored_fuel > FireState.EPSILON:
-			return "Campfire out  ·  %s stored fuel" % _duration(fire.stored_fuel)
-		return "Campfire out  ·  add fuel and light it"
+			return "Campfire heat  ·  permanent"
+		return "Campfire out  ·  light it to cook"
 	return "Fuel  ·  %s left" % _duration(float(status.fuel_remaining))
 
 func _state_text(status: Dictionary) -> String:
@@ -400,9 +396,7 @@ func _state_text(status: Dictionary) -> String:
 			return "Paused — out of fuel (%d%%)" % roundi(float(status.ratio) * 100.0)
 		ProcessingStation.STATE_EXTINGUISHED:
 			if station.uses_shared_heat():
-				if station.heat_source != null and station.heat_source.stored_fuel > FireState.EPSILON:
-					return "Close the panel and hold E to relight the campfire."
-				return "Close the panel, right-click the campfire to add fuel, then hold E to light it."
+				return "Close the panel and hold E to light the campfire."
 			return "Paused — light the campfire (%d%%)" % roundi(float(status.ratio) * 100.0)
 		ProcessingStation.STATE_BLOCKED:
 			return "Blocked — take the finished goods out"

@@ -40,7 +40,7 @@ func _replant_seedling(tf: TestFramework) -> void:
 	var bag := _bag()
 	world.set_block(SOIL, Blocks.FARMLAND)
 	bag.add("wheat_seed", 2)
-	bag.add("carrot", 2)
+	bag.add("carrot_seeds", 2)
 	tf.equal(FarmActions.perform(world, bag, _eye(SOIL), "plant", SOIL, "wheat"), "",
 		"the first seedling is planted")
 	var plot: Agriculture.Plot = world.farm.plots[SOIL]

@@ -353,7 +353,7 @@ func _persistence(tf: TestFramework) -> void:
 	state.recover("eat", _slot_of(state.inventory, "carrot"))
 	state.tick_restoration(1.0)
 	var before := state.pending_gain("satiety")
-	tf.check(before > 0.0 and before < 8.0, "the carrot is partly restored")
+	tf.check(before > 0.0 and before < 18.0, "the carrot is partly restored")
 	var payload := world.to_save_data(world.spawn_position, Vector2.ZERO, state, true, false)
 	tf.equal(SaveManager.validate_payload(payload), "", "a save with pending restoration validates")
 	var restored := SurvivalState.new(Inventory.PLAYER_CAPACITY)

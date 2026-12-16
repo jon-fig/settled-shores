@@ -95,10 +95,13 @@ func _definitions(tf: TestFramework) -> void:
 	tf.equal(int(Crops.TYPES["tomato"]["regrow_stage"]), 2, "tomatoes regrow from stage two")
 	tf.equal(Crops.from_seed("wheat_seed"), "wheat", "wheat seeds map to wheat")
 	tf.equal(Crops.from_seed("tomato_seed"), "tomato", "tomato seeds map to tomatoes")
-	tf.equal(Crops.from_seed("carrot"), "carrot", "carrots are their own planting item")
-	tf.equal(Crops.from_seed("potato"), "potato", "potatoes are their own planting item")
+	tf.equal(Crops.from_seed("carrot_seeds"), "carrot", "carrot seeds map to carrots")
+	tf.equal(Crops.from_seed("potato_seeds"), "potato", "potato seeds map to potatoes")
+	tf.equal(Crops.from_seed("carrot"), "", "edible carrots are not planting material")
+	tf.equal(Crops.from_seed("potato"), "", "edible potatoes are not planting material")
 	tf.check(Recipes.DEFINITIONS.has("stone_hoe"), "the stone hoe has a recipe")
-	tf.check(Items.DEFINITIONS.has("wheat_seed") and Items.DEFINITIONS.has("tomato_seed"),
+	tf.check(Items.DEFINITIONS.has("wheat_seed") and Items.DEFINITIONS.has("tomato_seeds")
+		and Items.DEFINITIONS.has("carrot_seeds") and Items.DEFINITIONS.has("potato_seeds"),
 		"seed items are registered")
 
 func _till_plant_harvest(tf: TestFramework) -> void:

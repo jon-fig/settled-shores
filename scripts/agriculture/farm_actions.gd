@@ -67,7 +67,7 @@ static func validate(world: VoxelWorld, bag: Inventory, action: String, soil: Ve
 		"harvest":
 			if not plot.mature():
 				return "There is no ripe crop here."
-			return bag.can_exchange({}, Crops.TYPES[plot.crop]["yield"])
+			return bag.can_exchange({}, Crops.harvest_yield(plot.crop, soil, world.world_seed))
 	return "Unknown farming action."
 
 static func perform(world: VoxelWorld, bag: Inventory, eye: Vector3, action: String, soil: Vector3i, crop := "", slot := -1) -> String:
@@ -95,5 +95,6 @@ static func perform(world: VoxelWorld, bag: Inventory, eye: Vector3, action: Str
 			return bag.exchange_with_edit({"bucket_water": 1}, {"bucket_empty": 1}, world.farm.water_plot.bind(world.farm.plots[soil]), slot)
 		"harvest":
 			var plot := world.farm.plots[soil]
-			return bag.exchange_with_edit({}, Crops.TYPES[plot.crop]["yield"], world.farm.harvest.bind(plot))
+			var yields := Crops.harvest_yield(plot.crop, soil, world.world_seed)
+			return bag.exchange_with_edit({}, yields, world.farm.harvest.bind(plot))
 	return "Unknown farming action."

@@ -11,7 +11,9 @@ signal work_sound(key: String, position: Vector3, gain: float)
 
 const RESOURCES := {"wood": Blocks.WOOD, "stone": Blocks.STONE, "food": Blocks.BERRY_BUSH,
 	"wheat_seed": Blocks.TALL_GRASS, "carrot": Blocks.WILD_CARROT,
-	"potato": Blocks.WILD_POTATO, "tomato_seed": Blocks.WILD_TOMATO}
+	"potato": Blocks.WILD_POTATO, "tomato": Blocks.WILD_TOMATO,
+	"carrot_seeds": Blocks.WILD_CARROT, "potato_seeds": Blocks.WILD_POTATO,
+	"tomato_seeds": Blocks.WILD_TOMATO, "tomato_seed": Blocks.WILD_TOMATO}
 const TIMEOUT := 90.0
 const MAX_RETRIES := 2
 ## A villager only walks to a furnace it can actually see in its local world.
@@ -19,6 +21,9 @@ const STATION_SEARCH_RADIUS := 24.0
 const NEED_COOLDOWN := 30.0
 ## Bounded remembered-candidate attempts before an ordinary discovery search.
 const MAX_MEMORY_ATTEMPTS := 4
+const NEED_SEARCH_AREA_SIZE := 96
+const FOOD_NO_SOURCE_BACKOFF_MINUTES := 720.0
+const WATER_SEARCH_BACKOFF_MINUTES := 480.0
 ## Preventive thresholds are provisional until Phase 3 balancing. They only
 ## start an action that is already possible (carried food or a known/empty
 ## flask); no nutrition, drain or duration value changes.
@@ -70,6 +75,9 @@ var active_objective := {"kind": "none", "phase": "resolve_prereq", "target_pos"
 ## A failed need can be temporarily displaced by the other survival need. Keep
 ## its unchanged-state suppression signature until that need's context changes.
 var _need_suppressed_signatures := {}
+## Area-scoped discovery backoff for conclusive food absence and inconclusive
+## water searches. Knowledge, crop maturity, relocation or expiry reopens it.
+var _area_need_suppressions := {}
 ## Lightweight counters consumed by benchmark-only instrumentation. These do
 ## not alter task selection or execution and remain bounded scalar values.
 var memory_metrics := {
@@ -173,6 +181,14 @@ static func validate_request(raw: Variant) -> String:
 				allowed.append("crop")
 				if not Crops.TYPES.has(raw.get("crop")):
 					return "Unknown crop."
+		"place_campfire":
+			allowed.append("cell")
+			var coords: Variant = raw.get("cell")
+			if not coords is Array or coords.size() != 3:
+				return "Expected three coordinates for campfire cell."
+			for axis: Variant in coords:
+				if not Items.whole(axis, 0, 65535):
+					return "Invalid campfire coordinate."
 		"tend_furnace":
 			allowed.append_array(["station", "recipe"])
 			if raw.has("station"):
@@ -361,6 +377,7 @@ func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
 		last_need_result = result
 		if status != "completed":
 			_cooldowns[result.action] = NEED_COOLDOWN
+		_record_area_need_suppression(npc, result)
 	else:
 		last_result = result
 	_record_outcome(npc, result, status)
@@ -495,6 +512,8 @@ func _check_needs(npc: Villager, delta: float) -> void:
 		if not _need_latched.has(key) or pending > 0.0:
 			continue
 		var objective_kind := "food" if action == "eat" else ("water" if action == "drink" else "")
+		if objective_kind != "" and _area_need_search_suppressed(npc, objective_kind):
+			continue
 		if objective_kind != "" and _need_suppressed_signatures.has(objective_kind):
 			if _need_suppressed_signatures[objective_kind] == _objective_signature(npc, objective_kind):
 				continue
@@ -535,6 +554,11 @@ func _check_needs(npc: Villager, delta: float) -> void:
 			lowest = reserve
 			candidate = action
 	if candidate in ["eat", "drink"]:
+		if candidate == "eat" and float(npc.survival.needs.satiety) > critical_threshold \
+			and npc.controller is VillageController:
+			var cooking_request := (npc.controller as VillageController).food_work_request(npc)
+			if not cooking_request.is_empty():
+				return
 		var kind := "food" if candidate == "eat" else "water"
 		if active_objective.kind != kind:
 			_clear_objective()
@@ -577,7 +601,7 @@ func _check_needs(npc: Villager, delta: float) -> void:
 
 func _task_acquires_need(request: Dictionary, need: String) -> bool:
 	if need in ["eat", "satiety"]:
-		return request.get("action", "") == "eat" or (request.get("action", "") == "harvest") or (request.get("action", "") == "gather" and request.get("resource", "") in ["food", "carrot", "potato"])
+		return request.get("action", "") == "eat" or (request.get("action", "") == "harvest") or (request.get("action", "") == "gather" and request.get("resource", "") in ["food", "carrot", "potato", "tomato"])
 	if need in ["drink", "hydration"]:
 		return request.get("action", "") == "drink"
 	return false
@@ -592,6 +616,96 @@ func _objective_signature(npc: Villager, need_kind := "") -> String:
 	var mature_food := VillagerFarming.mature_food_job(npc) if kind == "food" else {}
 	return "%s:%d:%d:%s:%s:%s:%s" % [inventory_signature, area.x, area.z,
 		str(food_knowledge), str(water_knowledge), str(mature_food), kind]
+
+func _record_area_need_suppression(npc: Villager, result: Dictionary) -> void:
+	if String(result.get("status", "")) != "failed":
+		return
+	var action := String(result.get("action", ""))
+	var kind := "food" if action == "eat" else ("water" if action == "drink" else "")
+	if kind == "" or not bool(current.get("maintenance", false)):
+		return
+	var diagnostics: Dictionary = result.get("diagnostics", {})
+	var code := String(diagnostics.get("code", ""))
+	if kind == "food" and code != "RESOURCE_NOT_FOUND":
+		return
+	if kind == "water" and code != "SEARCH_BUDGET_EXHAUSTED":
+		return
+	var origin := npc.get_cell()
+	var search_origin: Variant = diagnostics.get("search_origin", [])
+	if search_origin is Array and search_origin.size() == 3:
+		origin = Vector3i(int(search_origin[0]), int(search_origin[1]), int(search_origin[2]))
+	var now := npc.world.clock.total_minutes
+	var entry := {
+		"area": _need_search_area(origin),
+		"knowledge": _need_knowledge_signature(npc, kind, origin),
+		"mature_food": str(VillagerFarming.mature_food_job(npc)) if kind == "food" else "",
+		"resource": int(diagnostics.get("resource", Blocks.BUSH if kind == "food" else Blocks.SPRING)),
+		"until": now + (FOOD_NO_SOURCE_BACKOFF_MINUTES if kind == "food" else WATER_SEARCH_BACKOFF_MINUTES),
+	}
+	_area_need_suppressions[kind] = entry
+
+func _area_need_search_suppressed(npc: Villager, kind: String) -> bool:
+	if not _area_need_suppressions.has(kind):
+		return false
+	var entry: Dictionary = _area_need_suppressions[kind]
+	var now := npc.world.clock.total_minutes
+	if now >= float(entry.get("until", 0.0)):
+		_area_need_suppressions.erase(kind)
+		_reset_need_failure_signature(kind)
+		return false
+	var origin := npc.get_cell()
+	if entry.get("area") != _need_search_area(origin):
+		_area_need_suppressions.erase(kind)
+		_reset_need_failure_signature(kind)
+		return false
+	if String(entry.get("knowledge", "")) != _need_knowledge_signature(npc, kind, origin):
+		_area_need_suppressions.erase(kind)
+		_reset_need_failure_signature(kind)
+		return false
+	if kind == "food" and String(entry.get("mature_food", "")) != str(VillagerFarming.mature_food_job(npc)):
+		_area_need_suppressions.erase(kind)
+		_reset_need_failure_signature(kind)
+		return false
+	return true
+
+func _reset_need_failure_signature(kind: String) -> void:
+	_need_suppressed_signatures.erase(kind)
+	_cooldowns["eat" if kind == "food" else "drink"] = 0.0
+	if active_objective.kind == kind:
+		active_objective.failure_count = 0
+		active_objective.attempt_sig = ""
+
+func _has_known_need_source(npc: Villager, kind: String) -> bool:
+	var origin := npc.get_cell()
+	if kind == "food":
+		return npc.survival.meal_slot() >= 0 or not VillagerFarming.mature_food_job(npc).is_empty() \
+			or not _remembered_food_request(npc).is_empty()
+	if kind == "water":
+		if npc.survival.inventory.count("water") > 0:
+			return true
+		for entry: Dictionary in npc.resource_candidates("water", origin, 48.0, ResourceMemory.MAX_ENTRIES):
+			if bool(entry.get("available", false)):
+				return true
+	return false
+
+func _need_knowledge_signature(npc: Villager, kind: String, origin: Vector3i) -> String:
+	var signature_origin := _need_search_area_center(origin)
+	if kind == "food":
+		var food: Array[Dictionary] = []
+		for category: String in ResourceKinds.FOOD_CATEGORIES:
+			food.append_array(_stable_knowledge_radius(npc, category, signature_origin, NEED_SEARCH_AREA_SIZE))
+		food.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return ResourceMemory.key_of(ResourceMemory.cell_of(a)) < ResourceMemory.key_of(ResourceMemory.cell_of(b)))
+		return str(food) + ":" + _need_inventory_signature(npc, kind)
+	return str(_stable_knowledge_radius(npc, "water", signature_origin, NEED_SEARCH_AREA_SIZE)) + ":" + _need_inventory_signature(npc, kind)
+
+static func _need_search_area(cell: Vector3i) -> Vector2i:
+	return Vector2i(floori(float(cell.x) / NEED_SEARCH_AREA_SIZE), floori(float(cell.z) / NEED_SEARCH_AREA_SIZE))
+
+static func _need_search_area_center(cell: Vector3i) -> Vector3i:
+	var area := _need_search_area(cell)
+	var midpoint := NEED_SEARCH_AREA_SIZE / 2
+	return Vector3i(area.x * NEED_SEARCH_AREA_SIZE + midpoint, cell.y, area.y * NEED_SEARCH_AREA_SIZE + midpoint)
 
 func _need_inventory_signature(npc: Villager, kind: String) -> String:
 	var bag := npc.survival.inventory
@@ -610,8 +724,11 @@ func _need_inventory_signature(npc: Villager, kind: String) -> String:
 	return str(relevant)
 
 func _stable_knowledge(npc: Villager, category: String, origin: Vector3i) -> Array[Dictionary]:
+	return _stable_knowledge_radius(npc, category, origin, 48.0)
+
+func _stable_knowledge_radius(npc: Villager, category: String, origin: Vector3i, radius: float) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	for entry: Dictionary in npc.resource_candidates(category, origin, 48.0, ResourceMemory.MAX_ENTRIES):
+	for entry: Dictionary in npc.resource_candidates(category, origin, radius, ResourceMemory.MAX_ENTRIES):
 		# Access attempts refresh recency and failure counts. Those are outcomes
 		# of the same search, not new resource knowledge, so they must not reopen
 		# a suppressed objective on the next tick.
@@ -634,7 +751,7 @@ func _stable_food_knowledge(npc: Villager, origin: Vector3i) -> Array[Dictionary
 ## discovery search. The task executor still revalidates the live block and
 ## route before collecting anything.
 func _remembered_food_request(npc: Villager) -> Dictionary:
-	var sources: Array[Array] = [["berry", "food"], ["carrot", "carrot"], ["potato", "potato"]]
+	var sources: Array[Array] = [["berry", "food"], ["carrot", "carrot"], ["potato", "potato"], ["tomato", "tomato"]]
 	var origin := npc.get_cell()
 	var best_resource := ""
 	var best_distance := INF
@@ -703,6 +820,9 @@ func tick(npc: Villager, delta: float) -> void:
 			if npc.get_cell() != goal:
 				_retry(npc, "Route blocked.")
 				return
+		"place_campfire":
+			_place_campfire(npc, request)
+			return
 		"till", "plant", "water", "harvest":
 			var was_working := farming.working
 			var outcome: Variant = farming.tick(npc, request, delta)
@@ -922,16 +1042,81 @@ func _tend_furnace(npc: Villager, request: Dictionary, _delta: float) -> void:
 			_station_phase = "approach"
 			return
 		_station_phase = "working"
-	var serviced := station.auto_service(bag, String(request.get("recipe", "")))
-	_diagnostics = {"station": _station_cell, "recipe": String(request.get("recipe", "")), "actions": serviced.actions.duplicate(true)}
+	var recipe := String(request.get("recipe", ""))
+	if recipe != "" and _station_phase == "cooking" and station.output.count(recipe) <= 0:
+		return
+	var serviced := station.auto_service(bag, recipe)
+	_diagnostics = {"station": _station_cell, "recipe": recipe, "actions": serviced.actions.duplicate(true)}
 	if bool(serviced.ok):
+		if recipe != "" and station.output.count(recipe) <= 0 and ProcessingRecipes.has_ingredients(recipe, station.input):
+			_station_phase = "cooking"
+			return
 		_emit_work_sound("impact", npc, 0.55)
 		_finish(npc, "completed")
 	else:
 		_finish(npc, "failed", String(serviced.message))
 
+## One bounded placement intention. It approaches a checked interaction cell,
+## then consumes the campfire only as the world places and lights it.
+func _place_campfire(npc: Villager, request: Dictionary) -> void:
+	var coords: Array = request.cell
+	var cell := Vector3i(int(coords[0]), int(coords[1]), int(coords[2]))
+	if bag_count_campfire(npc) <= 0:
+		_finish(npc, "failed", "A campfire is required.")
+		return
+	if not npc.world.is_walkable(cell) or not bool(npc.world.fire_sources.can_place(npc.world, cell).ok):
+		_finish(npc, "failed", "The campfire site is no longer available.")
+		return
+	var stands := npc.world.fire_sources.interaction_cells(npc.world, cell)
+	stands.erase(cell)
+	if _station_phase == "walking":
+		if npc.is_walking():
+			return
+		if stands.has(npc.get_cell()):
+			_station_phase = "working"
+		else:
+			_station_rejected[_station_goal] = true
+			_station_phase = "approach"
+	if _station_phase in ["", "approach"]:
+		if stands.has(npc.get_cell()):
+			_station_phase = "working"
+		else:
+			var walking := false
+			stands.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
+				return a.distance_squared_to(npc.get_cell()) < b.distance_squared_to(npc.get_cell()))
+			for stand: Vector3i in stands:
+				if _station_rejected.has(stand):
+					continue
+				_station_goal = stand
+				if npc.move_to_cell(stand, NavigationPolicy.FARM_NODES):
+					walking = true
+					break
+			if not walking:
+				_finish(npc, "failed", "No reachable place beside the campfire site.")
+				return
+			_station_phase = "walking"
+			return
+	var world := npc.world
+	var edit := func() -> bool:
+		if not world.place_campfire(cell, 0, 0.0):
+			return false
+		if world.fire_sources.ignite(cell):
+			return true
+		world.fire_sources.remove(world, cell, [], false)
+		return false
+	var error := npc.survival.inventory.exchange_with_edit({"campfire": 1}, {}, edit)
+	if error != "":
+		_finish(npc, "failed", error)
+		return
+	npc.remember_resource(cell, "campfire", Blocks.AIR, npc.get_cell(), world.clock.total_minutes, "constructed")
+	_emit_work_sound("impact", npc, 0.55)
+	_finish(npc, "completed")
+
+func bag_count_campfire(npc: Villager) -> int:
+	return npc.survival.inventory.count("campfire")
+
 ## A bounded campfire service action uses the same navigation and inventory
-## transaction path as furnace tending. Villagers never refuel autonomously.
+## transaction path as furnace tending. A permanent fire is lit when needed.
 func _tend_campfire(npc: Villager, request: Dictionary) -> void:
 	var bag := npc.survival.inventory
 	if _station_phase == "":
@@ -997,6 +1182,12 @@ func _tend_campfire(npc: Villager, request: Dictionary) -> void:
 			_diagnostics = {"code": "FIRE_REMOVED"}
 			_finish(npc, "failed", "The campfire is gone.")
 			return
+		if not npc.world.fire_sources.is_burning(_station_cell):
+			if not npc.world.fire_sources.ignite(_station_cell):
+				_finish(npc, "failed", "The campfire could not be lit.")
+				return
+		if _station_phase == "cooking" and cooking.output.count(recipe) <= 0:
+			return
 		var serviced := cooking.auto_service(bag, recipe)
 		_diagnostics = {
 			"fire": _station_cell,
@@ -1006,6 +1197,12 @@ func _tend_campfire(npc: Villager, request: Dictionary) -> void:
 			"state": String(cooking.status().state),
 		}
 		if bool(serviced.ok):
+			# Keep the bounded station task alive while the recipe cooks. The
+			# world advances the station independently; a later task tick collects
+			# its output through the same inventory transaction.
+			if cooking.output.count(recipe) <= 0 and ProcessingRecipes.has_ingredients(recipe, cooking.input):
+				_station_phase = "cooking"
+				return
 			_emit_work_sound("impact", npc, 0.55)
 			_finish(npc, "completed", String(serviced.message))
 		else:
@@ -1015,24 +1212,15 @@ func _tend_campfire(npc: Villager, request: Dictionary) -> void:
 	if state == null:
 		_finish(npc, "failed", "The campfire is gone.")
 		return
-	if state.stored_fuel + state.burn_remaining >= state.fuel_capacity - FireState.EPSILON:
-		_finish(npc, "completed", "The campfire is already full of fuel.")
+	if state.is_burning():
+		_finish(npc, "completed", "The campfire is already lit.")
 		return
-	var error := "The villager has no suitable fuel."
-	for index in range(bag.capacity):
-		var item := String(bag.slot_at(index).get("item", ""))
-		if FireBalance.fuel_seconds(item) <= 0.0:
-			continue
-		error = npc.world.fire_sources.refuel_with_inventory(_station_cell, bag, index)
-		if error != "Campfire refueled.":
-			continue
-		if not state.is_burning():
-			npc.world.fire_sources.ignite(_station_cell)
-		_diagnostics = {"fire": _station_cell, "burning": state.is_burning(), "fuel_seconds": state.stored_fuel + state.burn_remaining}
-		_emit_work_sound("impact", npc, 0.5)
-		_finish(npc, "completed")
+	if not npc.world.fire_sources.ignite(_station_cell):
+		_finish(npc, "failed", "The campfire could not be lit.")
 		return
-	_finish(npc, "failed", error)
+	_diagnostics = {"fire": _station_cell, "burning": state.is_burning(), "permanent": state.permanent}
+	_emit_work_sound("impact", npc, 0.5)
+	_finish(npc, "completed")
 
 ## Scheduler class for resource discovery. Urgent needs jump ahead, preventive
 ## survival is next, and ordinary gathering stays in the work class.

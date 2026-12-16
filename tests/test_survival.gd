@@ -9,9 +9,14 @@ class ControllerProbe extends NpcController:
 func run(tf: TestFramework) -> void:
 	_character_family(tf)
 	_inventory(tf)
+	_seed_items(tf)
 	_recipes(tf)
 	_nutrition_values(tf)
 	_time_and_needs(tf)
+	_area_need_search_suppression(tf)
+	_seeded_replant_priority(tf)
+	_campfire_permanent(tf)
+	_autonomous_campfire_cooking(tf)
 	_harvesting(tf)
 	_water_refill(tf)
 	_ground_items(tf)
@@ -23,6 +28,47 @@ func run(tf: TestFramework) -> void:
 	_home_return_routine(tf)
 	_player_progression(tf)
 	_saves(tf)
+
+func _seed_items(tf: TestFramework) -> void:
+	tf.begin_suite("Separate crop seeds and edible produce")
+	for crop: String in ["carrot", "potato", "tomato"]:
+		var seed := String(Crops.TYPES[crop].seed)
+		tf.equal(Items.DEFINITIONS[seed].category, "seed", crop + " has a dedicated seed item")
+		tf.equal(Crops.from_seed(seed), crop, crop + " seed maps to its crop")
+		tf.check(VoxelWorld.PickupArt.icon(seed) != null, crop + " seed has inventory artwork")
+		tf.check(VillagerTasks.validate_request({"action": "plant", "crop": crop, "soil": [1, 1, 1]}) == "",
+			crop + " remains an accepted planting task")
+	tf.equal(Crops.from_seed("carrot"), "", "edible carrots are not planting material")
+	tf.equal(Crops.from_seed("potato"), "", "edible potatoes are not planting material")
+	tf.equal(Crops.from_seed("tomato_seed"), "tomato", "legacy tomato seeds remain plantable")
+	var state := SurvivalState.new(8)
+	state.inventory.add("carrot_seeds")
+	state.inventory.add("carrot")
+	state.needs.satiety = 0.0
+	tf.equal(state.inventory.slot_at(state.meal_slot()).get("item", ""), "carrot",
+		"a villager can eat a carrot while retaining separate seeds")
+	var world := _small_world()
+	var soil := Vector3i(6, 10, 6)
+	world.set_block(soil, Blocks.FARMLAND)
+	state.inventory.remove("carrot_seeds")
+	tf.check(FarmActions.validate(world, state.inventory, "plant", soil, "carrot") != "",
+		"edible carrots alone cannot satisfy a carrot planting prerequisite")
+	state.inventory.add("carrot_seeds")
+	tf.equal(FarmActions.validate(world, state.inventory, "plant", soil, "carrot"), "",
+		"dedicated carrot seeds satisfy the planting prerequisite")
+	world.free()
+	for crop: String in ["carrot", "potato", "tomato"]:
+		var output := Crops.harvest_yield(crop, Vector3i(17, 11, 23), 3297930436)
+		var seeds := String(Crops.TYPES[crop].seed)
+		tf.check(int(output.get(seeds, 0)) in [1, 2], crop + " crop harvest returns one or two seeds")
+		tf.equal(output, Crops.harvest_yield(crop, Vector3i(17, 11, 23), 3297930436),
+			crop + " seed yield is stable for its plot and world seed")
+		tf.equal(int(output.get(crop, 0)), 3, crop + " keeps its existing edible harvest yield")
+	for entry: Array in [[Blocks.WILD_CARROT, "carrot", "carrot_seeds"],
+		[Blocks.WILD_POTATO, "potato", "potato_seeds"], [Blocks.WILD_TOMATO, "tomato", "tomato_seeds"]]:
+		var output := Items.harvest_yields(int(entry[0]), Vector3i(5, 11, 7), 99)
+		tf.check(int(output.get(String(entry[1]), 0)) >= 1, "wild plant returns edible " + String(entry[1]))
+		tf.check(int(output.get(String(entry[2]), 0)) >= 1, "wild plant returns its dedicated seeds")
 
 func _inventory(tf: TestFramework) -> void:
 	tf.begin_suite("Inventory transactions")
@@ -163,6 +209,147 @@ func _small_world() -> VoxelWorld:
 	world.spawn_position = Vector3(8.5, 11.0, 8.5)
 	return world
 
+func _campfire_permanent(tf: TestFramework) -> void:
+	tf.begin_suite("Permanent campfire and water-bucket pickup gate")
+	var world := _small_world()
+	var cell := Vector3i(6, 11, 6)
+	tf.check(world.place_campfire(cell, 0, 0.0), "campfire places without fuel")
+	var state := world.fire_sources.get_state(cell)
+	tf.check(state != null and not state.is_burning() and is_equal_approx(state.stored_fuel, 0.0), "new permanent campfire has no fuel reserve")
+	tf.check(world.fire_sources.ignite(cell), "permanent campfire can be lit")
+	world.fire_sources.advance(1e6)
+	tf.check(world.fire_sources.is_burning(cell) and is_equal_approx(state.burn_remaining, 0.0), "lit campfire burns indefinitely without fuel drain")
+	tf.check(not world.remove_campfire(cell), "lit campfire cannot be picked up")
+	var bag := Inventory.new()
+	bag.add("bucket_water")
+	var slot := -1
+	for index in range(bag.capacity):
+		if bag.slot_at(index).item == "bucket_water":
+			slot = index
+			break
+	tf.equal(world.fire_sources.extinguish_with_bucket(cell, bag, slot), "", "water bucket extinguishes campfire transactionally")
+	tf.equal([bag.count("bucket_water"), bag.count("bucket_empty")], [0, 1], "extinguishing returns an empty bucket")
+	tf.check(world.remove_campfire(cell), "extinguished campfire can be picked up")
+	world.clear()
+
+func _area_need_search_suppression(tf: TestFramework) -> void:
+	tf.begin_suite("Area-scoped survival search suppression")
+	var world := _small_world()
+	var npc := Villager.new()
+	npc.world = world
+	npc.npc_id = "search_probe"
+	npc.home_cell = Vector3i(8, 11, 8)
+	npc.position = Vector3(8.5, 11.0, 8.5)
+	var jobs := npc.tasks
+	jobs.current = {"maintenance": true}
+	jobs._record_area_need_suppression(npc, {
+		"action": "eat", "status": "failed",
+		"diagnostics": {"code": "RESOURCE_NOT_FOUND", "resource": Blocks.BUSH, "search_origin": [8, 11, 8]},
+	})
+	tf.check(jobs._area_need_search_suppressed(npc, "food"), "conclusive food absence suppresses an immediate repeat in the same area")
+	npc.remember_resource(Vector3i(9, 11, 8), "berry", Blocks.BERRY_BUSH, Vector3i(8, 11, 8), 0.0, "test")
+	tf.check(not jobs._area_need_search_suppressed(npc, "food"), "new food knowledge reopens discovery immediately")
+	jobs._record_area_need_suppression(npc, {
+		"action": "eat", "status": "failed",
+		"diagnostics": {"code": "RESOURCE_NOT_FOUND", "resource": Blocks.BUSH, "search_origin": [8, 11, 8]},
+	})
+	npc.position = Vector3(40.5, 11.0, 8.5)
+	tf.check(jobs._area_need_search_suppressed(npc, "food"), "ordinary movement within the settlement area does not reopen a blind food search")
+	npc.position = Vector3(140.5, 11.0, 8.5)
+	tf.check(not jobs._area_need_search_suppressed(npc, "food"), "moving into a new area reopens food discovery")
+	npc.position = Vector3(8.5, 11.0, 8.5)
+	jobs._record_area_need_suppression(npc, {
+		"action": "drink", "status": "failed",
+		"diagnostics": {"code": "SEARCH_BUDGET_EXHAUSTED", "resource": Blocks.SPRING, "search_origin": [8, 11, 8]},
+	})
+	tf.check(jobs._area_need_search_suppressed(npc, "water"), "budget-exhausted water search suppresses an immediate repeat")
+	npc.remember_resource(Vector3i(10, 11, 8), "water", Blocks.SPRING, Vector3i(9, 11, 8), 0.0, "test")
+	tf.check(not jobs._area_need_search_suppressed(npc, "water"), "new remembered water reopens source routing immediately")
+	jobs._record_area_need_suppression(npc, {
+		"action": "drink", "status": "failed",
+		"diagnostics": {"code": "SEARCH_BUDGET_EXHAUSTED", "resource": Blocks.SPRING, "search_origin": [8, 11, 8]},
+	})
+	world.clock.total_minutes += VillagerTasks.WATER_SEARCH_BACKOFF_MINUTES
+	tf.check(not jobs._area_need_search_suppressed(npc, "water"), "water discovery becomes eligible after the bounded backoff")
+	npc.free()
+	world.clear()
+
+func _seeded_replant_priority(tf: TestFramework) -> void:
+	tf.begin_suite("Replanting seeded settlement plots")
+	var world := _small_world()
+	var npc := Villager.new()
+	npc.world = world
+	npc.home_cell = Vector3i(8, 11, 8)
+	npc.position = Vector3(8.5, 11.0, 8.5)
+	npc.survival.inventory.restore({"stacks": [], "equipped": ""})
+	npc.survival.inventory.add("carrot_seeds")
+	var dry_soil := Vector3i(8, 10, 9)
+	var empty_soil := Vector3i(9, 10, 8)
+	world.set_block(dry_soil, Blocks.FARMLAND)
+	world.set_block(dry_soil + Vector3i.UP, Blocks.CARROT)
+	world.farm.plots[dry_soil].growth = 20.0
+	world.farm.plots[dry_soil].moisture = 0.0
+	world.set_block(empty_soil, Blocks.FARMLAND)
+	var job := VillagerFarming.next_job(npc, BedSites.NONE)
+	tf.equal(job.get("action", ""), "plant", "a carried seed is replanted before noncritical crop watering")
+	tf.equal(job.get("soil", []), VillagerRest.coordinates(empty_soil), "replant work selects the nearest empty settlement plot")
+	npc.free()
+	world.clear()
+
+func _autonomous_campfire_cooking(tf: TestFramework) -> void:
+	tf.begin_suite("Village controller establishes a campfire and cooks")
+	var world := _small_world()
+	var npc: Villager = preload("res://scenes/villager.tscn").instantiate()
+	npc.world = world
+	npc.home_cell = Vector3i(8, 11, 8)
+	npc.position = world.spawn_position
+	var controller := VillageController.new()
+	controller.setup(1234, npc.home_cell)
+	npc.set_controller(controller)
+	var bag := npc.survival.inventory
+	bag.add("campfire")
+	bag.add("potato")
+	npc.survival.needs.satiety = 80.0
+	var fire_cell := controller._campfire_spot(npc)
+	tf.check(fire_cell != FireSources.NO_CELL, "controller finds a bounded valid settlement campfire site")
+	if fire_cell == FireSources.NO_CELL:
+		npc.free()
+		world.free()
+		return
+	var stands := world.fire_sources.interaction_cells(world, fire_cell)
+	tf.check(not stands.is_empty(), "campfire site has a validated adjacent stand")
+	if stands.is_empty():
+		npc.free()
+		world.free()
+		return
+	npc.position = Vector3(stands[0]) + Vector3(0.5, 0.0, 0.5)
+	controller._work_in = 0.0
+	controller.update(npc, 1.0)
+	tf.equal(npc.tasks.current.request.get("action", ""), "place_campfire", "controller generates campfire placement when cookable food is carried")
+	npc.tasks.tick(npc, 0.1)
+	tf.check(world.fire_sources.is_burning(fire_cell) and bag.count("campfire") == 0, "villager places and lights a permanent campfire")
+	controller._work_in = 0.0
+	controller.update(npc, 1.0)
+	tf.equal(npc.tasks.current.request.get("action", ""), "tend_campfire", "controller generates a baked-potato cooking candidate")
+	npc.tasks.tick(npc, 0.1)
+	tf.equal(bag.count("potato"), 0, "auto_service deposits raw potato at the station")
+	var station := world.campfire_station(fire_cell)
+	tf.equal([station.input.count("potato"), station.recipe(), world.fire_sources.is_burning(fire_cell)], [1, "baked_potato", true], "auto_service leaves the recipe cooking over a lit fire")
+	world.campfire_cooking.advance(ProcessingRecipes.seconds("baked_potato"), world.fire_sources)
+	tf.equal(station.output.count("baked_potato"), 1, "the active campfire station completes its selected recipe")
+	tf.equal(controller._ready_output_recipe(station), "baked_potato", "controller recognizes the completed recipe output")
+	tf.equal(npc.tasks.current.request.get("action", ""), "tend_campfire", "cooking task stays active while the recipe processes")
+	npc.tasks.tick(npc, 0.1)
+	tf.equal(bag.count("baked_potato"), 1, "villager collects the cooked meal through auto_service")
+	npc.survival.needs.satiety = 0.0
+	npc.tasks._cooldowns["eat"] = 0.0
+	for _tick in range(3):
+		npc.tasks.tick(npc, 0.1)
+	tf.equal(npc.tasks.last_need_result.get("action", ""), "eat", "hungry villager transitions from cooking to eating")
+	tf.check(npc.survival.pending_gain("satiety") > 0.0, "collected cooked food restores satiety through the survival transaction")
+	npc.free()
+	world.clear()
+
 func _harvesting(tf: TestFramework) -> void:
 	tf.begin_suite("Timed voxel harvests")
 	var world := _small_world()
@@ -270,6 +457,10 @@ func _tasks(tf: TestFramework) -> void:
 	var npc: Villager = preload("res://scenes/villager.tscn").instantiate()
 	npc.world = world
 	npc.position = world.spawn_position
+	# Keep this task-executor fixture focused on the explicit jobs below; recipe
+	# ingredients are covered by the dedicated cooking checks.
+	for ingredient: String in ["potato", "wheat", "carrot", "tomato", "water_bucket", "wooden_bowl"]:
+		npc.survival.inventory.remove(ingredient, npc.survival.inventory.count(ingredient))
 	var jobs := npc.tasks
 	tf.equal(npc.request_task(["gather"]).status, "failed", "controller endpoint rejects a non-object request")
 	for invalid: Variant in [{}, {"action":"console","text":"tp 0 0 0"},

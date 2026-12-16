@@ -299,6 +299,11 @@ func _unhandled_input(event: InputEvent) -> void:
 					return
 				var aimed_fire := _aimed_campfire()
 				if aimed_fire != FireSources.NO_CELL:
+					if world.fire_sources.kind_at(aimed_fire) == "campfire" and world.fire_sources.is_burning(aimed_fire):
+						cancel_harvest()
+						feedback.emit("Extinguish the campfire with a water bucket before picking it up.")
+						get_viewport().set_input_as_handled()
+						return
 					cancel_harvest()
 					_campfire_target = aimed_fire
 					_campfire_remaining = 1.0
@@ -392,6 +397,17 @@ func _use_active_item() -> void:
 	var eye: Vector3 = player.get_camera().global_position
 	var hit := _current_target()
 	var block: int = hit.get("block_id", Blocks.AIR)
+	if item == "bucket_water":
+		var aimed_fire := world.aimed_campfire(eye, -player.get_camera().global_basis.z, REACH)
+		if aimed_fire != FireSources.NO_CELL and world.fire_sources.is_burning(aimed_fire):
+			error = world.fire_sources.extinguish_with_bucket(aimed_fire, bag, bag.selected_slot)
+			if error == "":
+				cancel_harvest()
+				player.viewmodel.play_bucket_change(bag.active_item())
+				feedback.emit("Campfire extinguished.")
+			else:
+				feedback.emit(error)
+			return
 	var farming := item == "stone_hoe" or (item == "bucket_water" and (block == Blocks.FARMLAND or Blocks.is_crop(block)))
 	var crop := Crops.from_seed(item)
 	if crop != "" and (block == Blocks.FARMLAND or Blocks.is_crop(block) or Items.DEFINITIONS[item].category == "seed"):
@@ -428,8 +444,11 @@ func _use_active_item() -> void:
 		return
 	if FireBalance.REFUEL_SECONDS.has(item):
 		var fire_cell := world.aimed_fire_source(player.get_camera().global_position, -player.get_camera().global_basis.z, REACH)
-		if fire_cell == FireSources.NO_CELL or world.fire_sources.kind_at(fire_cell) not in ["campfire", "hearth"]:
-			feedback.emit("Aim at a campfire or settlement hearth to refuel it.")
+		if fire_cell != FireSources.NO_CELL and world.fire_sources.kind_at(fire_cell) == "campfire":
+			feedback.emit("Campfires burn permanently once lit and do not use fuel.")
+			return
+		if fire_cell == FireSources.NO_CELL or world.fire_sources.kind_at(fire_cell) != "hearth":
+			feedback.emit("Aim at a settlement hearth to refuel it.")
 			return
 		error = world.fire_sources.refuel_with_inventory(fire_cell, bag, bag.selected_slot)
 		feedback.emit("Fire refueled." if error == "" else error)
@@ -477,13 +496,6 @@ func _use_active_item() -> void:
 	if item in ["torch", "lit_torch", "used_torch"]:
 		_place_torch(bag)
 		return
-	if FireBalance.REFUEL_SECONDS.has(item):
-		var camera: Camera3D = player.get_camera()
-		var campfire := world.aimed_campfire(camera.global_position, -camera.global_basis.z, REACH)
-		if campfire != FireSources.NO_CELL:
-			var fuel_error := world.refuel_campfire(campfire, bag, bag.selected_slot)
-			feedback.emit(fuel_error)
-			return
 	var category: String = Items.DEFINITIONS.get(item, {}).get("category", "")
 	match category:
 		"furniture":
@@ -596,8 +608,7 @@ func _place_campfire(bag: Inventory) -> void:
 		return
 	var forward: Vector3 = -player.global_basis.z
 	var facing := posmod(roundi(atan2(forward.x, forward.z) / (PI * 0.5)), 4)
-	var starting_fuel := FireBalance.CAMPFIRE_INITIAL_BURN if bag.active_item() == "campfire" else 0.0
-	var error := bag.exchange_with_edit({bag.active_item(): 1}, {}, world.place_campfire.bind(cell, facing, starting_fuel), bag.selected_slot)
+	var error := bag.exchange_with_edit({bag.active_item(): 1}, {}, world.place_campfire.bind(cell, facing, 0.0), bag.selected_slot)
 	if error != "":
 		feedback.emit(error)
 		return

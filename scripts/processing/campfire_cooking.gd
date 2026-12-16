@@ -2,7 +2,7 @@ class_name CampfireCooking
 extends RefCounted
 ## Cooking state for persistent campfires.
 ##
-## Campfire visuals and fuel remain owned by [FireSources]. This registry only
+## Campfire visuals and ignition state remain owned by [FireSources]. This registry only
 ## stores the generic [ProcessingStation] state for a campfire cell and links it
 ## to the same [FireState] the fire already simulates. It has no fuel reserve,
 ## no visual node and no independent timer.

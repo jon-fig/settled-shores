@@ -23,14 +23,14 @@ Rules:
 - The "intent" field is a short player-readable reason. The optional "reply" field is a short spoken line.
 
 Actions:
-- {"action":"gather","resource":"wood|stone|food|wheat_seed|carrot|potato|tomato_seed","quantity":1-8}
+- {"action":"gather","resource":"wood|stone|food|wheat_seed|carrot|potato|tomato|carrot_seeds|potato_seeds|tomato_seeds","quantity":1-8}
 - {"action":"craft","recipe":"plank|stick|stone_axe|stone_pickaxe|stone_hoe|bed|bucket_empty|wooden_bowl|boat|torch|campfire","quantity":1-4}
 - {"action":"move","destination":[x,y,z]}
 - {"action":"till|water|harvest","soil":[x,y,z]} / {"action":"fill_bucket"}
 - {"action":"plant","crop":"wheat|carrot|potato|tomato","soil":[x,y,z]}
 - {"action":"eat"} / {"action":"drink"} / {"action":"rest"}
 - {"action":"tend_furnace","station":"optional [x,y,z]","recipe":"optional charcoal|baked_potato|bread|vegetable_soup|hearty_vegetable_stew"} — deposit ingredients/fuel, select a recipe and collect products
-- {"action":"tend_campfire","fire":"optional [x,y,z]","recipe":"optional baked_potato|vegetable_soup|hearty_vegetable_stew"} — refuel, or deposit ingredients for a recipe and collect cooked food
+- {"action":"tend_campfire","fire":"optional [x,y,z]","recipe":"optional baked_potato|vegetable_soup|hearty_vegetable_stew"} — light a campfire, or deposit ingredients for a recipe and collect cooked food
 - {"action":"return_home"}
 - {"action":"tend_hearth","fire":"optional hearth cell [x,y,z]"} — add carried fuel to a hearth, or relight it
 - {"action":"speak","text":"short line","target":"optional villager id or player"}

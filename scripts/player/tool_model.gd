@@ -34,6 +34,10 @@ static func icon(id: String) -> Texture2D:
 		id = "campfire"
 	elif id == "used_torch":
 		id = "torch"
+	elif id in ["carrot_seeds", "potato_seeds"]:
+		id = "wheat_seed"
+	elif id == "tomato_seeds":
+		id = "tomato_seed"
 	if not _icons.has(id):
 		var index := CELLS.find(id)
 		if index < 0:
@@ -45,7 +49,7 @@ static func icon(id: String) -> Texture2D:
 	return _icons[id]
 
 static func has_model(id: String) -> bool:
-	return Items.is_equippable(id) or CONSUMABLE_CELLS.has(id) or id in ["bucket_empty", "bucket_water", "wheat_seed", "tomato_seed", "wheat", "torch", "lit_torch", "used_torch", "spent_torch", "settlement_hearth"]
+	return Items.is_equippable(id) or CONSUMABLE_CELLS.has(id) or id in ["bucket_empty", "bucket_water", "wheat_seed", "carrot_seeds", "potato_seeds", "tomato_seed", "tomato_seeds", "wheat", "torch", "lit_torch", "used_torch", "spent_torch", "settlement_hearth"]
 
 func equip(id: String) -> void:
 	visible = has_model(id)

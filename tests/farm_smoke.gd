@@ -25,7 +25,7 @@ func run(tf: TestFramework, main) -> void:
 		return
 	var bag: Inventory = villager.survival.inventory
 	bag.add("stone_hoe")
-	bag.add("carrot", 2)
+	bag.add("carrot_seeds", 2)
 	bag.add("bucket_water")
 
 	tf.begin_suite("NPC farming through the executor")

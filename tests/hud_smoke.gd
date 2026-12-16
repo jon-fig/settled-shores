@@ -338,6 +338,10 @@ func _furnace_interface() -> void:
 	campfire_ui._drop_on_slot(null, bucket_drag, "player", "", _first_empty_slot(bag))
 	tf.equal(bag.count("bucket_empty"), previous_bucket_count + 1, "drag-and-drop retrieves the returned cooking container")
 	campfire_ui.close()
+	bag.add("bucket_water")
+	tf.check(not world.remove_campfire(campfire_cell), "the campfire interface cannot pick up a burning fire")
+	tf.equal(world.fire_sources.extinguish_with_bucket(campfire_cell, bag, _bag_slot(bag, "bucket_water")), "",
+		"the campfire interface test extinguishes its temporary fire with a bucket")
 	tf.check(world.remove_campfire(campfire_cell), "the campfire interface test removes its temporary fire")
 	if world.drops.has(campfire_cell):
 		world._take_drop(campfire_cell, 0)

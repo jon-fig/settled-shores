@@ -67,12 +67,12 @@ func can_place(world: VoxelWorld, cell: Vector3i) -> Dictionary:
 		return {"ok": false, "error": "A campfire needs solid, dry ground."}
 	return {"ok": true, "error": ""}
 
-func place(world: VoxelWorld, cell: Vector3i, facing := 0, initial_fuel := FireBalance.CAMPFIRE_INITIAL_BURN, kind := "campfire") -> bool:
+func place(world: VoxelWorld, cell: Vector3i, facing := 0, initial_fuel := 0.0, kind := "campfire") -> bool:
 	var check := can_place(world, cell)
 	if not check.ok:
 		return false
 	var state := FireState.new()
-	state.setup(capacity_for_kind(kind), initial_fuel, false)
+	state.setup(capacity_for_kind(kind), initial_fuel, false, kind == "campfire")
 	var id := "%s_%d" % [kind, _next_id]
 	_next_id += 1
 	_register(cell, {"id": id, "kind": kind, "facing": posmod(facing, 4), "state": state})
@@ -127,6 +127,15 @@ func extinguish(cell: Vector3i) -> bool:
 	changed.emit(cell)
 	return true
 
+## Water-bucket extinguishing is one inventory/world transaction. Campfires are
+## the only fire sources this action accepts; hearth fuel rules stay separate.
+func extinguish_with_bucket(cell: Vector3i, bag: Inventory, slot := -1) -> String:
+	if kind_at(cell) != "campfire" or not is_burning(cell):
+		return "Aim at a lit campfire to use a water bucket."
+	if bag == null:
+		return "No inventory."
+	return bag.exchange_with_edit({"bucket_water": 1}, {"bucket_empty": 1}, extinguish.bind(cell), slot)
+
 func ignite_placed_torch_from_inventory(cell: Vector3i, bag: Inventory, slot: int) -> String:
 	if kind_at(cell) != "torch" or bag == null:
 		return "Aim at an unlit placed torch."
@@ -155,7 +164,7 @@ func _transfer_torch_fuel(cell: Vector3i, seconds: float) -> bool:
 func refuel(cell: Vector3i, item: String) -> bool:
 	var state := get_state(cell)
 	var seconds := FireBalance.fuel_seconds(item)
-	if state == null or seconds <= 0.0:
+	if state == null or state.permanent or seconds <= 0.0:
 		return false
 	if state.add_fuel(seconds) <= 0.0:
 		return false
@@ -165,6 +174,8 @@ func refuel(cell: Vector3i, item: String) -> bool:
 func refuel_with_inventory(cell: Vector3i, bag: Inventory, slot: int) -> String:
 	if bag == null:
 		return "No inventory."
+	if kind_at(cell) == "campfire":
+		return "Campfires burn permanently once lit; they do not use fuel."
 	var stack := bag.slot_at(slot)
 	var item := String(stack.get("item", ""))
 	var seconds := FireBalance.fuel_seconds(item)
@@ -186,6 +197,8 @@ func remove(world: VoxelWorld, cell: Vector3i, extra_recovery: Array = [], as_sp
 	if not entries.has(cell):
 		return false
 	var entry: Dictionary = entries[cell]
+	if entry.kind == "campfire" and entry.state.is_burning():
+		return false
 	if entry.kind == "torch":
 		if world.drops.size() >= world.DROP_LIMIT:
 			return false
@@ -276,7 +289,7 @@ static func validate_saved(raw: Variant, chunks_x: int, chunks_z: int) -> String
 		if not FireSources.kinds().has(kind):
 			return "invalid saved fire source type"
 		var capacity := capacity_for_kind(kind)
-		var error := FireState.validate(entry.get("fire"), capacity)
+		var error := FireState.validate(entry.get("fire"), capacity, kind == "campfire")
 		if error != "":
 			return error
 	return ""
@@ -332,8 +345,8 @@ func restore(world: VoxelWorld, raw: Array) -> String:
 		var kind := String(entry.get("kind", "campfire"))
 		var capacity := capacity_for_kind(kind)
 		var state := FireState.new()
-		state.setup(capacity)
-		state.restore(entry.fire)
+		state.setup(capacity, 0.0, false, kind == "campfire")
+		state.restore(entry.fire, kind == "campfire")
 		_register(cell, {"id": entry.id, "kind": kind, "facing": int(entry.facing), "state": state})
 		var suffix := String(entry.id).get_slice("_", 1)
 		if suffix.is_valid_int():

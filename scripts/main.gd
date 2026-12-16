@@ -1273,7 +1273,7 @@ func _process(delta: float) -> void:
 		return
 	var campfire := world.aimed_campfire(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
 	if campfire != FireSources.NO_CELL:
-		var fire := "E — Light campfire (hold)" if not world.fire_sources.is_burning(campfire) else "E — Extinguish campfire"
+		var fire := "E — Light campfire (hold)" if not world.fire_sources.is_burning(campfire) else "Use water bucket to extinguish campfire"
 		hud.set_interaction_prompt("%s · F — Cook · Hold left click — Dismantle" % fire)
 		return
 	var hearth := world.aimed_hearth(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
@@ -1403,7 +1403,7 @@ func _advance_fire_interaction(delta: float) -> void:
 	if world.fire_sources.ignite(cell):
 		hud.show_message("Hearth lit." if world.fire_sources.kind_at(cell) == "hearth" else "Campfire lit.")
 	else:
-		hud.show_message("The hearth needs fuel." if world.fire_sources.kind_at(cell) == "hearth" else "The campfire needs fuel.")
+		hud.show_message("The hearth needs fuel." if world.fire_sources.kind_at(cell) == "hearth" else "The campfire could not be lit.")
 
 func _try_interact() -> void:
 	if world != null and world.sim_speed > 1:
@@ -1477,8 +1477,14 @@ func _try_interact() -> void:
 	var campfire := world.aimed_campfire(camera.global_position, -camera.global_basis.z, INTERACT_RANGE)
 	if campfire != FireSources.NO_CELL:
 		if world.fire_sources.is_burning(campfire):
-			world.fire_sources.extinguish(campfire)
-			hud.show_message("Campfire extinguished. Its remaining fuel is preserved.")
+			if player.survival.inventory.active_item() == "bucket_water":
+				var error := world.fire_sources.extinguish_with_bucket(campfire, player.survival.inventory,
+					player.survival.inventory.selected_slot)
+				if error == "":
+					player.viewmodel.play_bucket_change(player.survival.inventory.active_item())
+				hud.show_message("Campfire extinguished." if error == "" else error)
+			else:
+				hud.show_message("Use a water bucket to extinguish this campfire.")
 		else:
 			_fire_action_cell = campfire
 			_fire_action_elapsed = 0.0

@@ -17,6 +17,7 @@ const CATEGORY_LABELS := {
 	"carrot": "wild carrots",
 	"potato": "wild potatoes",
 	"tomato": "wild tomatoes",
+	"campfire": "campfires",
 	"seed": "seeds",
 	"wood": "wood",
 	"stone": "stone",
@@ -33,9 +34,13 @@ const TASK_RESOURCES := {
 	"stone": "stone",
 	"food": "berry",
 	"wheat_seed": "seed",
+	"carrot_seeds": "carrot",
+	"potato_seeds": "potato",
+	"tomato_seeds": "tomato",
+	"tomato_seed": "tomato",
 	"carrot": "carrot",
 	"potato": "potato",
-	"tomato_seed": "tomato",
+	"tomato": "tomato",
 }
 
 const FOOD_CATEGORIES := ["berry", "carrot", "potato", "tomato", "crop"]
@@ -60,7 +65,7 @@ static func category_for_block(block: int) -> String:
 			return "carrot"
 		"potato":
 			return "potato"
-		"tomato_seed":
+		"tomato", "tomato_seed", "tomato_seeds":
 			return "tomato"
 		"wheat_seed":
 			return "seed"
@@ -124,6 +129,8 @@ static func observation_category(block: int) -> String:
 		"potato":
 			return "wild_potato"
 		"tomato_seed":
+			return "wild_tomato"
+		"tomato", "tomato_seeds":
 			return "wild_tomato"
 		"wheat_seed":
 			return "seeds"

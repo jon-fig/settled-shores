@@ -1119,7 +1119,7 @@ func aimed_fire_source(origin: Vector3, direction: Vector3, reach: float) -> Vec
 		return FireSources.NO_CELL
 	return raycast_blocks(origin, direction, reach, false, false, true).get("fire_source", FireSources.NO_CELL)
 
-func place_campfire(cell: Vector3i, facing := 0, initial_fuel := FireBalance.CAMPFIRE_INITIAL_BURN) -> bool:
+func place_campfire(cell: Vector3i, facing := 0, initial_fuel := 0.0) -> bool:
 	var started_us := Time.get_ticks_usec() if profiler.enabled else 0
 	if not fire_sources.place(self, cell, facing, initial_fuel):
 		if profiler.enabled:

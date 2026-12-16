@@ -104,8 +104,8 @@ func slot_capacity(name: String) -> int:
 			return OUTPUT_CAPACITY
 	return 0
 
-## Slots exposed by this station. A campfire has no fuel slot: its fire is
-## refuelled through the existing campfire interaction path.
+## Slots exposed by this station. A campfire has no fuel slot because its
+## permanent fire needs no refuelling.
 func slot_names() -> Array[String]:
 	var result: Array[String] = [SLOT_INPUT]
 	if not uses_shared_heat():
@@ -266,7 +266,7 @@ func status() -> Dictionary:
 			reason = "Output is full."
 		elif uses_shared_heat() and not has_heat():
 			state = STATE_EXTINGUISHED
-			reason = "Light the campfire to continue." if _stored_heat() > EPSILON else "The campfire needs fuel."
+			reason = "Light the campfire to continue."
 		elif progress > EPSILON and has_heat():
 			state = STATE_PROCESSING
 			reason = ""
@@ -337,18 +337,21 @@ func advance(seconds: float) -> bool:
 				break
 			continue
 		if uses_shared_heat():
-			if heat_source == null or not heat_source.is_burning() or heat_source.burn_remaining <= EPSILON:
+			if heat_source == null or not heat_source.is_burning() \
+				or (not heat_source.permanent and heat_source.burn_remaining <= EPSILON):
 				break
 			if shared_budget < 0.0:
-				shared_budget = heat_source.burn_remaining
+				shared_budget = INF if heat_source.permanent else heat_source.burn_remaining
 			var step := minf(remaining, duration - progress)
-			step = minf(step, shared_budget)
+			if not heat_source.permanent:
+				step = minf(step, shared_budget)
 			if step <= EPSILON:
 				break
 			if locked_recipe == "":
 				locked_recipe = id
 			progress += step
-			shared_budget -= step
+			if not heat_source.permanent:
+				shared_budget -= step
 			remaining -= step
 			if progress >= duration - EPSILON and not _finish_cycle(id):
 				break
@@ -418,7 +421,7 @@ func _station_label() -> String:
 ## Why [param item] cannot be placed into [param slot_name]; "" means it can.
 func can_accept(slot_name: String, item: String) -> String:
 	if station_type == ProcessingRecipes.STATION_CAMPFIRE and slot_name == SLOT_FUEL:
-		return "The campfire burns its own fuel. Refuel the campfire itself."
+		return "Campfires do not use fuel."
 	match slot_name:
 		SLOT_INPUT:
 			if not ProcessingRecipes.accepts_input(station_type, item):
