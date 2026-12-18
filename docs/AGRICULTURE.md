@@ -7,7 +7,7 @@ simulation minutes, not rendered frames.
 
 ## Crop definitions
 
-Definitions live in `scripts/agriculture/crops.gd` (`Crops.TYPES`). Durations are
+Definitions live in `godot/scripts/agriculture/crops.gd` (`Crops.TYPES`). Durations are
 in game minutes (`SimulationClock.DAY_MINUTES` per in-game day).
 
 | Crop | Planting item | Maturity | Stages | Harvest yield | Regrowth |
@@ -18,7 +18,7 @@ in game minutes (`SimulationClock.DAY_MINUTES` per in-game day).
 | Tomatoes | `tomato_seed` | 4 days | 4 | 3 tomatoes + 1 seed | resets to stage 2; shorter second harvest |
 
 Nutrition lives in one table, `SurvivalBalance.NUTRITION` in
-`scripts/survival/survival_balance.gd` (carrots 8 satiety, potatoes 12,
+`godot/scripts/survival/survival_balance.gd` (carrots 8 satiety, potatoes 12,
 tomatoes 6, wheat 3), and restores gradually after consumption. Fresh crops
 remain plantable food, so harvesting never turns a seed into a lost meal. Wheat
 has no flour or bread chain in this round.
@@ -131,10 +131,10 @@ The profiler exposes `farm_growth`, `farm_plots`, `farm_plots_settled` and
 1. Append a new block ID in `Blocks` and record it in `Items.HARVEST`.
 2. Add one entry to `Crops.TYPES` with seed item, duration, stages, moisture
    requirement, yields and optional regrow stage.
-3. Add atlas cells in `assets/items/family.svg` and a stage mesh in
+3. Add atlas cells in `godot/assets/items/family.svg` and a stage mesh in
    `FarmArt.batches()` (extend the broadleaf family where it fits).
 4. Add food properties in `Items.DEFINITIONS` if the crop is edible.
-5. Add regression coverage in `tests/test_agriculture.gd`.
+5. Add regression coverage in `godot/tests/test_agriculture.gd`.
 
 Seasons, fertilizer, cooking, livestock and advanced irrigation are explicitly
 out of scope.

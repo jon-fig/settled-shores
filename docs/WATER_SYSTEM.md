@@ -325,7 +325,7 @@ is generation-time only and part of the same version bump as the water fix.
 - `biome_map`: export the cached version-6 generation map.
 - `npc_debug on|off`: draw villager routes, including water segments.
 
-Run the complete suite using `godot --headless --path . --script
+Run the complete suite using `godot --headless --path godot --script
 res://tests/run_tests.gd`. The phase 2 suite covers supported lake edges,
 determinism across seeds 4242, 99, 2026 and 777, spawn protection, sandy bands,
 biome preservation, source/flowing hydration, buckets, swimming routes, boat
@@ -412,7 +412,7 @@ for the new one on one lake chunk, so the taper corner pass costs about 3 ms
 there; the large win is removing that cost and the full water rebuild from the
 edit path.
 
-`tests/water_sort_capture.gd` builds a repeatable waterfall/pool/second-sheet
+`godot/tests/water_sort_capture.gd` builds a repeatable waterfall/pool/second-sheet
 scene with a chunk boundary through the overlap, captures a 24-view orbit sweep
 and six time-separated frames into the ignored `.godot` cache. A windowed run on
 Compatibility/OpenGL 3.3 (GTX 750 Ti) measured 16.7 ms/frame on the wide water

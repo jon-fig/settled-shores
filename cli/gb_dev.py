@@ -3,13 +3,13 @@
 
 The game listens on 127.0.0.1 only, and only after a developer explicitly starts
 the bridge. Every request carries the session token minted at start-up, which is
-written to the ignored `.godot/dev_bridge_token` file. Commands are an
+written to the ignored `godot/.godot/dev_bridge_token` file. Commands are an
 allowlist of the in-game developer console commands; there is no shell, no
 GDScript evaluation and no arbitrary file access.
 
 Usage
 -----
-    godot --path . -- --dev-bridge            # start the game with the bridge
+    godot --path godot -- --dev-bridge            # start the game with the bridge
 
     python3 cli/gb_dev.py ping
     python3 cli/gb_dev.py npcs
@@ -35,7 +35,7 @@ import sys
 import time
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TOKEN_FILE = os.path.join(REPO_ROOT, ".godot", "dev_bridge_token")
+TOKEN_FILE = os.path.join(REPO_ROOT, "godot", ".godot", "dev_bridge_token")
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 9080
 MAX_RESPONSE_BYTES = 1 << 20
@@ -185,7 +185,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--host", default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
-    parser.add_argument("--token", default=None, help="Session token (default: read .godot/dev_bridge_token)")
+    parser.add_argument("--token", default=None, help="Session token (default: read godot/.godot/dev_bridge_token)")
     parser.add_argument("--timeout", type=float, default=10.0, help="Socket timeout in seconds")
     parser.add_argument("--compact", action="store_true", help="Print compact JSON")
 
@@ -233,7 +233,7 @@ def build_parser() -> argparse.ArgumentParser:
     wait.add_argument("--timeout", type=float, default=120.0, help="Bounded wait in seconds (max 600)")
     wait.add_argument("--poll", type=float, default=0.4)
 
-    shot = commands.add_parser("screenshot", help="Capture the active camera into .godot/dev_screenshots")
+    shot = commands.add_parser("screenshot", help="Capture the active camera into godot/.godot/dev_screenshots")
     shot.add_argument("path", nargs="?", default="")
 
     raw = commands.add_parser("cmd", help="Run one allowlisted developer console command")

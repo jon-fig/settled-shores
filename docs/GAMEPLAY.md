@@ -16,7 +16,7 @@ Pause → **AI settings** optionally enables external-model control for individu
 | --- | --- |
 | WASD / mouse | Move / look |
 | Space / Shift / Ctrl | Jump / sprint / crouch |
-| I | Inventory, crafting, supplies and grounded rest |
+| I | Inventory, crafting, supplies and grounded rest; select or hold a stack, then use **Drop 1** or **Drop stack** to place it on safe ground in front |
 | 1–8 / wheel | Select one of eight hotbar slots |
 | Hold left click | Harvest an aimed voxel or bed; hold on a furnace, campfire, torch or hearth to dismantle it |
 | Right click | Use selected food or flask, refill a flask, fill/pour a bucket, water farmland with a filled bucket, plant seeds, or place a selected item |
@@ -32,7 +32,7 @@ Pause → **AI settings** optionally enables external-model control for individu
 
 Developer console commands include `sim_pause`, `sim_resume`, `sim_status`, `fly [on|off]`, `fps [on|off]` and `coords [on|off]`. Simulation pause is explicit and independent of simulation speed; the console stays responsive, and resuming does not apply elapsed wall-clock time as a catch-up step. Flight preserves collisions; Space ascends, Ctrl descends, and WASD moves horizontally. Disabling flight restores gravity. The compact FPS and XYZ displays can be enabled independently and update four times per second. Bed sleep recovers about 12 energy per simulated hour, so a tired character normally sleeps for several in-game hours; the player wakes at full energy or immediately with E or Esc.
 
-Controls use physical key codes registered in `scripts/core/input_actions.gd`. The game also handles mouse buttons and wheel in the player and building scripts.
+Controls use physical key codes registered in `godot/scripts/core/input_actions.gd`. The game also handles mouse buttons and wheel in the player and building scripts.
 
 ## Survival and gathering
 
@@ -157,7 +157,7 @@ Right-click places a selected survival block and spends one item. Paid placement
 
 ## Developer console
 
-Press backtick. Enter submits a command, Up and Down browse command history, and output follows new lines unless you scroll up. The console blocks movement and building input while ordinary world simulation continues. Use `sim_pause` and `sim_resume` to pause or resume authoritative simulation; `sim_status` reports its state and speed. Arguments are validated by a command registry. Use `help` or `help COMMAND` for usage. The table follows `scripts/dev/dev_console.gd`.
+Press backtick. Enter submits a command, Up and Down browse command history, and output follows new lines unless you scroll up. The console blocks movement and building input while ordinary world simulation continues. Use `sim_pause` and `sim_resume` to pause or resume authoritative simulation; `sim_status` reports its state and speed. Arguments are validated by a command registry. Use `help` or `help COMMAND` for usage. The table follows `godot/scripts/dev/dev_console.gd`.
 
 | Command | Purpose |
 | --- | --- |
@@ -200,7 +200,7 @@ Press backtick. Enter submits a command, Up and Down browse command history, and
 | `npc_control ID on\|off` | Take temporary manual control, or hand the villager back |
 | `spectate ID\|off` | Follow a villager with the third-person spectator camera |
 | `spectate_orbit YAW PITCH [DISTANCE]` | Aim that camera without the mouse |
-| `screenshot [PATH]` | Save a frame under `.godot/dev_screenshots` (windowed runs only) |
+| `screenshot [PATH]` | Save a frame under `godot/.godot/dev_screenshots` (windowed runs only) |
 | `dev_bridge [on\|off\|status]` | Enable the localhost JSON bridge for external agents |
 | `visuals on\|off` | Toggle the procedural sky and sun disk |
 | `save` / `load` | Save / reload the world |

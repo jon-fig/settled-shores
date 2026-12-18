@@ -33,7 +33,7 @@ A headless phase-2 sample on the development Linux host (Godot 4.7.2, no rendere
 
 ## Phase 3 profiling and water meshing
 
-Phase 3 adds `scripts/world/perf_profiler.gd`, an opt-in profiler that is off by
+Phase 3 adds `godot/scripts/world/perf_profiler.gd`, an opt-in profiler that is off by
 default. When enabled it aggregates, per section, a sample count, total, average
 and worst sample, keeps named gauges (pending water cells, dirty chunks) and
 appends any operation slower than `SPIKE_MS` (8 ms) to a bounded spike log. The
@@ -88,7 +88,7 @@ For a 6×6 world and 120 goals at radius 11, bounded NPC path planning measured 
 
 ## Terrain diagnostics and constraints
 
-`tests/world_diagnostics.gd` reads chunk arrays to report elevation, surface materials, ponds, exposed stone, vegetation and reachable resources. On representative Small, Medium and Large seeds, wood, stone, berries and usable water were reachable from spawn within bounded A*. Some ponds 19–21.5 blocks from spawn remained beyond a villager's 900-cell local flood. The world generator's version-1 through version-3 block hashes remain regression fixtures. Runtime chunk streaming is not implemented; [streaming readiness](STREAMING.md) describes prerequisites.
+`godot/tests/world_diagnostics.gd` reads chunk arrays to report elevation, surface materials, ponds, exposed stone, vegetation and reachable resources. On representative Small, Medium and Large seeds, wood, stone, berries and usable water were reachable from spawn within bounded A*. Some ponds 19–21.5 blocks from spawn remained beyond a villager's 900-cell local flood. The world generator's version-1 through version-3 block hashes remain regression fixtures. Runtime chunk streaming is not implemented; [streaming readiness](STREAMING.md) describes prerequisites.
 
 ## Water stabilization rebuild queue
 
@@ -138,7 +138,7 @@ water view, with no noticeable change from the transparency-mode switch.
 ## Round 1 streaming: async water, shared tree scan, collision-only chunks
 
 Headless CPU measurement of one gameplay physics frame per step
-(`tests/bench_streaming_round1.gd`), 4.3 m/s walking at the medium draw
+(`godot/tests/bench_streaming_round1.gd`), 4.3 m/s walking at the medium draw
 distance, seed `4242 + chunks * 17`, version 11. Each step is
 `step_streaming(4.0)` followed by `step_water_rebuilds(3.0)`, matching
 `main.gd`'s order with `defer_runtime_rebuilds` and `defer_water_rebuilds` on.
@@ -229,7 +229,7 @@ were reviewed on Compatibility/OpenGL; see `output.md`.
 ## Round 6 world scale and residency
 
 Headless measurements on the development Linux host (Godot 4.7.2, no rendered
-frame) using `tests/bench_natural_world.gd`, version 9 balanced settings. These
+frame) using `godot/tests/bench_natural_world.gd`, version 9 balanced settings. These
 are data-generation and initial mesh/collision timings, not frame times.
 
 | World | Chunks | Data generation | Notes |
@@ -258,7 +258,7 @@ bounded by the rendered region, but no graphical sample exists for this round.
 ## Round 7 world scale (measured)
 
 Headless measurements on the development Linux host (Godot 4.7.2, Compatibility
-renderer, no rendered frame) using `tests/bench_round7_worlds.gd`, version 11
+renderer, no rendered frame) using `godot/tests/bench_round7_worlds.gd`, version 11
 balanced settings, seed `4242 + 17 × chunks`. These are data-generation, mesh
 and streaming-step CPU costs, never rendered frame times.
 
@@ -346,7 +346,7 @@ no emergency synchronous streaming build path; initial preparation and explicit
 large-budget test/tool drains remain separate from ordinary traversal.
 
 Reproduce the paced CPU comparison with
-`godot --headless --path . --script res://tests/bench_streaming_round2.gd`
+`godot --headless --path godot --script res://tests/bench_streaming_round2.gd`
 and repeat with `-- --sync` for the synchronous terrain control. Seeds, world
 sizes, draw distance and movement speed match Round 1. Both modes are paced at
 60 steps per second and report queue drain latency, pending work, simulated time
@@ -356,7 +356,7 @@ The stress phase adds simultaneous NPC focus crossings, repeated in-flight
 edits, rapid focus changes and world replacement.
 
 For rendered frame intervals run
-`godot --path . --rendering-method gl_compatibility --resolution 1280x720 --script res://tests/bench_streaming_frames.gd`
+`godot --path godot --rendering-method gl_compatibility --resolution 1280x720 --script res://tests/bench_streaming_frames.gd`
 and repeat with `-- --sync`. The runner fixes Medium graphics and draw distance,
 disables VSync, caps pacing at 60 fps, keeps three live villagers, and records
 20 seconds of diagonal player movement after initial preparation. It reports
@@ -392,7 +392,7 @@ with 0–1 frames over 33 ms; `terrain_queue_sort` worst fell from ~95.7 ms to
 
 ### Extended graphical benchmarks
 
-Windowed harness (`tests/bench_streaming_round3_frames.gd`) covered walk,
+Windowed harness (`godot/tests/bench_streaming_round3_frames.gd`) covered walk,
 sprint, fly, idle, villagers off-screen, teleport, transition and soak scenarios
 at 60–180 s on Medium/Medium, Large/Medium, Large/Very High, Huge/Medium and
 Huge/Very High. Headline: no uncontrolled memory or queue growth; pending
@@ -441,7 +441,7 @@ Compatibility renderer. CPU-side costs were measured headlessly, so they are
 processing costs rather than frame intervals:
 
 ```text
-godot --headless --path . --script res://tests/bench_graphics_round1.gd
+godot --headless --path godot --script res://tests/bench_graphics_round1.gd
 ```
 
 Conditions: seed 2026, 4 x 4 chunks (Medium world), Medium graphics preset,

@@ -15,7 +15,7 @@ Run from the repository root with the local tooling environment:
 elsewhere and are copied into the project by hand; this script only creates the
 ambience loops and the original procedural gameplay effects. Manually selected
 third-party effects are never generated or overwritten; see
-`assets/audio/CREDITS.md` for the authoritative per-file provenance.
+`godot/assets/audio/CREDITS.md` for the authoritative per-file provenance.
 """
 
 from __future__ import annotations
@@ -27,7 +27,8 @@ from pathlib import Path
 import numpy as np
 
 SAMPLE_RATE = 44100
-ASSET_ROOT = Path("assets/audio")
+REPO_ROOT = Path(__file__).resolve().parents[1]
+ASSET_ROOT = REPO_ROOT / "godot" / "assets" / "audio"
 PEAK = 0.89
 PROTECTED_ASSETS = frozenset(
     (ASSET_ROOT / "sfx" / category / f"{stem}_{index}.wav").resolve()

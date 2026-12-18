@@ -9,12 +9,12 @@ world edits or saves.
 
 | Responsibility | Code |
 | --- | --- |
-| Session owner: buses, volumes, music, actor footsteps and effect pools | `scripts/audio/audio_director.gd` |
-| Asset registry and graceful missing-file handling | `scripts/audio/audio_library.gd` |
-| Music timing state machine (pure logic) | `scripts/audio/music_scheduler.gd` |
-| Wind, ocean proximity, birdsong and night bed | `scripts/audio/ambience_controller.gd` |
-| Volume preferences and persistence | `scripts/core/game_settings.gd` |
-| Volume controls | `scripts/ui/pause_menu.gd` |
+| Session owner: buses, volumes, music, actor footsteps and effect pools | `godot/scripts/audio/audio_director.gd` |
+| Asset registry and graceful missing-file handling | `godot/scripts/audio/audio_library.gd` |
+| Music timing state machine (pure logic) | `godot/scripts/audio/music_scheduler.gd` |
+| Wind, ocean proximity, birdsong and night bed | `godot/scripts/audio/ambience_controller.gd` |
+| Volume preferences and persistence | `godot/scripts/core/game_settings.gd` |
+| Volume controls | `godot/scripts/ui/pause_menu.gd` |
 | Asset generator (development only) | `cli/generate_audio.py` |
 
 `Main` creates one `AudioDirector` for the application session, applies the
@@ -28,7 +28,7 @@ category at zero is set to an exact -80 dB mute.
 
 ## Music
 
-Two compositions are shipped in `assets/audio/music/`:
+Two compositions are shipped in `godot/assets/audio/music/`:
 
 - `stones_beneath_the_tide.ogg` — daytime exploration.
 - `where_the_lanterns_sleep.ogg` — nighttime exploration.
@@ -143,7 +143,7 @@ behaviour of the other preferences.
 ## Assets and regeneration
 
 The generator only creates the procedural files listed in the procedural section
-of `assets/audio/CREDITS.md`: ocean and night beds, birds, pickup effects, and
+of `godot/assets/audio/CREDITS.md`: ocean and night beds, birds, pickup effects, and
 the water-enter, water-exit and swimming placeholders. It does not generate
 wind, footsteps, impacts, swings, eating, drinking, block placement, tilling or
 planting; those files are manually selected third-party assets and are protected
@@ -165,7 +165,7 @@ ignored `agents/` directory.
 
 ## Testing and verification
 
-`tests/test_audio.gd` covers the deterministic parts: randomized gaps inside
+`godot/tests/test_audio.gd` covers the deterministic parts: randomized gaps inside
 their window, initial silence, fade durations, one theme at a time, phase
 changes that never interrupt playback, the dB curve and exact mute, bus routing,
 category volumes, player footstep cadence and surface mapping, villager hearing

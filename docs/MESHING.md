@@ -14,10 +14,10 @@ was benchmarked before any changes.
 
 ## Method
 
-`tests/bench_mesh.gd` (manual, headless debug):
+`godot/tests/bench_mesh.gd` (manual, headless debug):
 
 ```bash
-godot --headless --path . --script res://tests/bench_mesh.gd
+godot --headless --path godot --script res://tests/bench_mesh.gd
 ```
 
 It uses a 4×4 chunk world, seed 2026, measures generation, builds every chunk
