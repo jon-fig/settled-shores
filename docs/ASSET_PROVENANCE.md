@@ -19,42 +19,42 @@ prove originality.
 
 ## Image assets
 
-Runtime image assets live under `assets/` plus the project icon. Every one of
+Runtime image assets live under `godot/assets/` plus the project icon. Every one of
 them enters the project as a Godot texture; nothing is downloaded at runtime.
 Development-only reference sheets live under `art/` and are excluded from the
 build (see below).
 
 | File | Kind | First committed | What the repository records |
 | --- | --- | --- | --- |
-| `assets/blocks/terrain.png` | Block atlas, legacy tier | `17348a4`, 2026-11-22 | Added in the commit that coordinates terrain, character and first-person atlases. `docs/ARCHITECTURE.md` describes it as 16 px tiles inside 32 px padded cells; it remains the lightweight Low fallback. |
-| `assets/blocks/plants.png` | Vegetation atlas | `17348a4`, 2026-11-22 | Same commit. Documented as the crossed-card vegetation atlas for blossoms and berry bushes. |
-| `assets/blocks/fractures.png` | Block break overlay | `17348a4`, 2026-11-22 | Same commit. Small overlay texture (209 bytes). |
-| `assets/characters/villagers.png` | Villager atlas | `17348a4`, 2026-11-22 | Same commit. Villagers are described as flat-shaded, textured bodies built from the project's own model code. |
-| `assets/characters/first_person.png` | First-person arm atlas | `17348a4`, 2026-11-22 | Same commit. Used by the first-person viewmodel. |
-| `assets/characters/contact.png` | Contact shadow sprite | `17348a4`, 2026-11-22 | Same commit. A 131-byte soft shadow sprite. |
-| `assets/items/supplies.png` | Item atlas | `17348a4`, 2026-11-22 | Same commit. Supplies and consumable item art. |
-| `assets/items/tools.png` | Item atlas | `17348a4`, 2026-11-22 | Same commit. Tool item art. |
-| `assets/items/family.svg` | Hand-authored item atlas | `1bc2083`, 2026-11-23 | Added by the commit that built the shared fantasy item atlas and the faceted stone tool family. `docs/ARCHITECTURE.md` gives explicit authoring rules: transparent 64 × 64 cells, six columns per row, light from the upper left, ochre wood, umber straps, warm grey stone, three-quarter view for materials, diagonal grip for tools. That description reads as hand-authored vector art. |
-| `icon.svg` | Application icon | Repository root | A 411-byte SVG. The repository does not record when or how it was produced. |
+| `godot/assets/blocks/terrain.png` | Block atlas, legacy tier | `17348a4`, 2026-11-22 | Added in the commit that coordinates terrain, character and first-person atlases. `docs/ARCHITECTURE.md` describes it as 16 px tiles inside 32 px padded cells; it remains the lightweight Low fallback. |
+| `godot/assets/blocks/plants.png` | Vegetation atlas | `17348a4`, 2026-11-22 | Same commit. Documented as the crossed-card vegetation atlas for blossoms and berry bushes. |
+| `godot/assets/blocks/fractures.png` | Block break overlay | `17348a4`, 2026-11-22 | Same commit. Small overlay texture (209 bytes). |
+| `godot/assets/characters/villagers.png` | Villager atlas | `17348a4`, 2026-11-22 | Same commit. Villagers are described as flat-shaded, textured bodies built from the project's own model code. |
+| `godot/assets/characters/first_person.png` | First-person arm atlas | `17348a4`, 2026-11-22 | Same commit. Used by the first-person viewmodel. |
+| `godot/assets/characters/contact.png` | Contact shadow sprite | `17348a4`, 2026-11-22 | Same commit. A 131-byte soft shadow sprite. |
+| `godot/assets/items/supplies.png` | Item atlas | `17348a4`, 2026-11-22 | Same commit. Supplies and consumable item art. |
+| `godot/assets/items/tools.png` | Item atlas | `17348a4`, 2026-11-22 | Same commit. Tool item art. |
+| `godot/assets/items/family.svg` | Hand-authored item atlas | `1bc2083`, 2026-11-23 | Added by the commit that built the shared fantasy item atlas and the faceted stone tool family. `docs/ARCHITECTURE.md` gives explicit authoring rules: transparent 64 × 64 cells, six columns per row, light from the upper left, ochre wood, umber straps, warm grey stone, three-quarter view for materials, diagonal grip for tools. That description reads as hand-authored vector art. |
+| `godot/icon.svg` | Application icon | Godot project directory (formerly repository root) | A 411-byte SVG. The repository does not record when or how it was produced. |
 
 Each asset is tracked together with its Godot `.import` sidecar (ten in total),
 so the import settings are part of the repository. The sidecars record texture
 compression and mipmap options only; they contain no author or licence metadata.
 
-`assets/items/family.svg` was extended in the agriculture milestone with seed and
+`godot/assets/items/family.svg` was extended in the agriculture milestone with seed and
 crop cells and two bucket states, following the same documented cell grid and
 palette rules.
 
 The 64 px terrain atlas of the graphical-fidelity milestone is **not a committed
 image asset**. It is painted at startup by project code
-(`scripts/world/terrain_atlas.gd`) from the palette documented in
+(`godot/scripts/world/terrain_atlas.gd`) from the palette documented in
 `docs/ART_DIRECTION.md`, with no external texture, tool or traced reference:
 value fields, blades, strata, cracks, cobble and plank seams are all written by
 that GDScript. The legacy 16 px sheet above remains the Low fallback. If a
 future higher-resolution tier is committed as an image instead, its origin must
 be recorded here first. Crop growth stages, farmland overlays, the stone hoe and the
 first-person bucket are generated as low-poly meshes by project code
-(`scripts/agriculture/farm_art.gd`, `scripts/player/tool_model.gd`); no external
+(`godot/scripts/agriculture/farm_art.gd`, `godot/scripts/player/tool_model.gd`); no external
 mesh files or new image assets were added for them.
 
 ## Development reference sheets
@@ -89,15 +89,15 @@ art. No provenance is implied for the runtime atlases above from this entry.
   and villagers are composed from `BoxMesh`, `CylinderMesh` and similar
   primitives inside GDScript. No external mesh file (`.glb`, `.obj`, `.fbx`,
   `.blend`) is present in the repository.
-- Villager animation is procedural (`scripts/npc/villager_model.gd`); there are
+- Villager animation is procedural (`godot/scripts/npc/villager_model.gd`); there are
   no animation clips or rig files.
-- Audio assets are committed under `assets/audio/`. The two music tracks
+- Audio assets are committed under `godot/assets/audio/`. The two music tracks
   were composed by the owner and rendered with TimGM6mb sampled instruments;
   ocean and night beds, bird calls, pickup effects, and the water/swimming
   placeholders are synthesized by `cli/generate_audio.py`. Wind, footsteps,
   impacts, swings, eating, drinking, block placement, tilling and planting are
   third-party assets. The detailed per-file record in
-  `assets/audio/CREDITS.md` is the provenance source of truth, including the
+  `godot/assets/audio/CREDITS.md` is the provenance source of truth, including the
   unresolved soundfont question for the music.
 - No font files are committed; text uses the engine's default font.
 
@@ -107,7 +107,7 @@ art. No provenance is implied for the runtime atlases above from this entry.
   Foundation. It is installed by the developer and is not vendored into this
   repository.
 - `tools/` is ignored and holds local engine downloads used for testing.
-- GDScript code in `scripts/` is the project's own work according to the commit
+- GDScript code in `godot/scripts/` is the project's own work according to the commit
   history. The read-only publication audit found no extracted proprietary assets
   or unauthorised third-party source code; that finding is not proof of legal
   originality.
@@ -119,7 +119,7 @@ These are open and are not answered by the repository:
 1. **Creation method of the PNG atlases.** The repository records what each
    atlas is for, not how the pixels were produced. Whether they were drawn by
    hand, generated with an image tool, or both, is not recorded.
-2. **Creation method of `icon.svg`.** Same as above; the file has no history
+2. **Creation method of `godot/icon.svg`.** Same as above; the file has no history
    beyond its presence in the repository.
 3. **Authorship of individual atlases.** Commits are authored by a single
    repository identity. Whether any artwork was produced by another person or

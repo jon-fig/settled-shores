@@ -7,7 +7,7 @@ Coordinates are global, independent of chunk order. Scales suit finite 64–128
 block maps; no biome is forcibly placed. Small worlds with seeds 4242, 99,
 2026 and 777 have all five climate classifications in automated checks.
 
-Ordered definitions in `scripts/world/biome_climate.gd` select the first matching
+Ordered definitions in `godot/scripts/world/biome_climate.gd` select the first matching
 inclusive climate range. Highlands have elevation >= 0.65; desert temperature
 >= 0.55 and moisture <= 0.44; wetlands moisture >= 0.58 and elevation <= 0.48;
 forest moisture >= 0.52; plains are the fallback. Definitions configure surface,
@@ -63,7 +63,7 @@ and actor state still use the existing save/load path.
 
 ## Validation and limits
 
-Run `godot --headless --path . --script res://tests/biome_climate_smoke.gd`
+Run `godot --headless --path godot --script res://tests/biome_climate_smoke.gd`
 for bounded climate, voxel determinism, transitions, multi-seed distribution,
 water and SVG checks. Run the existing full suite for gameplay regressions.
 
@@ -114,7 +114,7 @@ prototype saves (generation version 8, settings format 1) and version 8 saves
 without settings are rejected clearly rather than regenerated. Version 7 saves
 keep their original climate-map algorithm. See
 [development](DEVELOPMENT.md#natural-world-generation) for launch and capture
-commands and `tests/test_generation_v8.gd` for the focused regression contract.
+commands and `godot/tests/test_generation_v8.gd` for the focused regression contract.
 
 ## Round 7: Arid palms and the Custom preset (version 11)
 
@@ -136,7 +136,7 @@ Palm spacing is four blocks instead of the oak spacing of five, because palms
 have no ground-level canopy. Only the desert identity uses this layout
 (`GenerationSettings.is_arid()`), so Temperate, Tropical and Highland are
 byte-identical to version 10 at the same seed and settings — pinned by
-`tests/test_round7_world.gd`. On the representative small seeds the result is
+`godot/tests/test_round7_world.gd`. On the representative small seeds the result is
 9–13 palms on roughly 2,100 land cells (under 0.7% coverage), with reachable
 wood 12–19 blocks from spawn; medium islands get 38–42. Open sand remains the
 dominant surface.

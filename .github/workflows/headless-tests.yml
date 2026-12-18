@@ -55,7 +55,7 @@ jobs:
         run: |
           set -uo pipefail
           set +e
-          timeout 180s godot --headless --path . --import 2>&1 | tee import.log
+          timeout 180s godot --headless --path godot --import 2>&1 | tee import.log
           status=${PIPESTATUS[0]}
           set -e
           if [ "$status" -ne 0 ]; then
@@ -74,7 +74,7 @@ jobs:
           set -uo pipefail
           started=$(date +%s)
           set +e
-          timeout 600s godot --headless --path . --script res://tests/run_tests.gd 2>&1 | tee test-output.log
+          timeout 600s godot --headless --path godot --script res://tests/run_tests.gd 2>&1 | tee test-output.log
           status=${PIPESTATUS[0]}
           set -e
           summary=$(grep -E '^[0-9]+ checks, [0-9]+ failures$' test-output.log | tail -n 1 || true)

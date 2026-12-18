@@ -41,7 +41,7 @@ cool tones appear only in distance fog, shade and night.
 
 ## Terrain material tiers
 
-Terrain textures come from one atlas (`scripts/world/terrain_atlas.gd`), never
+Terrain textures come from one atlas (`godot/scripts/world/terrain_atlas.gd`), never
 one texture per block. Resolution is a tier:
 
 | Tier | Tile | Padding | Atlas | Where it is used |

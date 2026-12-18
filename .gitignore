@@ -1,6 +1,6 @@
 # Godot 4 caches and generated files
-.godot/
-.import/
+godot/.godot/
+godot/.import/
 *.translation
 
 # Exported builds
@@ -47,11 +47,11 @@ output.md
 Thumbs.db
 
 # Manual render/HUD-check output
-tests/render_check.png
-tests/hud_check.png
-tests/hud_debug_check.png
-tests/inventory_check.png
-tests/*.png.import
+godot/tests/render_check.png
+godot/tests/hud_check.png
+godot/tests/hud_debug_check.png
+godot/tests/inventory_check.png
+godot/tests/*.png.import
 
 # Python bytecode from the local CLI
 __pycache__/

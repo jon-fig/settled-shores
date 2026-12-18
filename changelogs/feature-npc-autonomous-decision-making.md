@@ -210,3 +210,33 @@ Graphical layout and appearance were not manually verified.
 - The dated-folder labels identify archive provenance where no date appears in
   the source text. No tests, simulations, or gameplay changes were made for
   this documentation-only backfill.
+
+## 2026-12-18 — Move the Godot project into `godot/`
+
+- Move all 617 tracked project files with `git mv`: runtime `assets/`, `scenes/`,
+  `scripts/`, `tests/`, `project.godot`, `icon.svg`, and its import sidecar now
+  live under `godot/`. Preserve script UIDs and import sidecars. Move the
+  ignored `.godot/` cache on disk to `godot/.godot/`.
+- Keep existing `res://` resource paths unchanged. The moved runtime, scenes,
+  assets, and test logic are unchanged; only test-header launch examples use
+  the new repository-root command form.
+- Update CI, README, contributor/agent guidance, and development guides to use
+  `godot --path godot` and the new filesystem paths. Repository-root `art/`,
+  `docs/`, `cli/`, `agents/`, and `changelogs/` remain outside the project.
+- Update the Python bridge client's token lookup to
+  `godot/.godot/dev_bridge_token` and anchor the audio generator at
+  `godot/assets/audio/` relative to the repository. Update ignore rules for
+  the moved cache and diagnostic screenshots.
+- Document external investigation scripts using `--script ../agents/...`
+  rather than `res://agents/...`, with outputs outside the resource root.
+  No local `agents/search_investigation/survival_run.gd` was present to update;
+  its external launch pattern was documented rather than exercised.
+- Verification: `godot --headless --path godot --import` exited 0 with no
+  broken resource/script errors. `godot --headless --path godot --script
+  res://tests/run_llm.gd` exited 0 with **211 checks, 0 failures**, including
+  scene-level mock integration. Godot reported four ObjectDB instances and two
+  resources still in use at shutdown after the passing summary. No long
+  regression suite or simulation ran. `git diff --check` passed.
+- Local archive files under `changelogs/logs/` and `report.md` remain unchanged
+  and excluded from the commit. Historical changelog paths above describe the
+  layout at their original milestones.

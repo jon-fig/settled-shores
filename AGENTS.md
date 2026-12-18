@@ -4,6 +4,11 @@ Repository instructions for coding agents and contributors working on Settled
 Shores. Read this before changing anything, then read the guide for the system
 you are touching in `docs/`.
 
+The Godot project root is `godot/`; open `godot/project.godot` in the editor.
+Run command examples from the repository root. Internal `res://` paths resolve
+inside `godot/`; documentation, art references, changelogs and CLI tools stay
+at the repository root.
+
 ## Visual assets: consult the art references first
 
 **Before creating or modifying any visual asset — model, prop, texture, atlas
@@ -39,8 +44,8 @@ state. See [architecture](docs/ARCHITECTURE.md),
 ## Required checks
 
 ```text
-godot --headless --path . --import
-godot --headless --path . --script res://tests/run_tests.gd
+godot --headless --path godot --import
+godot --headless --path godot --script res://tests/run_tests.gd
 ```
 
 The suite must end with `N checks, 0 failures` and exit 0. Never weaken, skip or
@@ -69,7 +74,7 @@ be committed.
   redesigns.
 - Preserve save compatibility and existing generator versions.
 - Commit generated `.uid` files with new scripts. Never commit `task.md`,
-  `output.md`, `.godot/`, credentials, temporary screenshots or test output.
+  `output.md`, `godot/.godot/`, credentials, temporary screenshots or test output.
 - No new licence file without the owner's confirmation of copyright holder and
   asset rights.
 - Do not merge into `main` or bypass branch protection; open a pull request.

@@ -15,20 +15,20 @@ The model never receives movement steps, pathfinding output, animation commands,
 
 | Path | Responsibility |
 | --- | --- |
-| `scripts/llm/llm_config.gd` | Provider/model/budget configuration and credential lookup |
-| `scripts/llm/llm_provider.gd` | Shared OpenAI-compatible request, response, error and redaction logic |
-| `scripts/llm/groq_provider.gd`, `nvidia_provider.gd`, `gemini_provider.gd` | Provider endpoints and credential variables |
-| `scripts/llm/mock_provider.gd` | Deterministic scripted decisions, malformed output, errors and delays |
-| `scripts/llm/llm_http_client.gd` | Non-blocking `HTTPRequest` transport with timeouts |
-| `scripts/llm/llm_scheduler.gd` | Concurrency, request-per-minute, token-per-minute and session budgets |
-| `scripts/llm/llm_observation_builder.gd` | Bounded semantic observation and resource memory |
-| `scripts/llm/villager_personality.gd` | Short identities and personalities for `vlg_1`–`vlg_8` |
-| `scripts/llm/llm_prompts.gd` | Shared controller rules and the advertised action catalogue |
-| `scripts/llm/llm_decision.gd` | Strict JSON validation and mapping to existing task requests |
-| `scripts/llm/llm_service.gd` | Request lifecycle, retries, stale-response rejection, inspector state |
-| `scripts/llm/llm_villager_controller.gd` | Per-villager controller, speech gating and deterministic fallback |
-| `scripts/ui/pause_menu.gd` | Pause → AI settings page |
-| `scripts/dev/dev_console.gd` | `npc_controller`, `npc_llm_info`, `npc_llm_pause`, `npc_llm_resume`, `npc_llm_stats` |
+| `godot/scripts/llm/llm_config.gd` | Provider/model/budget configuration and credential lookup |
+| `godot/scripts/llm/llm_provider.gd` | Shared OpenAI-compatible request, response, error and redaction logic |
+| `godot/scripts/llm/groq_provider.gd`, `nvidia_provider.gd`, `gemini_provider.gd` | Provider endpoints and credential variables |
+| `godot/scripts/llm/mock_provider.gd` | Deterministic scripted decisions, malformed output, errors and delays |
+| `godot/scripts/llm/llm_http_client.gd` | Non-blocking `HTTPRequest` transport with timeouts |
+| `godot/scripts/llm/llm_scheduler.gd` | Concurrency, request-per-minute, token-per-minute and session budgets |
+| `godot/scripts/llm/llm_observation_builder.gd` | Bounded semantic observation and resource memory |
+| `godot/scripts/llm/villager_personality.gd` | Short identities and personalities for `vlg_1`–`vlg_8` |
+| `godot/scripts/llm/llm_prompts.gd` | Shared controller rules and the advertised action catalogue |
+| `godot/scripts/llm/llm_decision.gd` | Strict JSON validation and mapping to existing task requests |
+| `godot/scripts/llm/llm_service.gd` | Request lifecycle, retries, stale-response rejection, inspector state |
+| `godot/scripts/llm/llm_villager_controller.gd` | Per-villager controller, speech gating and deterministic fallback |
+| `godot/scripts/ui/pause_menu.gd` | Pause → AI settings page |
+| `godot/scripts/dev/dev_console.gd` | `npc_controller`, `npc_llm_info`, `npc_llm_pause`, `npc_llm_resume`, `npc_llm_stats` |
 
 `NpcManager` owns one `LlmVillagerService`. `SocialPipeline` passes delivered speech to any controller exposing `on_perception_event`, so the existing hearing radius, inbox de-duplication and directed-speech metadata remain authoritative.
 
@@ -223,9 +223,9 @@ For NVIDIA NIM, choose `NVIDIA` and an appropriate model identifier instead; the
 Mock-provider checks are the automated baseline:
 
 ```text
-godot --headless --path . --script res://tests/run_llm.gd
-godot --headless --path . --script res://tests/run_tests.gd
-godot --path . --resolution 1280x720 --windowed --script res://tests/run_tests.gd
+godot --headless --path godot --script res://tests/run_llm.gd
+godot --headless --path godot --script res://tests/run_tests.gd
+godot --path godot --resolution 1280x720 --windowed --script res://tests/run_tests.gd
 ```
 
 The focused suite covers provider configuration and redaction, observation restrictions, personalities, valid/invalid decisions, scheduling/token budgets, mock errors/delays, controller switching, stale responses, speech gating, save/load and offline fallback. The scene test drives Ada through real navigation, harvesting and inventory updates, then a real T-key chat response followed by a completed gather task.

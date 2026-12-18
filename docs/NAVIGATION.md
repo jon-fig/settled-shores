@@ -96,7 +96,7 @@ and world revision, validating all edges again if the revision changed.
 
 ## Resource memory
 
-`ResourceMemory` (`scripts/npc/resource_memory.gd`) is a bounded, per-villager
+`ResourceMemory` (`godot/scripts/npc/resource_memory.gd`) is a bounded, per-villager
 memory of useful resource locations. Entries are keyed by cell, so a repeated
 discovery updates the existing entry in place. Bounds are 64 total entries and
 10 per category; eviction prefers unavailable, failure-prone and older
@@ -123,7 +123,7 @@ falls back to ordinary `ResourceSearch` on the next tick.
 
 ## Shared settlement knowledge
 
-`SettlementKnowledge` (`scripts/settlement/settlement_knowledge.gd`) owns
+`SettlementKnowledge` (`godot/scripts/settlement/settlement_knowledge.gd`) owns
 bounded `ResourceMemory` directories per settlement, addressed by the
 authoritative settlement identity from the `SettlementRegistry`. Membership is
 never copied: a villager asks for its current home settlement on each search,
@@ -136,7 +136,7 @@ rows.
 
 ## Failure memory
 
-`FailureMemory` (`scripts/npc/failure_memory.gd`) scopes cooldowns to
+`FailureMemory` (`godot/scripts/npc/failure_memory.gd`) scopes cooldowns to
 action + resource + a 16-block locality bucket, so a failed objective near one
 area does not disable the same objective across the island. Cooldowns grow with
 consecutive failures under unchanged circumstances
@@ -178,7 +178,7 @@ furnace, campfire, ordinary movement and replanning retain the 1,500-node limit.
 Alternative bed, farm and station approaches survive asynchronous rejection.
 Deterministic and mock LLM controllers continue using the same task executor.
 
-Run `godot --headless --path . --script res://tests/run_navigation_phase1.gd`
+Run `godot --headless --path godot --script res://tests/run_navigation_phase1.gd`
 for focused navigation, survival, farming and water checks. The full suite also
 runs live movement, bed, farm, water, structure, save/load and mock LLM checks.
 Investigation and matched benchmark harnesses/data remain local under

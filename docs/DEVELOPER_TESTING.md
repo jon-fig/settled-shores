@@ -8,11 +8,11 @@ access to any of it.
 
 | Layer | Code | Purpose |
 | --- | --- | --- |
-| Console commands | `scripts/dev/dev_console.gd`, `scripts/dev/console_registry.gd` | Validated text commands, shared by humans and agents |
-| Shared operations | `scripts/dev/dev_api.gd` | One implementation behind the console text and the JSON replies |
-| Manual control | `scripts/dev/npc_manual_control.gd` | Suspends one villager's decisions and restores them later |
-| Spectator camera | `scripts/dev/npc_spectator.gd`, `scripts/camera/third_person_camera.gd` | Third-person follow view of a villager |
-| External bridge | `scripts/dev/dev_bridge.gd` | Localhost JSON socket with token authentication |
+| Console commands | `godot/scripts/dev/dev_console.gd`, `godot/scripts/dev/console_registry.gd` | Validated text commands, shared by humans and agents |
+| Shared operations | `godot/scripts/dev/dev_api.gd` | One implementation behind the console text and the JSON replies |
+| Manual control | `godot/scripts/dev/npc_manual_control.gd` | Suspends one villager's decisions and restores them later |
+| Spectator camera | `godot/scripts/dev/npc_spectator.gd`, `godot/scripts/camera/third_person_camera.gd` | Third-person follow view of a villager |
+| External bridge | `godot/scripts/dev/dev_bridge.gd` | Localhost JSON socket with token authentication |
 | CLI | `cli/gb_dev.py` | Dependency-free Python client for that socket |
 
 ## Console commands
@@ -30,7 +30,7 @@ registered handlers; nothing evaluates GDScript, shell commands or user code.
 | `npc_control ID on\|off` | Take manual control, or hand the villager back |
 | `spectate ID\|off` | Follow a villager, or return to the player camera |
 | `spectate_orbit YAW PITCH [DISTANCE]` | Aim the spectator camera without the mouse |
-| `screenshot [PATH]` | Save the rendered frame under `.godot/dev_screenshots` |
+| `screenshot [PATH]` | Save the rendered frame under `godot/.godot/dev_screenshots` |
 | `dev_bridge [on\|off\|status]` | Control the localhost agent bridge |
 | `items [GROUP]` | List registered item identifiers, optionally by group |
 | `give ITEM_ID [QUANTITY]` | Add a registered item to the player inventory |
@@ -147,8 +147,8 @@ walking, working and sleeping exactly as before.
 The bridge is **off by default**. Start the game with either:
 
 ```text
-godot --path . -- --dev-bridge
-godot --path . -- --dev-bridge --dev-bridge-port=9091
+godot --path godot -- --dev-bridge
+godot --path godot -- --dev-bridge --dev-bridge-port=9091
 ```
 
 or type `dev_bridge on` in the console. It listens on `127.0.0.1` only (default
@@ -158,7 +158,7 @@ minutes and refuses request lines over 8 KiB.
 ### Authentication and allowlist
 
 Starting the bridge mints a random 32-hex-character session token and writes it
-to `.godot/dev_bridge_token` (inside the ignored cache). Every request must carry
+to `godot/.godot/dev_bridge_token` (inside the ignored cache). Every request must carry
 that token; a wrong or missing token is rejected. The token disappears when the
 bridge stops.
 
@@ -194,15 +194,17 @@ Two operations skip command parsing:
 
 ### Screenshots
 
-Screenshots are written **only** into `.godot/dev_screenshots/`, which Git
-ignores. Any other path is refused, including `res://`, absolute paths and
+Screenshots are written **only** into `godot/.godot/dev_screenshots/`, which Git
+ignores (repository-relative filesystem path). In-game screenshot arguments
+still use the project-relative `.godot/dev_screenshots/` form. Any other path
+is refused, including `res://`, absolute paths and
 `../` traversal. In headless Godot no frame is rendered, so the command reports
 that plainly instead of writing a blank image.
 
 ## CLI workflow
 
 `cli/gb_dev.py` uses only the Python standard library. The token is read from
-`.godot/dev_bridge_token` unless `--token` is given.
+`godot/.godot/dev_bridge_token` unless `--token` is given.
 
 ```text
 python3 cli/gb_dev.py ping

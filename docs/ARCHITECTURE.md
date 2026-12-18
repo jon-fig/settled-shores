@@ -6,28 +6,28 @@ Authoritative voxel data drives rendering, collision, navigation, harvesting and
 
 | Responsibility | Primary code |
 | --- | --- |
-| Session, clock ticks and UI coordination | `scripts/main.gd` |
-| World data, edits, ray casting and persistence application | `scripts/world/world.gd` |
-| Versioned procedural generation | `scripts/world/world_generator.gd` |
-| Chunk data, mesh and scene collision | `scripts/world/chunk.gd`, `chunk_mesher.gd`, `chunk_node.gd` |
-| Furniture and occupancy | `scripts/world/bed_sites.gd` |
-| Persistent fire state, resident fire models and bounded local lights | `scripts/processing/fire_state.gd`, `fire_sources.gd`, `fire_lighting.gd` |
-| Furnace and campfire processing recipes, fuel and cooking | `scripts/processing/processing_station.gd`, `processing_recipes.gd`, `campfire_cooking.gd` |
-| Player movement, harvesting and building | `scripts/player/player.gd`, `scripts/building/building_tool.gd` |
-| Needs, inventory and recipes | `scripts/survival/` |
-| Crop data, plot index, irrigation and shared farm actions | `scripts/agriculture/` |
-| Villager manager, executor, navigation and routines | `scripts/npc/` |
-| Optional LLM providers, observations, decisions and scheduling | `scripts/llm/` |
-| Speech, perception, conversations and bubble presentation | `scripts/social/` |
-| Audio buses, music schedule, ambience and gameplay effects | `scripts/audio/` |
-| HUD, inventory, dialogue and menu | `scripts/ui/` |
-| Developer console, structured dev API, manual NPC control and localhost bridge | `scripts/dev/` |
-| Reusable third-person follow camera | `scripts/camera/third_person_camera.gd` |
-| Save validation and file writes | `scripts/world/save_manager.gd` |
+| Session, clock ticks and UI coordination | `godot/scripts/main.gd` |
+| World data, edits, ray casting and persistence application | `godot/scripts/world/world.gd` |
+| Versioned procedural generation | `godot/scripts/world/world_generator.gd` |
+| Chunk data, mesh and scene collision | `godot/scripts/world/chunk.gd`, `chunk_mesher.gd`, `chunk_node.gd` |
+| Furniture and occupancy | `godot/scripts/world/bed_sites.gd` |
+| Persistent fire state, resident fire models and bounded local lights | `godot/scripts/processing/fire_state.gd`, `fire_sources.gd`, `fire_lighting.gd` |
+| Furnace and campfire processing recipes, fuel and cooking | `godot/scripts/processing/processing_station.gd`, `processing_recipes.gd`, `campfire_cooking.gd` |
+| Player movement, harvesting and building | `godot/scripts/player/player.gd`, `godot/scripts/building/building_tool.gd` |
+| Needs, inventory and recipes | `godot/scripts/survival/` |
+| Crop data, plot index, irrigation and shared farm actions | `godot/scripts/agriculture/` |
+| Villager manager, executor, navigation and routines | `godot/scripts/npc/` |
+| Optional LLM providers, observations, decisions and scheduling | `godot/scripts/llm/` |
+| Speech, perception, conversations and bubble presentation | `godot/scripts/social/` |
+| Audio buses, music schedule, ambience and gameplay effects | `godot/scripts/audio/` |
+| HUD, inventory, dialogue and menu | `godot/scripts/ui/` |
+| Developer console, structured dev API, manual NPC control and localhost bridge | `godot/scripts/dev/` |
+| Reusable third-person follow camera | `godot/scripts/camera/third_person_camera.gd` |
+| Save validation and file writes | `godot/scripts/world/save_manager.gd` |
 
 ## World data and rendering
 
-Worlds contain 4×4, 8×8, 16×16 or 32×32 horizontal chunks (Small, Medium, Large and experimental Huge); a save records its own grid, so earlier sizes still load. Each chunk holds one byte per 16×16×64 voxel in a `PackedByteArray`. Coordinates map to chunk and local indexes through `WorldConfig`. Block definitions supply solidity, opacity, display data and atlas faces. Generator versions 6 and 7 add climate biomes, blended terrain, naturally contained low-ground lake basins, narrow sandy shores and biome-specific vegetation; version 6 closed lake edges with retaining banks, version 7 replaces them with graded basins, and every earlier version remains preserved and selectable for old saves. See [biomes](BIOMES.md). Version 11 is the current natural default: it adds the Arid palm-grove layout and the Custom preset's resolved settings without changing any other preset. Earlier generation versions retain their original deterministic terrain and vegetation for old saves; version 10's Arid output is pinned by hash in `tests/test_round7_world.gd`. Generated block hashes are pinned in regression fixtures.
+Worlds contain 4×4, 8×8, 16×16 or 32×32 horizontal chunks (Small, Medium, Large and experimental Huge); a save records its own grid, so earlier sizes still load. Each chunk holds one byte per 16×16×64 voxel in a `PackedByteArray`. Coordinates map to chunk and local indexes through `WorldConfig`. Block definitions supply solidity, opacity, display data and atlas faces. Generator versions 6 and 7 add climate biomes, blended terrain, naturally contained low-ground lake basins, narrow sandy shores and biome-specific vegetation; version 6 closed lake edges with retaining banks, version 7 replaces them with graded basins, and every earlier version remains preserved and selectable for old saves. See [biomes](BIOMES.md). Version 11 is the current natural default: it adds the Arid palm-grove layout and the Custom preset's resolved settings without changing any other preset. Earlier generation versions retain their original deterministic terrain and vegetation for old saves; version 10's Arid output is pinned by hash in `godot/tests/test_round7_world.gd`. Generated block hashes are pinned in regression fixtures.
 
 `ChunkMesher` emits visible solid faces, and `ChunkNode` owns the terrain mesh and matching trimesh collision. Water uses a separate non-colliding per-chunk mesh and queued cellular simulation; see [water system](WATER_SYSTEM.md). Boats are lightweight `Node3D` entities owned by `VoxelWorld` with their own kinematic controller and save entries; bucket transfers are atomic inventory-and-world operations in `WaterActions`. Decorative plants are authoritative block IDs but render as per-type `MultiMesh` cutouts without cube collision. Every chunk of a generated world always exists as authoritative data, but only chunks within the draw distance carry rendered geometry and collision: `VoxelWorld` releases surfaces beyond the radius, retains collision for a margin past it, and builds a bounded, nearest-first queue each physics frame. The initial loading pass covers only the region around spawn. See [chunk residency](STREAMING.md). The world prepares generated chunks incrementally with a progress overlay. Farmland and crops are voxel IDs; `Agriculture` keeps a sparse per-plot calendar/moisture index and uploads cropped `MultiMesh` batches for a couple of dirty chunks per frame, without touching terrain collision. Data generation itself is synchronous. A world edit validates the batch before writing, tracks modified chunks, rebuilds the affected mesh and collision, and updates a neighbor when an opacity change crosses a chunk boundary. Decoration-only edits rebuild vegetation without a cube mesh or collision update. `block_changed` invalidates affected villager paths. The [meshing investigation](MESHING.md) records why the face mesher remains in use.
 
@@ -61,7 +61,7 @@ Transient navigation state is rebuilt after load and is never saved.
 
 ### Timed survival actions
 
-`TimedAction` is the shared timing core for sustained interactions: action type, target, configurable duration, elapsed time, normalized progress and a single completion that cannot be replayed. `HarvestAction`, `CraftAction` and `FarmWork` add their own validation and then call the existing atomic transaction exactly once, on the completing tick, so a cancelled or interrupted action spends and awards nothing. Player and villager work drive the same classes from their own tick deltas, which keeps behaviour identical at any frame rate. All durations, tool effectiveness values and nutritional amounts live in `scripts/survival/survival_balance.gd`.
+`TimedAction` is the shared timing core for sustained interactions: action type, target, configurable duration, elapsed time, normalized progress and a single completion that cannot be replayed. `HarvestAction`, `CraftAction` and `FarmWork` add their own validation and then call the existing atomic transaction exactly once, on the completing tick, so a cancelled or interrupted action spends and awards nothing. Player and villager work drive the same classes from their own tick deltas, which keeps behaviour identical at any frame rate. All durations, tool effectiveness values and nutritional amounts live in `godot/scripts/survival/survival_balance.gd`.
 
 `SurvivalState.recover()` still debits the consumed item atomically, but now queues the nutrition instead of adding it at once. `tick_restoration()` delivers the queued points from real elapsed seconds for every actor, caps each item at the remaining headroom and is serialized in the actor's `pending` field. The field is optional, so saves written before this round load with an empty queue. The HUD draws a compact action bar under the crosshair and a pending segment on each survival meter; it only reads state. A player harvest creates a collectible ground pile, while an NPC credits its bag.
 
@@ -70,7 +70,7 @@ Transient navigation state is rebuilt after load and is never saved.
 ## Resource processing stations
 
 Furnaces and campfire cook surfaces are registered stations, not voxels:
-`scripts/processing/` owns the recipe table, fuel table, station state and
+`godot/scripts/processing/` owns the recipe table, fuel table, station state and
 registries. A station has a multi-stack ingredient inventory, a fuel inventory
 (furnaces only), a multi-stack output inventory, selected and locked recipe
 IDs, processing progress and a completed cycle count. Recipes declare all
@@ -175,17 +175,17 @@ are resolved from authoritative world cells.
 
 Developer tooling sits on the same boundary. `DevApi` holds the structured operations behind the console text, so `npc_action` and its external equivalent build a request dictionary and submit it to `Villager.request_task`; they never teleport an actor or edit an inventory. `NpcManualControl` swaps one villager's decision layer for a controller that requests nothing, cancels its in-flight job through the executor and marks `VillagerTasks.manual_control` so automatic need interruptions stay suspended; disabling restores the previous controller object. `NpcSpectator` owns a generic `ThirdPersonCamera` that follows any `Node3D` and shortens its boom in front of authoritative voxel data, and it restores the player camera when the target is removed or the world reloads.
 
-`DevBridge` is a localhost-only, opt-in socket that reuses the console's registry and `DevApi`. It requires a per-session token, accepts only commands in an explicit allowlist, caps request size and connection count, and writes only into the ignored `.godot/dev_screenshots` directory. Spectating, manual control, the bridge and its token are session state: they are absent from saves and are cleared on teardown or reload, so a save can never restore developer control.
+`DevBridge` is a localhost-only, opt-in socket that reuses the console's registry and `DevApi`. It requires a per-session token, accepts only commands in an explicit allowlist, caps request size and connection count, and writes only into the ignored `godot/.godot/dev_screenshots` directory. Spectating, manual control, the bridge and its token are session state: they are absent from saves and are cleared on teardown or reload, so a save can never restore developer control.
 
 `EditProfiler` records mesh, collision, vegetation and pickup costs. `WorldDiagnostics` reads authoritative chunks to report terrain and accessibility without changing them. Tests exercise generation versions, save compatibility, navigation, player physics, HUD, interactions, NPC work and social behavior. The [development guide](DEVELOPMENT.md) lists commands. Historical measurements and bottlenecks live in [performance notes](PERFORMANCE.md).
 
 ## Item and terrain artwork
 
-Author inventory art in transparent 64 ? 64 cells in `assets/items/family.svg`, with six columns per row. Keep silhouettes clear at 24 px. Light the upper-left facets, use ochre wood and umber straps, and shade warm gray stone toward mauve. Use a three-quarter view for materials and a diagonal grip for tools. The last two cells contain shovel and hoe studies for future use. Register playable cells in the tool model's ordered cell list.
+Author inventory art in transparent 64 ? 64 cells in `godot/assets/items/family.svg`, with six columns per row. Keep silhouettes clear at 24 px. Light the upper-left facets, use ochre wood and umber straps, and shade warm gray stone toward mauve. Use a three-quarter view for materials and a diagonal grip for tools. The last two cells contain shovel and hoe studies for future use. Register playable cells in the tool model's ordered cell list.
 
 Both equipment attachments use the same cached mesh. The 0.48-unit shaft has seven sides, with the grip near its lower end. A tilted collar binds a faceted head to the shaft. The inventory, hotbar and dropped items share cached atlas regions. Each pile uses one unshaded billboard at 0.0075 world units per art pixel. Animate its sprite offset to keep its collection position fixed.
 
-Terrain textures come from a tiered atlas (`scripts/world/terrain_atlas.gd`): 64 px tiles inside 128 px padded cells on Medium and High, and the original 16 px tiles inside 32 px cells as the Low fallback. One sheet, one material and one surface per chunk at every tier. Keep variation broad enough to read at walking distance. Use the crossed-card vegetation atlas for blossoms and berry bushes, and a shared low-poly cluster for attached stone deposits.
+Terrain textures come from a tiered atlas (`godot/scripts/world/terrain_atlas.gd`): 64 px tiles inside 128 px padded cells on Medium and High, and the original 16 px tiles inside 32 px cells as the Low fallback. One sheet, one material and one surface per chunk at every tier. Keep variation broad enough to read at walking distance. Use the crossed-card vegetation atlas for blossoms and berry bushes, and a shared low-poly cluster for attached stone deposits.
 
 ## Environmental presentation
 

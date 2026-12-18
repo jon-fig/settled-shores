@@ -42,13 +42,13 @@ Settled Shores uses the standard Godot **4.7.x** build, GDScript and the **Compa
 
 ## Install and run
 
-Install the standard Godot 4.7.x build for Windows or Linux. The project requires an OpenGL 3.3 capable GPU. From the repository root, launch the project with the executable appropriate to your installation.
+Install the standard Godot 4.7.x build for Windows or Linux. The project requires an OpenGL 3.3 capable GPU. The Godot project lives in `godot/`; open `godot/project.godot` in the editor. From the repository root, launch it with the executable appropriate to your installation.
 
 ```text
-godot --path .
+godot --path godot
 ```
 
-On Windows, use the full path to `Godot_v4.7.2-stable_win64.exe` if it is not on PATH. On Linux, the executable may be named `godot4` or another local name. A first run through the editor imports project assets. To import without a window, run `godot --headless --path . --import` first.
+On Windows, use the full path to `Godot_v4.7.2-stable_win64.exe` if it is not on PATH. On Linux, the executable may be named `godot4` or another local name. A first run through the editor imports project assets. To import without a window, run `godot --headless --path godot --import` first.
 
 ## Essential controls
 
@@ -72,17 +72,17 @@ See [all controls](docs/GAMEPLAY.md#controls) for creative building, viewmodel a
 Run the project suite from the repository root after importing assets.
 
 ```text
-godot --headless --path . --script res://tests/run_tests.gd
+godot --headless --path godot --script res://tests/run_tests.gd
 ```
 
-The suite includes data tests and scene smoke tests. A focused LLM suite with mock-provider end-to-end coverage runs with `godot --headless --path . --script res://tests/run_llm.gd`. The [development guide](docs/DEVELOPMENT.md) covers graphical verification, diagnostics, benchmarks and continuous integration. Pull requests targeting `main`, pushes to `main` and manual dispatches run the same suite in GitHub Actions with pinned Godot 4.7.2; no credentials are required. See [contributing](CONTRIBUTING.md) for the pull-request workflow. Measurements from earlier versions appear in [performance notes](docs/PERFORMANCE.md), with their original context.
+The suite includes data tests and scene smoke tests. A focused LLM suite with mock-provider end-to-end coverage runs with `godot --headless --path godot --script res://tests/run_llm.gd`. The [development guide](docs/DEVELOPMENT.md) covers graphical verification, diagnostics, benchmarks and continuous integration. Pull requests targeting `main`, pushes to `main` and manual dispatches run the same suite in GitHub Actions with pinned Godot 4.7.2; no credentials are required. See [contributing](CONTRIBUTING.md) for the pull-request workflow. Measurements from earlier versions appear in [performance notes](docs/PERFORMANCE.md), with their original context.
 
 ## AI-assisted development
 
 Settled Shores is developed with assistance from AI coding tools. Work is directed
 by human-written specifications and reviewed by the maintainer, and gameplay
 changes are checked in the running game. The repository ships an automated suite
-of data tests and scene smoke tests (`godot --headless --path . --script res://tests/run_tests.gd`)
+of data tests and scene smoke tests (`godot --headless --path godot --script res://tests/run_tests.gd`)
 that runs in GitHub Actions on every pull request. Automated tests reduce the
 risk of regressions but do not replace human review, so contributors remain
 responsible for reviewing and testing their own changes before opening a pull
