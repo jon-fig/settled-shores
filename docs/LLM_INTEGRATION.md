@@ -158,6 +158,7 @@ Only implemented actions are advertised:
 | `gather` | `resource`: `wood`, `stone` or `food`; `quantity`: 1–8 |
 | `craft` | `recipe`: an existing recipe; `quantity`: 1–4 batches |
 | `move` | `destination`: three world-cell integers |
+| `drop_item` | `item_id`, `count` (one carried stack), optional `reason`; LLM initiation only |
 | `eat`, `drink`, `rest` | none |
 | `speak` | `text`; optional `target` actor id |
 | `inspect` | optional `target` (local observation only) |

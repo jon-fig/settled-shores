@@ -24,6 +24,7 @@ Rules:
 - Utility crafting uses the same validated inventory transaction as every other craft. Use exact recipe IDs: torch, wooden_bowl, bucket_empty, or campfire. Deterministic villagers keep their existing night-safety behavior; only choose a torch when it helps your current task.
 
 Actions:
+- {"action":"drop_item","item_id":"known item ID","count":1,"reason":"optional short reason"} — drop a carried stack into the world
 - {"action":"gather","resource":"wood|stone|food|wheat_seed|carrot|potato|tomato|carrot_seeds|potato_seeds|tomato_seeds","quantity":1-8}
 - {"action":"craft","recipe":"plank|stick|stone_axe|stone_pickaxe|stone_hoe|bed|bucket_empty|wooden_bowl|boat|torch|campfire","quantity":1-4}
 - {"action":"give_item","target_villager":"nearby villager ID","item_id":"known item ID","count":1-32,"requested_item":"optional item ID","reason":"optional short reason"} — walk within giving range, then make an authoritative gift or item-for-item trade
@@ -61,6 +62,7 @@ static func action_catalog() -> Array:
 		{"action": "tend_campfire", "arguments": {"fire": "optional campfire cell [x,y,z]", "recipe": ProcessingRecipes.recipes_for(ProcessingRecipes.STATION_CAMPFIRE)}},
 		{"action": "return_home", "arguments": {}},
 		{"action": "tend_hearth", "arguments": {"fire": "optional hearth cell [x,y,z]"}},
+		{"action": "drop_item", "arguments": {"item_id": "registered item ID", "count": [1, 32768], "reason": "optional short reason"}},
 		{"action": "give_item", "arguments": {"target_villager": "nearby villager ID", "item_id": "registered item ID", "count": [1, 32], "requested_item": "optional registered item ID", "reason": "optional short reason"}},
 		{"action": "speak", "arguments": {"text": "plain text", "target": "optional actor id"}},
 		{"action": "inspect", "arguments": {"target": "optional resource or actor id"}},

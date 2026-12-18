@@ -8,6 +8,7 @@ func run(tf: TestFramework) -> void:
 	_settings_roundtrip(tf)
 	_scheduler_budgets(tf)
 	_decision_validation(tf)
+	_npc_dropping(tf)
 	_npc_trading(tf)
 	_personalities(tf)
 	_observations(tf)
@@ -201,6 +202,62 @@ func _decision_validation(tf: TestFramework) -> void:
 	}
 	for label: String in cases:
 		tf.check(not bool(LlmDecision.evaluate(cases[label], "vlg_1").ok), "%s is rejected" % label)
+
+func _npc_dropping(tf: TestFramework) -> void:
+	tf.begin_suite("LLM-exclusive world item dropping")
+	tf.check(JSON.stringify(LlmPrompts.action_catalog()).contains("drop_item"), "LLM catalog advertises drop_item")
+	var decision := LlmDecision.evaluate('{"action":"drop_item","item_id":"log","count":2,"reason":"Spare wood"}', "vlg_1")
+	tf.check(bool(decision.ok) and decision.request.get("count") == 2, "LLM drop decision maps item count and reason")
+	for count: Variant in [0, -1, 1.5, 32769]:
+		tf.check(not bool(LlmDecision.evaluate(JSON.stringify({"action":"drop_item", "item_id":"log", "count":count}), "vlg_1").ok), "invalid drop count rejected: " + str(count))
+	tf.check(not bool(LlmDecision.evaluate('{"action":"drop_item","item_id":"missing","count":1}', "vlg_1").ok), "unknown drop item rejected")
+	var setup := _manager_with_villagers(["vlg_1"])
+	var manager: NpcManager = setup.manager
+	var world: VoxelWorld = setup.world
+	manager.name = "NpcManager"
+	world.add_child(manager)
+	var ada: Villager = manager.get_by_id("vlg_1")
+	ada.position = world.spawn_position
+	ada.survival.inventory.add("log", 3)
+	tf.equal(ada.request_task(decision.request).status, "failed", "deterministic actor cannot initiate item dropping")
+	ada.set_controller(LlmVillagerController.new(manager.llm, ada.npc_id))
+	var events: Array[Dictionary] = []
+	manager.events.published.connect(func(event: Dictionary) -> void: events.append(event))
+	var path := "user://test_drop_state_%d.jsonl" % OS.get_process_id()
+	var logger := NpcStateLogger.new()
+	logger.start(path)
+	logger.tick(manager)
+	tf.equal(ada.request_task(decision.request).status, "pending", "LLM item drop is accepted")
+	ada.tasks.tick(ada, 0.1)
+	tf.equal(ada.survival.inventory.count("log"), 1, "LLM drop debits exact carried count")
+	tf.check(world.drops.size() == 1 and world.drops.values()[0].get_meta("count") == 2, "LLM drop produces authoritative world pile")
+	tf.equal(ada.tasks.last_result.get("status"), "completed", "LLM drop task completes")
+	var drops := events.filter(func(event: Dictionary) -> bool: return event.get("metadata", {}).get("activity_event_type") == "drop")
+	tf.check(drops.size() == 1 and drops[0].metadata.get("item_id") == "log", "drop publishes structured activity event")
+	logger.tick(manager)
+	logger.close()
+	var lines := FileAccess.get_file_as_string(path).strip_edges().split("\n")
+	tf.equal(lines.size(), 2, "changed inventory triggers a snapshot before the regular interval")
+	var state: Dictionary = JSON.parse_string(lines[-1])
+	tf.equal(state.inventory.get("log"), 1, "NPC state log reflects dropped inventory immediately")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	var log_main: Node = load("res://scripts/main.gd").new()
+	log_main.npc_manager = manager
+	log_main.activity_logger = ActivityEventLogger.new()
+	log_main.activity_logger.start(path, world.clock)
+	if not drops.is_empty():
+		log_main._log_world_activity(drops[0], ada)
+	log_main.activity_logger.close()
+	var activity: Variant = JSON.parse_string(FileAccess.get_file_as_string(path).strip_edges())
+	tf.check(activity is Dictionary and activity.get("event_type") == "drop" and activity.get("actor_id") == ada.npc_id
+		and activity.get("metadata", {}).get("count") == 2, "activity log maps drop actor, event type and item count")
+	log_main.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	ada.request_task({"action":"drop_item", "item_id":"log", "count":2})
+	ada.tasks.tick(ada, 0.1)
+	tf.check(ada.tasks.last_result.get("status") == "failed" and ada.survival.inventory.count("log") == 1,
+		"execution rejects unavailable amount without losing inventory")
+	_cleanup(setup)
 
 func _npc_trading(tf: TestFramework) -> void:
 	tf.begin_suite("LLM-exclusive NPC trading")

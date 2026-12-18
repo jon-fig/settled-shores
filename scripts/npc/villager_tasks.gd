@@ -231,6 +231,12 @@ static func validate_request(raw: Variant) -> String:
 				for axis: Variant in coords:
 					if not Items.whole(axis, 0, 65535):
 						return "Invalid fire coordinate."
+		"drop_item":
+			allowed.append_array(["item_id", "count", "reason"])
+			if not Items.DEFINITIONS.has(raw.get("item_id", "")) or not Items.whole(raw.get("count", 1), 1, 32768):
+				return "Choose a known item and positive whole count."
+			if not raw.get("reason", "") is String or String(raw.get("reason", "")).length() > 160 or WorldEvent._has_control(String(raw.get("reason", ""))):
+				return "The drop reason must be short plain text."
 		"give_item":
 			allowed.append_array(["target_villager", "item_id", "count", "requested_item", "trade_reason"])
 			var target_id := String(raw.get("target_villager", "")).strip_edges()
@@ -290,6 +296,8 @@ func submit(npc: Villager, request: Variant) -> Dictionary:
 	var error := validate_request(request)
 	if error != "":
 		return {"status": "failed", "reason": error}
+	if request.action == "drop_item" and not npc.controller is LlmVillagerController:
+		return {"status": "failed", "reason": "Item dropping must be directed by an LLM decision."}
 	if request.action == "give_item":
 		if not npc.controller is LlmVillagerController:
 			return {"status": "failed", "reason": "NPC-to-NPC giving must be directed by an LLM decision."}
@@ -986,6 +994,9 @@ func tick(npc: Villager, delta: float) -> void:
 		"tend_campfire":
 			_tend_campfire(npc, request)
 			return
+		"drop_item":
+			_drop_item(npc, request)
+			return
 		"give_item":
 			_give_item(npc, request)
 			return
@@ -1105,6 +1116,35 @@ func _tend_hearth(npc: Villager, request: Dictionary) -> void:
 			_finish(npc, "failed", "The hearth has no fuel to ignite.")
 			return
 	_finish(npc, "completed", "")
+
+## Dropping remains an explicit LLM intention, never a deterministic fallback.
+func _drop_item(npc: Villager, request: Dictionary) -> void:
+	if not npc.controller is LlmVillagerController or npc.is_dead:
+		_finish(npc, "failed", "Only a living LLM-directed villager can drop items.")
+		return
+	var bag := npc.survival.inventory
+	var item := String(request.item_id)
+	var amount := int(request.get("count", 1))
+	# A request drops one explicit stack, preserving per-instance torch state.
+	var index := -1
+	for slot in range(bag.capacity):
+		var stack := bag.slot_at(slot)
+		if stack.get("item") == item and int(stack.get("count", 0)) >= amount:
+			index = slot
+			break
+	if index < 0:
+		_finish(npc, "failed", "No carried stack has that item count.")
+		return
+	var error := npc.world.drop_inventory_slot(bag, index, amount, npc.get_world_position(), -npc.transform.basis.z)
+	if error != "":
+		_finish(npc, "failed", error)
+		return
+	var manager := npc.world.get_node_or_null("NpcManager") as NpcManager
+	if manager != null and manager.events != null:
+		manager.events.publish(WorldEvent.TYPE_WORLD, npc.npc_id, "", "%s dropped %d × %s." % [npc.display_name, amount, Items.label(item)], 0.4,
+			{"activity_event_type": "drop", "speaker_name": npc.display_name, "item_id": item, "count": amount,
+			"reason": String(request.get("reason", "")), "position": VillagerRest.coordinates(npc.get_cell())})
+	_finish(npc, "completed")
 
 ## LLM-directed giving and item-for-item barter. The task executor revalidates
 ## both inventories at the moment of transfer and approaches a live recipient.

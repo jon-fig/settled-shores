@@ -5,7 +5,7 @@ extends RefCounted
 ## This layer never changes the world. It only turns model text into a validated
 ## high-level intention that [VillagerTasks] still re-checks at execution time.
 
-const ALLOWED_ACTIONS := ["gather", "craft", "move", "till", "plant", "water", "harvest", "fill_bucket", "tend_furnace", "tend_campfire", "return_home", "tend_hearth", "give_item", "eat", "drink", "rest", "speak", "inspect", "wait", "continue"]
+const ALLOWED_ACTIONS := ["gather", "craft", "move", "till", "plant", "water", "harvest", "fill_bucket", "tend_furnace", "tend_campfire", "return_home", "tend_hearth", "give_item", "drop_item", "eat", "drink", "rest", "speak", "inspect", "wait", "continue"]
 const MAX_QUANTITY := 8
 const MAX_BATCH := 4
 const MAX_INTENT := 160
@@ -43,6 +43,8 @@ static func evaluate(text: String, _actor_id: String) -> Dictionary:
 			allowed.append_array(["station", "recipe"])
 		"tend_campfire":
 			allowed.append_array(["fire", "recipe"])
+		"drop_item":
+			allowed.append_array(["item_id", "count", "reason"])
 		"give_item":
 			allowed.append_array(["target_villager", "item_id", "count", "requested_item", "reason"])
 		"return_home":
@@ -133,6 +135,13 @@ static func evaluate(text: String, _actor_id: String) -> Dictionary:
 			var fire_error := VillagerTasks.validate_request(request)
 			if fire_error != "":
 				return _failure(fire_error)
+		"drop_item":
+			var item_id := String(raw.get("item_id", ""))
+			var amount: Variant = raw.get("count", 1)
+			var reason := String(raw.get("reason", ""))
+			if not Items.DEFINITIONS.has(item_id) or not Items.whole(amount, 1, 32768) or not _valid_text(reason, MAX_INTENT):
+				return _failure("Choose a known item, positive whole count, and short plain reason.")
+			request = {"action": "drop_item", "item_id": item_id, "count": int(amount), "reason": reason}
 		"give_item":
 			var target_villager := String(raw.get("target_villager", "")).strip_edges()
 			var item_id := String(raw.get("item_id", "")).strip_edges()
