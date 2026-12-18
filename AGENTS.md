@@ -73,3 +73,6 @@ be committed.
 - No new licence file without the owner's confirmation of copyright holder and
   asset rights.
 - Do not merge into `main` or bypass branch protection; open a pull request.
+
+Commit-level technical changes go into `changelogs/<branch-name-with-hyphens>.md`.
+Headless simulation outputs, `.jsonl` traces, and investigations go into dated subfolders under `logs/`.

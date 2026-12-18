@@ -58,3 +58,6 @@ __pycache__/
 
 # Repository-local Python tooling environment
 .venv-tools/
+
+# Local simulation outputs, JSONL traces and investigations
+/logs/
