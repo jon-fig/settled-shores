@@ -74,5 +74,5 @@ be committed.
   asset rights.
 - Do not merge into `main` or bypass branch protection; open a pull request.
 
-Commit-level technical changes go into `changelogs/<branch-name-with-hyphens>.md`.
-Headless simulation outputs, `.jsonl` traces, and investigations go into dated subfolders under `logs/`.
+Commit-level technical changes go into tracked `changelogs/<branch-name-with-hyphens>.md` files; cite source logs as local archive references, not repository links.
+Headless simulation outputs, `.jsonl` traces, and investigations are archived locally in dated subfolders under `changelogs/logs/`; this directory is gitignored and its raw files must never be staged or committed.
