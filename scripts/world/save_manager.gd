@@ -310,6 +310,19 @@ static func validate_npcs(entries: Variant, require_survival := false) -> String
 		seen[npc_id] = true
 		if entry.has("name") and typeof(entry["name"]) != TYPE_STRING:
 			return "villager '%s' has an invalid name" % npc_id
+		if entry.has("is_dead") and typeof(entry["is_dead"]) != TYPE_BOOL:
+			return "villager '%s' has an invalid death state" % npc_id
+		if entry.has("death_controller_mode") and String(entry["death_controller_mode"]) not in ["llm", "deterministic"]:
+			return "villager '%s' has an invalid death controller" % npc_id
+		if bool(entry.get("is_dead", false)):
+			if not entry.get("death_cause", "") is String or String(entry.get("death_cause", "")).strip_edges() == "":
+				return "villager '%s' has an invalid death cause" % npc_id
+			for key: String in ["death_started_minutes", "death_expires_minutes"]:
+				var value: Variant = entry.get(key, null)
+				if not (value is int or value is float) or not is_finite(float(value)) or float(value) < 0.0:
+					return "villager '%s' has invalid body persistence time" % npc_id
+			if float(entry.death_expires_minutes) < float(entry.death_started_minutes):
+				return "villager '%s' has an invalid body expiry time" % npc_id
 		if entry.has("appearance") and typeof(entry["appearance"]) != TYPE_DICTIONARY:
 			return "villager '%s' has an invalid appearance" % npc_id
 		if entry.has("resource_memory"):

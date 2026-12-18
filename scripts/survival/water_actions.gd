@@ -71,7 +71,8 @@ static func find_source(world: VoxelWorld, eye: Vector3) -> Vector3i:
 	if world == null:
 		return NONE
 	var origin := Vector3i(roundi(eye.x), roundi(eye.y), roundi(eye.z))
-	for y in range(maxi(0, origin.y - 2), mini(WorldConfig.WORLD_HEIGHT, origin.y + 3)):
+	for y in range(maxi(0, origin.y - HarvestAction.WATER_VERTICAL_SCAN),
+		mini(WorldConfig.WORLD_HEIGHT, origin.y + HarvestAction.WATER_VERTICAL_SCAN + 1)):
 		for z in range(origin.z - 3, origin.z + 4):
 			for x in range(origin.x - 3, origin.x + 4):
 				var cell := Vector3i(x, y, z)

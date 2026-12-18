@@ -202,6 +202,7 @@ func _register_commands() -> void:
 	registry.register("time", "time [set HH:MM]", "Show the world clock or set its time of day", 0, 2, _cmd_time)
 	registry.register("day_length", "day_length [SECONDS]", "Show or set real seconds per simulated day", 0, 1, _cmd_day_length)
 	registry.register("mode", "mode survival|creative", "Choose player gathering or free building", 1, 1, _cmd_mode)
+	registry.register("freeze_needs", "freeze_needs [on|off]", "Freeze or resume all player needs for testing", 0, 1, _cmd_freeze_needs)
 	registry.register("terrain_mode", "terrain_mode [on|off]", "Toggle free developer terrain placement", 0, 1, _cmd_terrain_mode)
 	registry.register("display", "display [windowed|fullscreen|borderless]", "Show or save the display mode", 0, 1, _cmd_display)
 	registry.register("pos", "pos", "Show the player position", 0, 0, _cmd_pos)
@@ -328,6 +329,19 @@ func _cmd_mode(args: PackedStringArray) -> String:
 		return "Error: usage: mode survival|creative"
 	_player().set_terrain_placement_mode(mode == "creative")
 	return "Player mode: %s." % mode
+
+func _cmd_freeze_needs(args: PackedStringArray) -> String:
+	var actor := _player()
+	if actor == null:
+		return NO_SESSION
+	if args.is_empty():
+		actor.needs_frozen = not actor.needs_frozen
+	else:
+		var value := String(args[0]).to_lower()
+		if value not in ["on", "off"]:
+			return "Error: usage: freeze_needs [on|off]"
+		actor.needs_frozen = value == "on"
+	return "Player needs %s." % ("frozen" if actor.needs_frozen else "unfrozen")
 
 func _cmd_terrain_mode(args: PackedStringArray) -> String:
 	var player := _player()

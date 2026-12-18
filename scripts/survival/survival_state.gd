@@ -31,9 +31,13 @@ func advance(minutes: float, energy_surcharge := 0.0, recovery_per_hour := 0.0, 
 	var hours := minutes / 60.0
 	if consume_supplies:
 		needs.satiety = maxf(0.0, needs.satiety - RATES.satiety * hours)
-		needs.hydration = maxf(0.0, needs.hydration - RATES.hydration * hours)
+		var hydration_multiplier := 1.5 if float(needs.satiety) <= 0.0 else 1.0
+		needs.hydration = maxf(0.0, needs.hydration - RATES.hydration * hydration_multiplier * hours)
 	var rate := recovery_per_hour if recovery_per_hour > 0.0 else -float(RATES.energy) - energy_surcharge
 	needs.energy = clampf(needs.energy + rate * hours, 0.0, MAX_RESERVE)
+
+func is_dead() -> bool:
+	return float(needs.hydration) <= 0.0
 
 func can_sprint() -> bool:
 	return minf(needs.satiety, minf(needs.hydration, needs.energy)) > CRITICAL_RESERVE

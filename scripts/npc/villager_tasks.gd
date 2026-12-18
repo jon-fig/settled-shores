@@ -15,6 +15,9 @@ const RESOURCES := {"wood": Blocks.WOOD, "stone": Blocks.STONE, "food": Blocks.B
 	"carrot_seeds": Blocks.WILD_CARROT, "potato_seeds": Blocks.WILD_POTATO,
 	"tomato_seeds": Blocks.WILD_TOMATO, "tomato_seed": Blocks.WILD_TOMATO}
 const TIMEOUT := 90.0
+const ROUTE_TIMEOUT_MARGIN := 30.0
+const ROUTE_TIMEOUT_PER_CELL := 1.5
+const MAX_ROUTE_TIMEOUT := 360.0
 const MAX_RETRIES := 2
 ## A villager only walks to a furnace it can actually see in its local world.
 const STATION_SEARCH_RADIUS := 24.0
@@ -24,6 +27,7 @@ const MAX_MEMORY_ATTEMPTS := 4
 const NEED_SEARCH_AREA_SIZE := 96
 const FOOD_NO_SOURCE_BACKOFF_MINUTES := 720.0
 const WATER_SEARCH_BACKOFF_MINUTES := 480.0
+const WATER_APPROACH_TIMEOUT_BACKOFF_MINUTES := 120.0
 const NPC_TRADE_RANGE := 2.6
 ## Preventive thresholds are provisional until Phase 3 balancing. They only
 ## start an action that is already possible (carried food or a known/empty
@@ -80,6 +84,9 @@ var _need_suppressed_signatures := {}
 ## Area-scoped discovery backoff for conclusive food absence and inconclusive
 ## water searches. Knowledge, crop maturity, relocation or expiry reopens it.
 var _area_need_suppressions := {}
+## A valid water source can still be a poor approach from one actor's current
+## position. Skip that source briefly after an approach deadline, then retry.
+var _timed_out_water_sources := {}
 ## Lightweight counters consumed by benchmark-only instrumentation. These do
 ## not alter task selection or execution and remain bounded scalar values.
 var memory_metrics := {
@@ -288,7 +295,7 @@ func submit(npc: Villager, request: Variant) -> Dictionary:
 			return {"status": "failed", "reason": "NPC-to-NPC giving must be directed by an LLM decision."}
 		var manager := npc.world.get_node_or_null("NpcManager") as NpcManager if npc.world != null else null
 		var target: Villager = manager.get_by_id(String(request.target_villager)) if manager != null else null
-		if target == null or target == npc or target.world != npc.world:
+		if target == null or target.is_dead or target == npc or target.world != npc.world:
 			return {"status": "failed", "reason": "Choose another villager in this world."}
 	if not current.is_empty():
 		return {"status": "failed", "reason": "Villager is busy."}
@@ -316,8 +323,11 @@ func _start(npc: Villager, request: Dictionary, maintenance: bool) -> void:
 	current = {
 		"request": request.duplicate(true), "status": "pending", "collected": 0,
 		"remaining": TIMEOUT, "retries": 0, "maintenance": maintenance,
+		"route_timeout_applied": false,
 		"task_id": "%s:%d" % [npc.npc_id, _task_sequence],
 	}
+	if request.get("action", "") == "drink":
+		_prime_timed_out_water_skips(npc)
 	_task_origin = npc.get_cell()
 	_task_resource = String(request.get("resource", request.get("action", "")))
 	if request.get("action", "") == "drink":
@@ -332,6 +342,25 @@ func cancel(npc: Villager) -> Dictionary:
 	suspended = {}
 	_social_suspended = false
 	return _finish(npc, "cancelled", "Cancelled by request.")
+
+## Death ends both the active need task and any ordinary task it interrupted.
+## Emit one terminal outcome for every started task before the actor is cleared.
+func cancel_all(npc: Villager, reason := "Cancelled because the villager died.") -> Array[Dictionary]:
+	var active := current.duplicate(true)
+	var interrupted := suspended.duplicate(true)
+	var results: Array[Dictionary] = []
+	_social_suspended = false
+	suspended = {}
+	if not active.is_empty():
+		current = active
+		results.append(_finish(npc, "cancelled", reason))
+	if not interrupted.is_empty():
+		current = interrupted
+		suspended = {}
+		results.append(_finish(npc, "cancelled", reason))
+	current = {}
+	suspended = {}
+	return results
 
 func _emit_work_sound(key: String, npc: Villager, gain := 0.7) -> void:
 	work_sound.emit(key, npc.get_world_position(), gain)
@@ -370,6 +399,8 @@ func _reset_execution() -> void:
 	_target_stand = Vector3i.ZERO
 
 func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
+	if status == "failed" and reason == "Task timed out." and current.get("request", {}).get("action", "") == "drink":
+		_backoff_water_source(npc)
 	var failed_need_kind := String(active_objective.get("kind", "")) \
 		if status == "failed" and active_objective.get("kind", "") in ["food", "water"] else ""
 	var result: Dictionary = current.request.duplicate(true)
@@ -407,10 +438,19 @@ func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
 		last_result = result
 	_record_outcome(npc, result, status)
 	if failed_need_kind != "":
-		var failure_signature := _objective_signature(npc, failed_need_kind)
-		_need_suppressed_signatures[failed_need_kind] = failure_signature
-		if active_objective.kind == failed_need_kind and active_objective.failure_count > 0:
-			active_objective.attempt_sig = failure_signature
+		if status == "failed" and reason == "Task timed out.":
+			# A route deadline is not evidence that the remembered source is bad.
+			# Let the normal need cooldown retry other sources after the timed-out
+			# coordinate's short backoff expires.
+			_need_suppressed_signatures.erase(failed_need_kind)
+			if active_objective.kind == failed_need_kind:
+				active_objective.failure_count = 0
+				active_objective.attempt_sig = ""
+		else:
+			var failure_signature := _objective_signature(npc, failed_need_kind)
+			_need_suppressed_signatures[failed_need_kind] = failure_signature
+			if active_objective.kind == failed_need_kind and active_objective.failure_count > 0:
+				active_objective.attempt_sig = failure_signature
 	npc.stop_moving()
 	rest.reset(npc)
 	_reset_execution()
@@ -421,6 +461,33 @@ func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
 		current.status = "pending"
 	finished.emit(result.duplicate(true))
 	return result
+
+func _backoff_water_source(npc: Villager) -> void:
+	if _target == Vector3i.ZERO or not Blocks.is_water(npc.world.get_block(_target)):
+		return
+	var now := npc.world.clock.total_minutes
+	_timed_out_water_sources[_target] = now + WATER_APPROACH_TIMEOUT_BACKOFF_MINUTES
+	npc.memory.mark_failure(_target, now)
+	var settlement_id := npc.world.settlement_knowledge.directory_id(npc.npc_id, npc.world.settlements)
+	if settlement_id != "":
+		npc.world.settlement_knowledge.mark_failure(settlement_id, _target, now)
+
+func _prime_timed_out_water_skips(npc: Villager) -> void:
+	var now := npc.world.clock.total_minutes
+	for cell_value: Variant in _timed_out_water_sources.keys():
+		var cell: Vector3i = cell_value
+		if now >= float(_timed_out_water_sources[cell]):
+			_timed_out_water_sources.erase(cell)
+		else:
+			_skip[cell] = true
+
+func _water_source_timed_out(cell: Vector3i, now: float) -> bool:
+	if not _timed_out_water_sources.has(cell):
+		return false
+	if now >= float(_timed_out_water_sources[cell]):
+		_timed_out_water_sources.erase(cell)
+		return false
+	return true
 
 ## Failure/success feedback is scoped to the task's start area and resource.
 ## Cancellation is not a resource problem and never records a penalty.
@@ -498,11 +565,19 @@ func is_socially_suspended() -> bool:
 
 func _retry(npc: Villager, reason: String) -> void:
 	_diagnostics.code = "PATH_BLOCKED" if reason == "Route blocked." else "TARGET_INVALIDATED"
+	if current.get("request", {}).get("action", "") == "drink" and _target != Vector3i.ZERO \
+		and Blocks.is_water(npc.world.get_block(_target)):
+		# A water block that fails its approach is skipped briefly as well as
+		# retired from memory; discovery can rediscover the same cell immediately.
+		_backoff_water_source(npc)
+		npc.forget_resource(_target, "water")
+		_memory_active = false
 	if active_objective.kind in ["food", "water"] and _diagnostics.code in ["PATH_BLOCKED", "TARGET_INVALIDATED"]:
 		active_objective.phase = "resolve_prereq"
 		active_objective.target_pos = Vector3i.ZERO
 		active_objective.target_id = ""
 	current.retries += 1
+	current["route_timeout_applied"] = false
 	if current.retries > MAX_RETRIES:
 		_finish(npc, "failed", reason)
 		return
@@ -823,6 +898,7 @@ func tick(npc: Villager, delta: float) -> void:
 	# may need hours of world time, including on very slow worlds.
 	var awaiting_navigation := npc.navigation_pending() or rest._route != null or (_search != null and _search.status == "searching")
 	if not awaiting_navigation and rest.phase != "sleeping" and not (rest.phase == "grounded" and npc.is_on_floor()):
+		_apply_route_timeout(npc)
 		current.remaining -= delta
 	if current.remaining <= 0.0:
 		_finish(npc, "failed", "Task timed out.")
@@ -961,6 +1037,28 @@ func tick(npc: Villager, delta: float) -> void:
 			_tend_hearth(npc, request)
 			return
 	_finish(npc, "completed" if error == "" else "failed", error)
+
+## Keep the normal 90-second task deadline for work, but account for real path
+## length once a validated approach route is available. Navigation budgets stay
+## unchanged; every extra second is bounded and counts simulated active time.
+func _apply_route_timeout(npc: Villager) -> void:
+	if bool(current.get("route_timeout_applied", false)):
+		return
+	if _phase not in ["approaching", "walking", "walking_home"] or npc.navigation_pending():
+		return
+	var action := String(current.get("request", {}).get("action", ""))
+	if action not in ["gather", "eat", "drink", "fill_bucket", "move", "return_home"]:
+		return
+	var remaining_path := npc.get_remaining_path()
+	current["route_timeout_applied"] = true
+	if remaining_path.size() <= 1:
+		return
+	current["remaining"] = maxf(float(current.get("remaining", TIMEOUT)),
+		route_timeout_for_steps(remaining_path.size()))
+
+static func route_timeout_for_steps(path_steps: int) -> float:
+	var route_seconds := ROUTE_TIMEOUT_MARGIN + float(maxi(path_steps - 1, 0)) * ROUTE_TIMEOUT_PER_CELL
+	return clampf(maxf(TIMEOUT, route_seconds), TIMEOUT, MAX_ROUTE_TIMEOUT)
 
 ## Tending a settlement hearth: add carried fuel first, then ignite or relight
 ## the hearth when fuel is available.
@@ -1362,13 +1460,15 @@ func _try_memory_candidate(npc: Villager, block: int) -> bool:
 	while _memory_index < _memory_candidates.size() and _memory_attempted < MAX_MEMORY_ATTEMPTS:
 		var entry: Dictionary = _memory_candidates[_memory_index]
 		_memory_index += 1
+		var cell := ResourceMemory.cell_of(entry)
+		if category == "water" and _water_source_timed_out(cell, now):
+			continue
 		_memory_attempted += 1
 		memory_metrics.candidates_evaluated += 1
 		if String(entry.get("provenance", "personal")) == "settlement":
 			memory_metrics.settlement_attempts += 1
 		else:
 			memory_metrics.personal_attempts += 1
-		var cell := ResourceMemory.cell_of(entry)
 		var live := npc.world.get_block(cell)
 		var placed := npc.world.placed_resources.has(cell)
 		var matches := ResourceKinds.matches_block(category, live, full_source)
@@ -1605,6 +1705,8 @@ func _water_refill_stand(npc: Villager, water: Vector3i) -> Vector3i:
 	for direction: Vector2i in VoxelNavigation.DIRS_4:
 		for dy: int in [1, 0, 2, -1]:
 			var stand := water + Vector3i(direction.x, dy, direction.y)
+			if stand == npc.get_cell():
+				continue
 			if not npc.world.is_walkable(stand):
 				continue
 			var stand_eye := VoxelNavigation.center_of(stand) + Vector3.UP * 1.35
@@ -1619,7 +1721,8 @@ func _water_refill_stand(npc: Villager, water: Vector3i) -> Vector3i:
 static func _refill_search_contains(eye: Vector3, water: Vector3i) -> bool:
 	var source := Vector3i(roundi(eye.x), roundi(eye.y), roundi(eye.z))
 	return absi(water.x - source.x) <= 3 and absi(water.z - source.z) <= 3 \
-		and water.y >= maxi(0, source.y - 2) and water.y <= mini(WorldConfig.WORLD_HEIGHT - 1, source.y + 2)
+		and water.y >= maxi(0, source.y - HarvestAction.WATER_VERTICAL_SCAN) \
+		and water.y <= mini(WorldConfig.WORLD_HEIGHT - 1, source.y + HarvestAction.WATER_VERTICAL_SCAN)
 
 ## Only committed units, budgets and intentions cross a save boundary. A load
 ## must find the target and perform any unfinished swing again.
@@ -1647,8 +1750,11 @@ static func validate_checkpoint(raw: Variant) -> String:
 		if not Items.whole(job.get("collected"), 0, count_limit) or not Items.whole(job.get("retries"), 0, MAX_RETRIES):
 			return "Invalid task progress."
 		var budget: Variant = job.get("remaining")
-		if not (budget is float or budget is int) or not is_finite(float(budget)) or budget <= 0 or budget > TIMEOUT:
+		if not (budget is float or budget is int) or not is_finite(float(budget)) or budget <= 0 or budget > MAX_ROUTE_TIMEOUT:
 			return "Invalid task timeout."
+		var route_timeout_applied: Variant = job.get("route_timeout_applied", false)
+		if not route_timeout_applied is bool:
+			return "Invalid route timeout marker."
 		if not job.get("maintenance") is bool or (job.maintenance and not SurvivalState.NEED_ACTIONS.values().has(job.request.action)):
 			return "Invalid need interruption."
 		if key == "suspended" and (job.get("status") != "suspended" or job.maintenance):

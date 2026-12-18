@@ -11,6 +11,7 @@ extends Node3D
 signal npc_spawned(npc_id: String)
 signal npc_removed(npc_id: String)
 signal npc_state_changed(npc_id: String, state: int)
+signal villager_died(villager: Villager, details: Dictionary)
 
 const VILLAGER_SCENE := preload("res://scenes/villager.tscn")
 const NPC_BODY_SIZE := Villager.BODY_SIZE
@@ -53,7 +54,7 @@ func setup(p_world: VoxelWorld, p_player: Player = null) -> void:
 
 func _on_block_changed(world_pos: Vector3i, _block_id: int) -> void:
 	for villager: Villager in npcs:
-		if is_instance_valid(villager):
+		if is_instance_valid(villager) and not villager.is_dead:
 			villager.notify_block_changed(world_pos)
 
 # ---------------------------------------------------------------------------
@@ -176,7 +177,7 @@ func _find_spawn_spot(near_position: Vector3) -> Vector3:
 
 func _is_clear_of_npcs(spot: Vector3) -> bool:
 	for villager: Villager in npcs:
-		if not is_instance_valid(villager):
+		if not is_instance_valid(villager) or villager.is_dead:
 			continue
 		if Vector2(villager.position.x - spot.x, villager.position.z - spot.z).length() < MIN_NPC_SEPARATION:
 			return false
@@ -210,7 +211,7 @@ func find_nearest(position: Vector3, max_distance: float) -> Villager:
 	var best: Villager = null
 	var best_distance := max_distance
 	for villager: Villager in npcs:
-		if not is_instance_valid(villager):
+		if not is_instance_valid(villager) or villager.is_dead:
 			continue
 		var distance := villager.get_world_position().distance_to(position)
 		if distance <= best_distance:
@@ -219,7 +220,93 @@ func find_nearest(position: Vector3, max_distance: float) -> Villager:
 	return best
 
 func get_count() -> int:
-	return npcs.size()
+	var count := 0
+	for villager: Villager in npcs:
+		if is_instance_valid(villager) and not villager.is_dead:
+			count += 1
+	return count
+
+func kill_villager(villager: Villager, cause := "dehydration") -> bool:
+	if villager == null or not is_instance_valid(villager) or villager.is_dead:
+		return false
+	villager.is_dead = true
+	villager.death_cause = cause
+	var controller_mode := "llm" if llm != null and llm.is_llm_controlled(villager.npc_id) else "deterministic"
+	villager.death_controller_mode = controller_mode
+	villager.death_started_minutes = world.clock.total_minutes
+	villager.death_expires_minutes = villager.death_started_minutes + 360.0
+	villager.velocity = Vector3.ZERO
+	villager.stop_moving()
+	villager.tasks.cancel_all(villager)
+	villager.tasks._reset_execution()
+	villager.tasks.rest.reset(villager)
+	if villager.model != null:
+		villager.model.set_dead()
+	if llm != null:
+		llm.forget_actor(villager.npc_id)
+	social.forget_actor(villager.npc_id)
+	villager.controller = null
+	if world != null:
+		world.settlements.unassign(villager.npc_id)
+		_drop_inventory(villager)
+	var position := villager.get_world_position()
+	var details := {
+		"cause": cause,
+		"controller_mode": controller_mode,
+		"position": [position.x, position.y, position.z],
+		"sim_day": floori(world.clock.total_minutes / SimulationClock.DAY_MINUTES) + 1,
+		"sim_minute": posmod(floori(world.clock.total_minutes), SimulationClock.DAY_MINUTES),
+		"sim_minute_exact": world.clock.total_minutes,
+	}
+	villager_died.emit(villager, details)
+	return true
+
+func advance_dead_bodies() -> void:
+	if world == null:
+		return
+	var expired: Array[String] = []
+	for villager: Villager in npcs:
+		if is_instance_valid(villager) and villager.is_dead and world.clock.total_minutes >= villager.death_expires_minutes:
+			expired.append(villager.npc_id)
+	for npc_id: String in expired:
+		remove_npc(npc_id)
+
+func _drop_inventory(villager: Villager) -> void:
+	if world == null:
+		return
+	var entries := villager.survival.inventory.stacks()
+	var origin := VoxelNavigation.cell_of(villager.get_world_position()) + Vector3i.UP
+	for stack: Dictionary in entries:
+		var item := String(stack.get("item", ""))
+		var count := int(stack.get("count", 0))
+		if item == "" or count <= 0:
+			continue
+		var placed := false
+		for y_offset in range(0, 3):
+			for x_offset in range(-2, 3):
+				for z_offset in range(-2, 3):
+					var candidate := origin + Vector3i(x_offset, y_offset, z_offset)
+					if not world.is_inside(candidate) or (world.get_block(candidate) != Blocks.AIR and not Blocks.is_water(world.get_block(candidate))):
+						continue
+					var landing := world.drop_landing(candidate, item)
+					if world.drops.has(landing):
+						continue
+					if item in ["lit_torch", "used_torch", "spent_torch"] and stack.has("burn_remaining"):
+						placed = world.spawn_torch_drop(landing, item, float(stack.burn_remaining))
+					else:
+						world.spawn_drop(landing, item, count)
+						placed = true
+					break
+				if placed:
+					break
+			if placed:
+				break
+		if not placed:
+			push_warning("Could not place death loot for %s (%s × %d)." % [villager.npc_id, item, count])
+	var empty: Array[Dictionary] = []
+	for _index in range(villager.survival.inventory.capacity):
+		empty.append({})
+	villager.survival.inventory.restore_snapshot(empty)
 
 func remove_npc(npc_id: String) -> bool:
 	npc_id = NpcDefinition.canonical_id(npc_id)
@@ -275,13 +362,20 @@ func _on_villager_path_failed(npc_id: String, _reason: String) -> void:
 func speech_actor(actor_id: String) -> Node3D:
 	if actor_id == SocialPipeline.PLAYER_ID:
 		return player if is_instance_valid(player) else null
-	return get_by_id(actor_id)
+	var villager := get_by_id(actor_id)
+	return villager if villager != null and not villager.is_dead else null
 
 ## Validated public speech API. Returns {ok, error, event, heard_by}. Speech is
 ## data only and never changes the speaker's task or movement.
 func speak(actor_id: String, text: Variant, target_id := "") -> Dictionary:
 	actor_id = NpcDefinition.canonical_id(actor_id)
 	target_id = NpcDefinition.canonical_id(target_id)
+	var speaker := get_by_id(actor_id)
+	if speaker != null and speaker.is_dead:
+		return {"ok": false, "error": "A dead villager cannot speak."}
+	var target := get_by_id(target_id)
+	if target != null and target.is_dead:
+		return {"ok": false, "error": "That villager is dead."}
 	return social.speak(actor_id, text, target_id)
 
 ## The only path through which a planner may respond, suspend or resume.
@@ -292,11 +386,15 @@ func get_social_context(actor_id: String) -> Dictionary:
 	return social.get_context(actor_id)
 
 func _on_villager_task_started(task: Dictionary, villager: Villager) -> void:
+	if villager == null or villager.is_dead:
+		return
 	social.publish_task_started(villager, task)
 	if llm != null:
 		llm.on_task_started(villager, task)
 
 func _on_villager_task_finished(result: Dictionary, villager: Villager) -> void:
+	if villager == null or villager.is_dead:
+		return
 	social.publish_task_finished(villager, result)
 	if llm != null:
 		llm.on_task_finished(villager, result)
@@ -306,6 +404,8 @@ func set_controller_mode(npc_id: String, mode: String) -> Dictionary:
 	var villager := get_by_id(npc_id)
 	if villager == null:
 		return {"ok": false, "error": "Unknown villager ID. Use npcs to list IDs."}
+	if villager.is_dead:
+		return {"ok": false, "error": "Dead villagers cannot be assigned a controller."}
 	if llm == null:
 		return {"ok": false, "error": "The LLM service is unavailable."}
 	return llm.set_controller_mode(villager, mode)
@@ -315,7 +415,7 @@ func apply_ai_settings(settings: GameSettings) -> void:
 		llm.apply_settings(settings)
 
 func _on_villager_sleeping_changed(sleeping: bool, villager: Villager) -> void:
-	if villager == null or not is_instance_valid(villager):
+	if villager == null or not is_instance_valid(villager) or villager.is_dead:
 		return
 	var activity := "sleeping" if sleeping else "awake"
 	var message := "%s went to sleep." % villager.display_name if sleeping else "%s woke up." % villager.display_name
@@ -374,11 +474,33 @@ func apply_save_array(entries: Array, default_if_empty := true) -> String:
 				villager.tasks.restore(entry.tasks)
 			if entry.has("resource_memory"):
 				villager.memory.restore(entry.resource_memory)
+			if bool(entry.get("is_dead", false)):
+				_restore_dead_state(villager, entry)
 			spawned += 1
 
+	advance_dead_bodies()
 	if spawned == 0:
 		spawn_default_villagers()
 	return ""
+
+func _restore_dead_state(villager: Villager, entry: Dictionary) -> void:
+	villager.is_dead = true
+	villager.death_cause = String(entry.get("death_cause", "dehydration"))
+	villager.death_controller_mode = String(entry.get("death_controller_mode", "deterministic"))
+	villager.death_started_minutes = float(entry.get("death_started_minutes", world.clock.total_minutes))
+	villager.death_expires_minutes = float(entry.get("death_expires_minutes", villager.death_started_minutes + 360.0))
+	villager.stop_moving()
+	villager.tasks.current = {}
+	villager.tasks.suspended = {}
+	villager.tasks._reset_execution()
+	villager.tasks.rest.reset(villager)
+	if villager.model != null:
+		villager.model.set_dead()
+	if llm != null:
+		llm.forget_actor(villager.npc_id)
+	villager.controller = null
+	world.settlements.unassign(villager.npc_id)
+	social.forget_actor(villager.npc_id)
 
 func _entry_position(entry: Dictionary) -> Vector3:
 	if world == null:
@@ -418,7 +540,7 @@ func list_report() -> String:
 			continue
 		var position := villager.position
 		lines.append("  %-12s %-6s state=%-11s pos=(%.1f, %.1f, %.1f)" % [
-			villager.npc_id, villager.display_name, villager.get_state_name(),
+			villager.npc_id, villager.display_name, "dead" if villager.is_dead else villager.get_state_name(),
 			position.x, position.y, position.z,
 		])
 	return "\n".join(lines)

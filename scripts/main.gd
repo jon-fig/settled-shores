@@ -1,6 +1,8 @@
 extends Node3D
 ## Entry point. Owns the menu, the current world, the player and save handling.
 
+signal player_death_screen_requested(cause: String)
+
 const WORLD_SCENE := preload("res://scenes/world.tscn")
 const PLAYER_SCENE := preload("res://scenes/player.tscn")
 ## Save location; tests point this at a temporary file.
@@ -36,6 +38,10 @@ var settings: GameSettings = null
 var audio: AudioDirector = null
 ## Created only when --activity-log is supplied at process launch.
 var activity_logger: ActivityEventLogger = null
+## --npc-state-log opt-in compact per-villager snapshots.
+var npc_state_logger: NpcStateLogger = null
+var _player_warning_active := {"satiety": false, "hydration": false}
+var _death_overlay: Control = null
 
 var _console_was_captured := false
 var _settings_error := ""
@@ -86,6 +92,7 @@ func _ready() -> void:
 	ui_layer.add_child(hud)
 	hud.set_debug_visible(settings.debug_overlay_visible)
 	_start_activity_logger()
+	_start_npc_state_logger()
 
 	dialogue = DialogueUi.new()
 	dialogue.name = "Dialogue"
@@ -207,9 +214,33 @@ func _activity_log_path_from_command_line() -> String:
 			return String(arguments[index + 1]).strip_edges()
 	return ""
 
+func _start_npc_state_logger() -> void:
+	var output_path := _npc_state_log_path_from_command_line()
+	if output_path == "":
+		return
+	var logger := NpcStateLogger.new()
+	var error := logger.start(output_path)
+	if error != "":
+		push_warning("NPC state log not started: %s" % error)
+		return
+	npc_state_logger = logger
+
+func _npc_state_log_path_from_command_line() -> String:
+	var arguments: Array = OS.get_cmdline_args()
+	arguments.append_array(OS.get_cmdline_user_args())
+	for index in range(arguments.size()):
+		var argument := String(arguments[index])
+		if argument.begins_with("--npc-state-log="):
+			return argument.trim_prefix("--npc-state-log=").strip_edges()
+		if argument == "--npc-state-log" and index + 1 < arguments.size():
+			return String(arguments[index + 1]).strip_edges()
+	return ""
+
 func _exit_tree() -> void:
 	if activity_logger != null:
 		activity_logger.close()
+	if npc_state_logger != null:
+		npc_state_logger.close()
 
 func _activity_feed_notification(text: String, kind: String, source: String) -> void:
 	if activity_logger == null:
@@ -399,6 +430,7 @@ func _create_session() -> bool:
 	player = PLAYER_SCENE.instantiate()
 	add_child(player)
 	player.setup(world, hud)
+	player.died.connect(_on_player_died)
 	var fire_lighting := FireLighting.new()
 	fire_lighting.name = "FireLighting"
 	world.add_child(fire_lighting)
@@ -416,8 +448,12 @@ func _create_session() -> bool:
 	npc_manager.name = "NpcManager"
 	world.add_child(npc_manager)
 	npc_manager.setup(world, player)
+	npc_manager.villager_died.connect(_on_villager_died)
 	if activity_logger != null:
 		activity_logger.set_clock(world.clock)
+	if _death_overlay != null and is_instance_valid(_death_overlay):
+		_death_overlay.queue_free()
+		_death_overlay = null
 	npc_manager.apply_ai_settings(settings)
 	audio.bind_npcs(npc_manager)
 	npc_spectator = NpcSpectator.new()
@@ -544,6 +580,8 @@ func _on_mouse_capture_changed(captured: bool) -> void:
 	hud.set_paused(not captured)
 
 func _input(event: InputEvent) -> void:
+	if _death_overlay != null and is_instance_valid(_death_overlay):
+		return
 	if pause_menu != null and pause_menu.visible:
 		return
 	# Chat owns Escape and Enter while its input line has focus. The frame
@@ -1057,9 +1095,11 @@ func _physics_process(delta: float) -> void:
 	# Gradual nutrition drips in real time for every actor. The accelerated
 	# observation mode scales it with the simulation so pacing stays consistent.
 	var frame_seconds := delta * float(maxi(1, world.sim_speed))
-	player.survival.tick_restoration(frame_seconds)
+	if not player.is_dead:
+		player.survival.tick_restoration(frame_seconds)
 	for npc: Villager in npc_manager.npcs:
-		npc.survival.tick_restoration(frame_seconds)
+		if not npc.is_dead:
+			npc.survival.tick_restoration(frame_seconds)
 	# Placed stations keep working while the interface is closed, while the
 	# player walks away and while their chunk has no visual node at all.
 	world.stations.advance(frame_seconds)
@@ -1076,26 +1116,127 @@ func _physics_process(delta: float) -> void:
 		world.farm.advance(minutes)
 		if not observing:
 			player.advance_needs(minutes)
+			_check_player_need_warnings()
+		if world.simulation_paused:
+			break
 		else:
 			world.step_water(delta)
 			for boat: Boat in world.boats:
 				if boat.occupied_by == null:
 					boat.track_surface(delta)
 		for npc: Villager in npc_manager.npcs:
+			if npc.is_dead:
+				continue
 			npc.advance_needs(minutes)
-			npc_manager.social.observe_needs(npc)
+			if npc.survival.is_dead():
+				npc_manager.kill_villager(npc, "dehydration")
+			else:
+				npc_manager.social.observe_needs(npc)
 			if observing:
 				npc.simulate_step(delta)
+		npc_manager.advance_dead_bodies()
 		steps += 1
 		# Finish an entire fixed step. Never accumulate a catch-up debt.
 		if observing and Time.get_ticks_usec() - started >= OBSERVATION_BUDGET_US:
 			break
 	world.last_sim_steps = steps
+	if npc_state_logger != null:
+		npc_state_logger.tick(npc_manager)
 	world.update_daylight()
 	if world.profiler.enabled:
 		world.profiler.record("simulation", Time.get_ticks_usec() - started)
 		world.profiler.set_gauge("sim_steps", steps)
 		world.profiler.set_gauge("sim_requested", world.sim_speed)
+
+func _check_player_need_warnings() -> void:
+	if player == null or player.is_dead or player.hud == null:
+		return
+	var satiety := float(player.survival.needs.satiety)
+	var hydration := float(player.survival.needs.hydration)
+	var warnings := {
+		"satiety": "You're extremely hungry! Eat soon or dehydration will accelerate.",
+		"hydration": "You're extremely dehydrated! Drink water soon or you will die.",
+	}
+	for key: String in ["satiety", "hydration"]:
+		var value := satiety if key == "satiety" else hydration
+		if value > 25.0:
+			_player_warning_active[key] = false
+		elif value <= 20.0 and not bool(_player_warning_active[key]):
+			_player_warning_active[key] = true
+			hud.show_notification(String(warnings[key]), 6.0, "warning")
+
+func _on_villager_died(villager: Villager, details: Dictionary) -> void:
+	var message := "%s died from %s." % [villager.display_name, String(details.get("cause", "dehydration"))]
+	if npc_exchange != null and npc_exchange.is_open and npc_exchange.villager == villager:
+		npc_exchange.close()
+	if _talking_to == villager and dialogue != null and dialogue.is_open:
+		dialogue.close()
+	hud.show_notification(message, 8.0, "warning")
+	_log_activity("death", villager.npc_id, villager.display_name,
+		String(details.get("controller_mode", "deterministic")),
+		message, details)
+
+func _on_player_died(cause: String) -> void:
+	player_death_screen_requested.emit(cause)
+	if world == null or player == null:
+		return
+	world.simulation_paused = true
+	hud.set_paused(false)
+	hud.show_notification("You died from %s." % cause, 8.0, "warning")
+	_log_activity("death", "player", "Player", "deterministic", "Player died from %s." % cause, {
+		"cause": cause, "position": [player.global_position.x, player.global_position.y, player.global_position.z],
+	})
+	_show_player_death_screen(cause)
+
+func _show_player_death_screen(cause: String) -> void:
+	if _death_overlay != null and is_instance_valid(_death_overlay):
+		return
+	var overlay := Control.new()
+	overlay.name = "DeathScreen"
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	var shade := ColorRect.new()
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.color = Color(0.015, 0.025, 0.035, 0.82)
+	overlay.add_child(shade)
+	var panel := PanelContainer.new()
+	panel.anchor_left = 0.5
+	panel.anchor_top = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_bottom = 0.5
+	panel.offset_left = -220
+	panel.offset_top = -130
+	panel.offset_right = 220
+	panel.offset_bottom = 130
+	overlay.add_child(panel)
+	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation", 18)
+	panel.add_child(layout)
+	var title := Label.new()
+	title.text = "You Died"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 34)
+	layout.add_child(title)
+	var cause_label := Label.new()
+	cause_label.text = "Cause: %s" % cause.capitalize()
+	cause_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	layout.add_child(cause_label)
+	var button := Button.new()
+	button.text = "Continue"
+	button.pressed.connect(_return_to_main_menu_after_death)
+	layout.add_child(button)
+	ui_layer.add_child(overlay)
+	_death_overlay = overlay
+	player.set_mouse_captured(false)
+
+func _return_to_main_menu_after_death() -> void:
+	if _death_overlay != null and is_instance_valid(_death_overlay):
+		_death_overlay.queue_free()
+		_death_overlay = null
+	_teardown_session()
+	menu.set_continue_available(SaveManager.has_save_file(save_path))
+	menu.show()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 const OBSERVATION_BUDGET_US := 7000
 const SIM_SPEEDS := [1, 2, 4, 8, 16]
@@ -1657,7 +1798,7 @@ func _on_dialogue_closed() -> void:
 ## Opens the exchange from the dialogue's trade button. The conversation closes
 ## first so only one panel owns input at a time.
 func _on_trade_requested() -> void:
-	if not dialogue.is_open or not is_instance_valid(_talking_to) or player == null:
+	if not dialogue.is_open or not is_instance_valid(_talking_to) or _talking_to.is_dead or player == null:
 		return
 	var npc := _talking_to
 	if npc.get_world_position().distance_to(player.global_position) > INTERACT_RANGE:
@@ -1667,7 +1808,7 @@ func _on_trade_requested() -> void:
 	_open_npc_exchange(npc)
 
 func _open_npc_exchange(npc: Villager) -> void:
-	if npc_exchange == null or player == null or npc == null:
+	if npc_exchange == null or player == null or npc == null or npc.is_dead:
 		return
 	player.building_tool.cancel_harvest()
 	player.building_tool.hide_target()

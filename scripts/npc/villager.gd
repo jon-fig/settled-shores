@@ -72,6 +72,11 @@ var _last_move_priority := NavigationPolicy.PRIORITY_WORK
 ## Private perception buffer. Events are copied in only when this actor can
 ## actually hear or observe them; despawning discards the buffer.
 var inbox := PerceptionInbox.new()
+var is_dead := false
+var death_cause := ""
+var death_controller_mode := "deterministic"
+var death_started_minutes := -1.0
+var death_expires_minutes := -1.0
 
 var state := STATE_IDLE
 ## True while the body is swimming in deep water; drives buoyancy and swim pacing.
@@ -160,7 +165,7 @@ func set_controller(value: NpcController) -> void:
 # ---------------------------------------------------------------------------
 
 func request_task(request: Variant) -> Dictionary:
-	if world == null or is_queued_for_deletion():
+	if is_dead or world == null or is_queued_for_deletion():
 		return {"status": "failed", "reason": "Villager is unavailable."}
 	return tasks.submit(self, request)
 
@@ -251,6 +256,8 @@ func is_walking() -> bool:
 	return _navigation_request != null or (state == STATE_WANDERING and not path.is_empty())
 
 func advance_needs(minutes: float) -> void:
+	if is_dead:
+		return
 	var recovery := tasks.rest.recovery_rate(self)
 	survival.advance(minutes, tasks.energy_surcharge(self), recovery)
 	if recovery == SurvivalState.BED_GAIN_PER_HOUR:
@@ -381,9 +388,17 @@ func _label_text() -> String:
 func _physics_process(delta: float) -> void:
 	if world == null or world.simulation_paused or world.sim_speed > 1 or is_queued_for_deletion():
 		return
+	if is_dead:
+		velocity.x = 0.0
+		velocity.z = 0.0
+		velocity.y -= GRAVITY * delta
+		move_and_slide()
+		return
 	simulate_step(delta)
 
 func simulate_step(delta: float) -> void:
+	if is_dead:
+		return
 	_poll_navigation()
 	_home_retry_cooldown = maxf(0.0, _home_retry_cooldown - delta)
 	var tick_started := Time.get_ticks_usec() if world.profiler.enabled else 0
@@ -679,6 +694,11 @@ func _set_state(value: int) -> void:
 func _process(delta: float) -> void:
 	if world == null or world.simulation_paused:
 		return
+	if is_dead:
+		if model != null:
+			var prone := Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0.0, -0.42, 0.0))
+			model.blend_sleep_pose(delta * float(maxi(1, world.last_sim_steps)), prone, true)
+		return
 	if model != null:
 		var travelled := get_real_velocity()
 		var horizontal_speed := Vector2(travelled.x, travelled.z).length()
@@ -825,6 +845,11 @@ func to_save_entry() -> Dictionary:
 		"position": [get_world_position().x, get_world_position().y, get_world_position().z],
 		"state": get_state_name(),
 		"resource_memory": memory.save_data(),
+		"is_dead": is_dead,
+		"death_cause": death_cause,
+		"death_controller_mode": death_controller_mode,
+		"death_started_minutes": death_started_minutes,
+		"death_expires_minutes": death_expires_minutes,
 	}
 
 func _exit_tree() -> void:

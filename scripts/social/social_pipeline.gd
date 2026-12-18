@@ -107,7 +107,7 @@ func _speak(actor_id: String, text: Variant, target_id: String, dialogue_turn: b
 	var event: Dictionary = result.event
 	var heard_by: Array[String] = []
 	for listener: Villager in manager.npcs:
-		if not is_instance_valid(listener) or listener.npc_id == actor_id:
+		if not is_instance_valid(listener) or listener.is_dead or listener.npc_id == actor_id:
 			continue
 		if position.distance_squared_to(listener.get_world_position()) > hearing_radius * hearing_radius:
 			continue
@@ -126,7 +126,7 @@ func request_action(actor_id: String, action: String, event_id := "") -> Diction
 	if manager == null:
 		return _failure("The social pipeline is not attached.")
 	var actor: Villager = manager.get_by_id(actor_id)
-	if actor == null:
+	if actor == null or actor.is_dead:
 		return _failure("Unknown actor.")
 	match action:
 		"continue":
@@ -142,7 +142,7 @@ func request_action(actor_id: String, action: String, event_id := "") -> Diction
 
 func classify_for(actor_id: String, event_id: String) -> String:
 	var actor: Villager = manager.get_by_id(actor_id) if manager != null else null
-	if actor == null:
+	if actor == null or actor.is_dead:
 		return AttentionPolicy.INFORMATIONAL
 	for entry: Dictionary in actor.inbox.pending(now_seconds()):
 		if String(entry.id) == event_id:
@@ -154,7 +154,7 @@ func get_context(actor_id: String) -> Dictionary:
 	if manager == null:
 		return {}
 	var actor: Villager = manager.get_by_id(actor_id)
-	if actor == null:
+	if actor == null or actor.is_dead:
 		return {}
 	return actor.get_social_context(now_seconds())
 
@@ -162,10 +162,10 @@ func get_inbox(actor_id: String) -> PerceptionInbox:
 	if manager == null:
 		return null
 	var actor: Villager = manager.get_by_id(actor_id)
-	return actor.inbox if actor != null else null
+	return actor.inbox if actor != null and not actor.is_dead else null
 
 func publish_task_started(villager: Villager, task: Dictionary) -> void:
-	if events == null or villager == null:
+	if events == null or villager == null or villager.is_dead:
 		return
 	var request: Dictionary = task.get("request", {})
 	events.publish(
@@ -190,7 +190,7 @@ func publish_task_started(villager: Villager, task: Dictionary) -> void:
 	)
 
 func publish_task_finished(villager: Villager, result: Dictionary) -> void:
-	if events == null or villager == null:
+	if events == null or villager == null or villager.is_dead:
 		return
 	var status := String(result.get("status", ""))
 	var event_type := WorldEvent.TYPE_TASK_COMPLETED if status == "completed" else WorldEvent.TYPE_TASK_FAILED

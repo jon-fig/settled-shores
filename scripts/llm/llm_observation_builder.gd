@@ -37,6 +37,13 @@ func build() -> Dictionary:
 	var world := npc.world
 	var now_seconds := manager.social.now_seconds()
 	var current := _task_summary()
+	var satiety := float(npc.survival.needs.satiety)
+	var hydration := float(npc.survival.needs.hydration)
+	var survival_warnings: Array[String] = []
+	if satiety <= 20.0:
+		survival_warnings.append("EXTREME HUNGER: eat now; at zero satiety hydration drains 1.5x faster.")
+	if hydration <= 20.0:
+		survival_warnings.append("EXTREME DEHYDRATION: drink water now; hydration at zero is fatal.")
 	var observation := {
 		"time": world.clock.label(),
 		"day_phase": DailyRoutine.phase(world.clock, npc.npc_id),
@@ -46,6 +53,8 @@ func build() -> Dictionary:
 			"hydration": roundi(float(npc.survival.needs.hydration)),
 			"energy": roundi(float(npc.survival.needs.energy)),
 		},
+		"survival_warning": " ".join(survival_warnings),
+		"survival_warnings": survival_warnings,
 		"pending_nutrition": {
 			"satiety": roundi(npc.survival.pending_gain("satiety")),
 			"hydration": roundi(npc.survival.pending_gain("hydration")),

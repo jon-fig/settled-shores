@@ -1278,27 +1278,33 @@ static func _scatter_v8_vegetation(
 			if y + 1 >= WorldConfig.WORLD_HEIGHT:
 				continue
 			var ground := _get_block(chunks, x, top, z)
-			if ground not in [Blocks.GRASS, Blocks.MUD]:
+			var definition: Dictionary = Climate.DEFINITIONS[biomes[z * width + x]]
+			var habitat := String(definition.id)
+			var round5_desert_sand := round5 and habitat == "desert" and ground == Blocks.SAND
+			if ground not in [Blocks.GRASS, Blocks.MUD] and not round5_desert_sand:
 				continue
 			if _get_block(chunks, x, y, z) != Blocks.AIR:
 				continue
 			var slope := 0
 			for dir: Vector2i in DIRS_4:
 				slope = maxi(slope, absi(top - heights[(z + dir.y) * width + x + dir.x]))
-			var definition: Dictionary = Climate.DEFINITIONS[biomes[z * width + x]]
 			var factor := 0.8
 			match String(definition.id):
 				"temperate_forest": factor = 1.0
 				"wetlands": factor = 1.25
-				"desert": factor = 0.15 if round5 else 0.08
+				"desert": factor = 0.60 if round5 else 0.08
 				"snowy_highlands": factor = 0.28
 			var patch := clampf(0.5 + patch_noise.get_noise_2d(x, z) * 0.5, 0.0, 1.0)
 			# A separate low-frequency field leaves whole meadows empty instead
 			# of dusting every grass column with an object.
-			if meadow_noise.get_noise_2d(x, z) > 0.22:
+			if meadow_noise.get_noise_2d(x, z) > (0.30 if round5 else 0.22):
 				continue
 			var density := vegetation * (0.10 + patch * 0.55) * factor * 0.26
 			var roll := _hash01(x + 3, z + 9, world_seed + 181)
+			var berry_cutoff := density * (0.65 if round5 else 0.055)
+			var shrub_cutoff := density * (0.72 if round5 else 0.11)
+			var crop_cutoff := density * (0.88 if round5 else 0.18)
+			var flower_cutoff := density * (0.90 if round5 else 0.38)
 			if not round4:
 				# Version 9 keeps the original Round 3 plant vocabulary at the
 				# same deterministic positions and rolls. New IDs never appear in
@@ -1315,12 +1321,11 @@ static func _scatter_v8_vegetation(
 						_set_block(chunks, x, y, z, Blocks.FLOWER_BLUE)
 				elif roll < density:
 					_set_block(chunks, x, y, z, Blocks.TALL_GRASS)
-			elif roll < density * (0.09 if round5 else 0.055) and patch > (0.58 if round5 else 0.62) and (definition.id == "temperate_forest" or (round5 and definition.id == "plains")):
+			elif roll < berry_cutoff and patch > (0.48 if round5 else 0.62) and (definition.id in ["temperate_forest", "plains"] or (round5 and definition.id in ["snowy_highlands", "desert"])):
 				_set_block(chunks, x, y, z, Blocks.BERRY_BUSH)
-			elif roll < density * (0.15 if round5 else 0.11) and patch > (0.50 if round5 else 0.55):
+			elif roll < shrub_cutoff and patch > (0.50 if round5 else 0.55):
 				_set_block(chunks, x, y, z, Blocks.DECOR_SHRUB)
-			elif roll < density * 0.18 and crop_noise.get_noise_2d(x, z) > 0.18:
-				var habitat := String(definition.id)
+			elif roll < crop_cutoff and crop_noise.get_noise_2d(x, z) > (0.12 if round5 else 0.18):
 				var crop_pick := _hash01(x + 37, z + 43, world_seed + 197)
 				if habitat == "plains" and crop_pick < 0.48:
 					_set_block(chunks, x, y, z, Blocks.WILD_CARROT)
@@ -1328,7 +1333,7 @@ static func _scatter_v8_vegetation(
 					_set_block(chunks, x, y, z, Blocks.WILD_POTATO)
 				elif habitat != "snowy_highlands":
 					_set_block(chunks, x, y, z, Blocks.WILD_TOMATO)
-			elif roll < density * 0.38:
+			elif roll < flower_cutoff:
 				var flower_patch := flower_noise.get_noise_2d(x, z)
 				if flower_patch > 0.05:
 					var pick := _hash01(x + 5, z + 11, world_seed + 191)

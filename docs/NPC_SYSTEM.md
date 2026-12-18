@@ -17,7 +17,7 @@ Villagers have deterministic controllers and local execution. A controller choos
 | `move` | `destination` is a three-integer standing cell |
 | `eat`, `drink`, `rest` | No arguments |
 
-Only one task runs at a time and at most one ordinary job is suspended for a critical need. Requests return a pending acknowledgement or a failure reason. Terminal results include the action, status and, for gathering, committed quantity. A task has 90 seconds of active time and two target retries. Cancellation returns the units already collected. Resuming a job revalidates route, resource, equipment and inventory. Saved checkpoints retain committed progress and time budget; transient search and animation state restart after load.
+Only one task runs at a time and at most one ordinary job is suspended for a critical need. Requests return a pending acknowledgement or a failure reason. Terminal results include the action, status and, for gathering, committed quantity. A task starts with 90 seconds of active time; validated long approach routes receive a bounded path-length allowance, up to 360 seconds, and retain two target retries. Cancellation returns the units already collected. Resuming a job revalidates route, resource, equipment and inventory. Saved checkpoints retain committed progress and time budget; transient search and animation state restart after load.
 
 ## Developer control
 

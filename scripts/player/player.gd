@@ -5,6 +5,7 @@ extends CharacterBody3D
 
 signal mouse_capture_changed(captured: bool)
 signal survival_mode_changed(enabled: bool)
+signal died(cause: String)
 
 const WALK_SPEED := 5.2
 const SPRINT_SPEED := 8.6
@@ -39,6 +40,8 @@ var crouched := false
 var mouse_captured := false
 var survival := SurvivalState.new(Inventory.PLAYER_CAPACITY)
 var survival_mode := true
+var needs_frozen := false
+var is_dead := false
 ## Developer-only free terrain editing. This is deliberately separate from
 ## survival_mode so normal survival state and inventory remain intact.
 var terrain_placement_mode := false
@@ -435,12 +438,14 @@ func _drive_boat(delta: float) -> void:
 
 ## Called once with the minutes actually advanced by the session clock.
 func advance_needs(minutes: float) -> void:
+	if is_dead or needs_frozen:
+		return
 	var recovery := 0.0
 	if is_sleeping() and world.beds.owner(sleeping_bed) == self and is_on_floor():
 		recovery = SurvivalState.BED_GAIN_PER_HOUR
 	elif resting_on_ground and is_on_floor() and Input.get_vector("move_left", "move_right", "move_forward", "move_back") == Vector2.ZERO and not Input.is_action_pressed("jump"):
 		recovery = SurvivalState.GROUND_GAIN_PER_HOUR
-	if not survival_mode and recovery == 0.0:
+	if not survival_mode:
 		return
 	var activity := 0.0
 	if building_tool.work.active:
@@ -448,6 +453,11 @@ func advance_needs(minutes: float) -> void:
 	elif Vector2(velocity.x, velocity.z).length_squared() > 0.01:
 		activity = SurvivalState.MOVING_ENERGY_PER_HOUR
 	survival.advance(minutes, activity, recovery, survival_mode)
+	if survival.is_dead():
+		is_dead = true
+		set_controls_enabled(false)
+		set_mouse_captured(false)
+		died.emit("dehydration")
 	if recovery > 0.0 and survival.needs.energy >= 100.0:
 		if is_sleeping():
 			wake()

@@ -8,6 +8,9 @@ extends TimedAction
 
 const REACH := 4.5
 const WORKBENCH_REACH := 3.4
+## Vertical pre-scan allowance for water sources. Actual refill remains gated by
+## [method can_reach], so this only avoids omitting a reachable lower source.
+const WATER_VERTICAL_SCAN := 4
 var cell: Vector3i
 var block: int
 var tool: String
@@ -88,7 +91,7 @@ func advance(world: VoxelWorld, bag: Inventory, eye: Vector3, seconds: float, dr
 static func refill(world: VoxelWorld, bag: Inventory, eye: Vector3, debit_slot := -1) -> String:
 	var source := Vector3i(roundi(eye.x), roundi(eye.y), roundi(eye.z))
 	var found := false
-	for y in range(maxi(0, source.y - 2), mini(WorldConfig.WORLD_HEIGHT, source.y + 3)):
+	for y in range(maxi(0, source.y - WATER_VERTICAL_SCAN), mini(WorldConfig.WORLD_HEIGHT, source.y + WATER_VERTICAL_SCAN + 1)):
 		for z in range(source.z - 3, source.z + 4):
 			for x in range(source.x - 3, source.x + 4):
 				var cell := Vector3i(x, y, z)

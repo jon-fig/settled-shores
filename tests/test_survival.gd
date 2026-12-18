@@ -6,6 +6,9 @@ class ControllerProbe extends NpcController:
 	func update(_npc: Node, _delta: float) -> void:
 		updates += 1
 
+class ConsoleMainProbe extends Node:
+	var player: Player
+
 func run(tf: TestFramework) -> void:
 	_character_family(tf)
 	_inventory(tf)
@@ -13,8 +16,10 @@ func run(tf: TestFramework) -> void:
 	_recipes(tf)
 	_nutrition_values(tf)
 	_time_and_needs(tf)
+	_death_and_state_logging(tf)
 	_area_need_search_suppression(tf)
 	_seeded_replant_priority(tf)
+	_wheat_seed_fallback(tf)
 	_campfire_permanent(tf)
 	_autonomous_campfire_cooking(tf)
 	_activity_event_logger(tf)
@@ -222,6 +227,180 @@ func _time_and_needs(tf: TestFramework) -> void:
 	actor.advance(600.0, 0.0, SurvivalState.BED_GAIN_PER_HOUR)
 	tf.equal(actor.needs.energy, 100.0, "recovery clamps at 100")
 
+func _death_and_state_logging(tf: TestFramework) -> void:
+	tf.begin_suite("Real death, needs freeze, NPC state log and invalid-water retry")
+	tf.equal(VillagerTasks.route_timeout_for_steps(1), VillagerTasks.TIMEOUT,
+		"short task routes retain the existing active-time deadline")
+	tf.equal(VillagerTasks.route_timeout_for_steps(100), 178.5,
+		"long validated routes receive a bounded path-length allowance")
+	tf.equal(VillagerTasks.route_timeout_for_steps(1000), VillagerTasks.MAX_ROUTE_TIMEOUT,
+		"route-derived task time remains capped")
+	var needs := SurvivalState.new()
+	needs.needs.satiety = 0.0
+	needs.needs.hydration = 10.0
+	needs.advance(60.0)
+	tf.check(is_equal_approx(needs.needs.hydration, 6.4), "empty satiety accelerates hydration drain by 1.5x")
+	tf.check(not needs.is_dead(), "zero satiety alone is not lethal")
+	needs.needs.energy = 0.0
+	tf.check(not needs.is_dead(), "zero energy remains non-lethal")
+	needs.needs.hydration = 0.0
+	tf.check(needs.is_dead(), "zero hydration is lethal regardless of energy")
+
+	var player := Player.new()
+	player.building_tool = BuildingTool.new()
+	player.survival_mode = false
+	player.survival.needs.satiety = 50.0
+	player.survival.needs.hydration = 50.0
+	player.advance_needs(60.0)
+	tf.equal(player.survival.needs, {"satiety":50.0,"hydration":50.0,"energy":100.0}, "creative mode freezes all player needs")
+	player.survival_mode = true
+	player.needs_frozen = true
+	player.advance_needs(60.0)
+	tf.equal(player.survival.needs.satiety, 50.0, "freeze_needs override pauses player reserves in survival")
+	var command_owner := ConsoleMainProbe.new()
+	command_owner.player = player
+	var console := DevConsole.new()
+	console.setup(command_owner)
+	console._register_commands()
+	tf.equal(console.execute("freeze_needs off"), "Player needs unfrozen.", "freeze_needs console command switches the override off")
+	tf.check(not player.needs_frozen, "console command updates player state")
+	console.free()
+	command_owner.free()
+
+	var player_death_signal: Array[String] = []
+	player.died.connect(func(cause: String) -> void: player_death_signal.append(cause))
+	player.survival.needs.hydration = 0.01
+	player.advance_needs(60.0)
+	tf.check(player.is_dead and player_death_signal == ["dehydration"] and not player.controls_active, "player dehydration emits the death signal and disables controls")
+	var main_script: Script = load("res://scripts/main.gd")
+	var main: Variant = main_script.new()
+	var menu_signal: Array[String] = []
+	main.player_death_screen_requested.connect(func(cause: String) -> void: menu_signal.append(cause))
+	main.call("_on_player_died", "dehydration")
+	tf.equal(menu_signal, ["dehydration"], "player death requests the death screen/menu flow instead of reloading a save")
+	main.free()
+	player.building_tool.free()
+	player.free()
+
+	var world := _small_world()
+	var manager := NpcManager.new()
+	manager.world = world
+	var npc := Villager.new()
+	npc.npc_id = "vlg_1"
+	npc.display_name = "Ada"
+	npc.world = world
+	npc.position = Vector3(6.5, 11.0, 6.5)
+	npc.survival.inventory.add("log", 3)
+	npc.tasks.current = {"request":{"action":"gather","resource":"wood"},"status":"running","retries":0,"collected":0,"remaining":60.0,"maintenance":false,"task_id":"vlg_1:1"}
+	npc.tasks.suspended = {"request":{"action":"drink"},"status":"suspended","retries":0,"collected":0,"remaining":45.0,"maintenance":false,"task_id":"vlg_1:2"}
+	var death_task_ids: Array[String] = []
+	npc.tasks.finished.connect(func(result: Dictionary) -> void:
+		if result.get("status", "") == "cancelled":
+			death_task_ids.append(String(result.get("task_id", ""))))
+	manager.npcs.append(npc)
+	npc.survival.needs.satiety = 0.0
+	npc.survival.needs.hydration = 10.0
+	var llm_observation := LlmObservationBuilder.new(manager, npc).build()
+	tf.check(String(llm_observation.get("survival_warning", "")).contains("hydration drains 1.5x faster"),
+		"LLM villager context warns that zero satiety accelerates dehydration")
+	var death_notice: Array[String] = []
+	manager.villager_died.connect(func(dead: Villager, details: Dictionary) -> void:
+		if dead == npc and details.get("cause", "") == "dehydration":
+			death_notice.append(dead.npc_id))
+	tf.check(manager.kill_villager(npc), "manager applies a villager death exactly once")
+	tf.check(death_task_ids.has("vlg_1:1") and death_task_ids.has("vlg_1:2") and death_task_ids.size() == 2,
+		"death terminalizes both the active and suspended task exactly once")
+	tf.check(npc.is_dead and npc.tasks.current.is_empty() and npc.request_task({"action":"rest"}).status == "failed", "dead villager has no task and rejects further AI work")
+	tf.equal(npc.survival.inventory.count("log"), 0, "death clears inventory after dropping it")
+	var complete_loot_found := false
+	for drop: Node in world.drops.values():
+		if drop.get_meta("item", "") == "log" and int(drop.get_meta("count", 0)) == 3:
+			complete_loot_found = true
+	tf.check(death_notice == ["vlg_1"] and complete_loot_found, "death announces and drops the complete inventory stack")
+	var dead_entry := npc.to_save_entry()
+	tf.equal(SaveManager.validate_npcs([dead_entry], true), "", "dead villager death state and body timer validate in saves")
+	var restored_corpse := Villager.new()
+	restored_corpse.npc_id = "vlg_1"
+	restored_corpse.world = world
+	manager._restore_dead_state(restored_corpse, dead_entry)
+	tf.check(restored_corpse.is_dead and restored_corpse.death_expires_minutes == npc.death_expires_minutes,
+		"restoring a saved corpse does not revive it or reset its persistence timer")
+	restored_corpse.free()
+	world.clock.total_minutes = npc.death_started_minutes + 359.0
+	manager.advance_dead_bodies()
+	tf.check(manager.npcs.has(npc), "dead body persists before six in-game hours")
+	world.clock.total_minutes = npc.death_started_minutes + 360.0
+	manager.advance_dead_bodies()
+	tf.check(manager.npcs.is_empty(), "dead body is removed after six in-game hours")
+	manager.free()
+	world.free()
+
+	var log_path := "user://test_npc_state_%d.jsonl" % OS.get_process_id()
+	var log_world := _small_world()
+	var logger := NpcStateLogger.new()
+	tf.equal(logger.start(log_path), "", "NPC state log accepts one opt-in path")
+	var logged_npc := Villager.new()
+	logged_npc.npc_id = "vlg_2"
+	logged_npc.display_name = "Milo"
+	logged_npc.world = log_world
+	logged_npc.survival.inventory.add("carrot_seeds", 2)
+	var log_clock := SimulationClock.new()
+	log_clock.total_minutes = 75.0
+	logger.record_snapshot(logged_npc, log_clock)
+	logged_npc.is_dead = true
+	logged_npc.death_cause = "dehydration"
+	logged_npc.death_controller_mode = "llm"
+	logged_npc.death_started_minutes = 75.0
+	logged_npc.death_expires_minutes = 435.0
+	logger.record_snapshot(logged_npc, log_clock, "death")
+	logger.close()
+	var log_lines := FileAccess.get_file_as_string(log_path).strip_edges().split("\n")
+	var log_record: Variant = JSON.parse_string(log_lines[0])
+	var death_record: Variant = JSON.parse_string(log_lines[1]) if log_lines.size() > 1 else null
+	tf.check(log_lines.size() == 2 and log_record is Dictionary and log_record.get("actor_name", "") == "Milo" and log_record.get("sim_day", 0) == 1 and log_record.get("sim_minute", -1) == 75, "NPC state logger writes compact interval snapshots as JSONL")
+	tf.check(log_record is Dictionary and log_record.get("inventory", {}).get("carrot_seeds", 0) == 2 and log_record.has("current_task") and log_record.has("dehydration_accelerated"), "NPC state snapshot includes task, seed inventory and needs metadata")
+	tf.check(death_record is Dictionary and death_record.get("event_type", "") == "death" and death_record.get("alive", true) == false and death_record.get("cause", "") == "dehydration" and death_record.get("controller_mode", "") == "llm", "NPC death snapshot keeps cause, dead state and original controller mode")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(log_path))
+	logged_npc.free()
+	log_world.free()
+
+	var water_world := _small_world()
+	var water_cell := Vector3i(8, 11, 8)
+	water_world.set_block(water_cell, Blocks.SPRING)
+	var water_npc := Villager.new()
+	water_npc.world = water_world
+	water_npc.position = Vector3(7.5, 11.0, 8.5)
+	var replacement_stand := water_npc.tasks._water_refill_stand(water_npc, water_cell)
+	tf.check(replacement_stand != Vector3i.ZERO and replacement_stand != water_npc.get_cell(), "invalid current water stand is excluded while selecting a replacement")
+	water_npc.remember_resource(water_cell, "water", Blocks.SPRING, replacement_stand, 0.0)
+	water_npc.tasks.current = {"request":{"action":"drink"},"status":"running","retries":0}
+	water_npc.tasks._target = water_cell
+	water_npc.tasks._memory_active = true
+	water_npc.tasks._retry(water_npc, "No reachable stand beside water.")
+	var water_memory := water_npc.resource_candidates("water", water_npc.get_cell(), 48.0)
+	var still_available := false
+	for entry: Dictionary in water_memory:
+		if ResourceMemory.cell_of(entry) == water_cell and bool(entry.get("available", false)):
+			still_available = true
+	tf.check(not still_available, "invalidated drink source is retired from memory before the next retry")
+	tf.equal(float(water_npc.tasks._timed_out_water_sources.get(water_cell, 0.0)), water_world.clock.total_minutes + VillagerTasks.WATER_APPROACH_TIMEOUT_BACKOFF_MINUTES,
+		"invalidated drink approach stores a short source-specific backoff")
+	var timeout_tasks := VillagerTasks.new()
+	timeout_tasks._start(water_npc, {"action":"drink"}, true)
+	timeout_tasks._target = water_cell
+	timeout_tasks._target_stand = replacement_stand
+	timeout_tasks._memory_active = true
+	timeout_tasks._finish(water_npc, "failed", "Task timed out.")
+	tf.check(float(timeout_tasks._timed_out_water_sources.get(water_cell, 0.0)) == water_world.clock.total_minutes + VillagerTasks.WATER_APPROACH_TIMEOUT_BACKOFF_MINUTES,
+		"timed-out water approach stores a short source-specific backoff")
+	timeout_tasks._start(water_npc, {"action":"drink"}, true)
+	tf.check(timeout_tasks._skip.has(water_cell), "the next drink task skips the recently timed-out water source")
+	water_world.clock.total_minutes += VillagerTasks.WATER_APPROACH_TIMEOUT_BACKOFF_MINUTES + 1.0
+	timeout_tasks._start(water_npc, {"action":"drink"}, true)
+	tf.check(not timeout_tasks._skip.has(water_cell), "water source becomes eligible again after the short backoff")
+	water_npc.free()
+	water_world.free()
+
 func _small_world() -> VoxelWorld:
 	var world := VoxelWorld.new()
 	world.chunks_x = 1
@@ -321,6 +500,22 @@ func _seeded_replant_priority(tf: TestFramework) -> void:
 	npc.free()
 	world.clear()
 
+func _wheat_seed_fallback(tf: TestFramework) -> void:
+	tf.begin_suite("Biome-compatible first farm seed")
+	var world := _small_world()
+	var npc := Villager.new()
+	npc.world = world
+	npc.home_cell = Vector3i(8, 11, 8)
+	npc.position = Vector3(8.5, 11.0, 8.5)
+	npc.survival.inventory.restore({"stacks": [], "equipped": ""})
+	var soil := Vector3i(8, 10, 9)
+	world.set_block(soil, Blocks.FARMLAND)
+	var job := VillagerFarming.next_job(npc, BedSites.NONE)
+	tf.equal([job.get("action", ""), job.get("resource", "")], ["gather", "wheat_seed"],
+		"an unseeded first plot requests the tall-grass seed before biome-specific rare seeds")
+	npc.free()
+	world.clear()
+
 func _autonomous_campfire_cooking(tf: TestFramework) -> void:
 	tf.begin_suite("Village controller establishes a campfire and cooks")
 	var world := _small_world()
@@ -377,6 +572,10 @@ func _autonomous_campfire_cooking(tf: TestFramework) -> void:
 
 func _harvesting(tf: TestFramework) -> void:
 	tf.begin_suite("Timed voxel harvests")
+	tf.equal(Items.harvest_yields(Blocks.BUSH, Vector3i(1, 11, 1), 3297930436).get("food", 0), 8,
+		"wild berry bushes yield eight edible berries per harvest")
+	tf.equal(Items.harvest_yields(Blocks.BERRY_BUSH, Vector3i(2, 11, 1), 3297930436).get("food", 0), 8,
+		"modern berry bushes use the same eight-berry yield")
 	var world := _small_world()
 	var bag := Inventory.new()
 	var work := HarvestAction.new()
@@ -933,8 +1132,10 @@ func _hungry_farm_maintenance(tf: TestFramework) -> void:
 	water_tasks._target_stand = npc.get_cell()
 	tf.check(water_tasks._valid_water_stand(npc, eye, water),
 		"refill execution accepts a reachable adjacent standing cell")
-	tf.check(not VillagerTasks._refill_search_contains(eye, water + Vector3i.UP * 5),
+	tf.check(not VillagerTasks._refill_search_contains(eye, water + Vector3i.UP * 6),
 		"refill stand rejects water outside the refill action's bounded source scan")
+	tf.check(VillagerTasks._refill_search_contains(eye, water + Vector3i.DOWN * 3),
+		"refill stand retains reachable water three cells below the rounded eye position")
 	water_tasks._target_stand = npc.get_cell() + Vector3i.RIGHT
 	tf.check(not water_tasks._valid_water_stand(npc, eye, water),
 		"refill execution rejects a villager outside its validated stand cell")

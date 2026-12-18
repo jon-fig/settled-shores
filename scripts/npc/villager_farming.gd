@@ -130,9 +130,13 @@ static func next_job(npc: Villager, skip: Vector3i, preferred := BedSites.NONE) 
 			return {"action": "harvest", "soil": at}
 		if plot.crop == "" and FarmActions.clear_above(world, plot.cell):
 			var choices := Crops.TYPES.keys()
-			var crop: String = choices[posmod(plot.cell.x + plot.cell.z, choices.size())]
-			# Prefer planting material already carried, then fall back to the
-			# plot's default crop and gather that seed through the normal task.
+			# Wheat seed comes from common tall grass across the standard biomes.
+			# Starting with a coordinate-selected seed can repeatedly request a
+			# crop absent from the local biome (for example tomato seeds in
+			# Highland), preventing the settlement's first plot from ever being
+			# planted. Prefer any seed already carried, otherwise use the broadest
+			# natural seed source and gather it through the normal task path.
+			var crop := "wheat"
 			for candidate: String in choices:
 				if bag.count(Crops.TYPES[candidate].seed) > 0:
 					crop = candidate

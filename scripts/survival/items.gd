@@ -70,8 +70,8 @@ const HARVEST := {
 	# Solid stone and cobblestone yield nothing bare-handed: the pickaxe is required.
 	Blocks.STONE: {"item": "stone", "seconds": SurvivalBalance.STONE_HAND_SECONDS, "tool": "pickaxe", "tool_seconds": SurvivalBalance.STONE_PICKAXE_SECONDS, "required": true},
 	Blocks.LOOSE_STONE: {"item": "stone", "quantity": 3, "seconds": SurvivalBalance.LOOSE_STONE_SECONDS},
-	Blocks.BUSH: {"item": "food", "seconds": SurvivalBalance.BERRY_SECONDS},
-	Blocks.BERRY_BUSH: {"item": "food", "seconds": SurvivalBalance.BERRY_SECONDS},
+	Blocks.BUSH: {"item": "food", "quantity": 8, "seconds": SurvivalBalance.BERRY_SECONDS},
+	Blocks.BERRY_BUSH: {"item": "food", "quantity": 8, "seconds": SurvivalBalance.BERRY_SECONDS},
 	Blocks.DECOR_SHRUB: {"seconds": 0.18},
 	Blocks.SHORT_GRASS: {"item": "wheat_seed", "chance": 0.10, "seconds": 0.12},
 	Blocks.WILD_CARROT: {"item": "carrot", "bonus_item": "carrot_seeds", "bonus_chance": 1.0, "seconds": 0.22},

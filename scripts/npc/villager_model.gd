@@ -39,6 +39,7 @@ var _idle_time := 0.0
 var _work_time := 0.0
 var _gesture := ""
 var _gesture_left := 0.0
+var _dead := false
 var tool: ToolModel
 var shown_tool := ""
 
@@ -126,12 +127,21 @@ func set_name_text(value: String) -> void:
 	_name_label.text = value
 
 func set_sleeping_indicator(sleeping: bool) -> void:
+	if _dead:
+		return
 	_sleep_indicator.visible = sleeping
 	_head.get_node("OpenEyes").visible = not sleeping
 	_head.get_node("ClosedEyes").visible = sleeping
 	if sleeping:
 		_sleep_indicator.modulate.a = 1.0
 		_sleep_indicator.scale = Vector3.ONE
+
+func set_dead() -> void:
+	_dead = true
+	_sleep_indicator.hide()
+	_head.get_node("OpenEyes").hide()
+	_head.get_node("ClosedEyes").show()
+	show_tool("")
 
 func show_tool(id: String) -> void:
 	if id == shown_tool:
