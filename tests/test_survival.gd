@@ -26,6 +26,7 @@ func run(tf: TestFramework) -> void:
 	_harvesting(tf)
 	_water_refill(tf)
 	_ground_items(tf)
+	_station_icons(tf)
 	_competing_gatherers(tf)
 	_resource_search(tf)
 	_tasks(tf)
@@ -1204,3 +1205,9 @@ func _character_family(tf: TestFramework) -> void:
 		tf.equal(saved[0].id, "vlg_8", "new save writes canonical identity")
 	manager.free()
 	world.free()
+
+func _station_icons(tf: TestFramework) -> void:
+	tf.begin_suite("Station inventory icons")
+	for item: String in ["settlement_hearth", "campfire", "furnace"]:
+		var icon: Texture2D = ItemIcon.ToolModel.icon(item)
+		tf.check(icon != null and icon.get_image().get_used_rect().has_area(), item + " icon resolves to nontransparent existing atlas art")
