@@ -7,6 +7,14 @@ signal mouse_capture_changed(captured: bool)
 signal survival_mode_changed(enabled: bool)
 signal died(cause: String)
 
+## Used by the inventory panel; world placement owns the authoritative debit.
+func drop_inventory_item(index: int, amount: int) -> String:
+	if world == null or is_dead:
+		return "You cannot drop items right now."
+	var feet := global_position if is_inside_tree() else position
+	var forward := -global_transform.basis.z if is_inside_tree() else -transform.basis.z
+	return world.drop_inventory_slot(survival.inventory, index, amount, feet, forward)
+
 const WALK_SPEED := 5.2
 const SPRINT_SPEED := 8.6
 const GRAVITY := 26.0

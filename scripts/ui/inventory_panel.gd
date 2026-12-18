@@ -21,6 +21,8 @@ var _detail_name: Label
 var _detail_meta: Label
 var _cursor: HotbarSlot
 var _held_label: Label
+var _drop_one_button: Button
+var _drop_stack_button: Button
 var _use_button: Button
 var _craft_button: Button
 var _quantity: SpinBox
@@ -116,6 +118,10 @@ func _build_bag(parent: Control) -> void:
 	_equipped_label = _label(controls, "", 12, HudTheme.ACCENT)
 	_equipped_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_use_button = _button(controls, "Use selected", _use_selected)
+	var drop_controls := HBoxContainer.new()
+	left.add_child(drop_controls)
+	_drop_one_button = _button(drop_controls, "Drop 1", _drop_selected.bind(false))
+	_drop_stack_button = _button(drop_controls, "Drop stack", _drop_selected.bind(true))
 	_held_label = _label(left, "", 12, HudTheme.ACCENT)
 	_label(left, "Click to move  ·  Right-click to split or place one  ·  Shift-click to transfer", 11, HudTheme.MUTED)
 
@@ -290,9 +296,7 @@ func refresh() -> void:
 	_update_recipe()
 
 func _refresh_detail() -> void:
-	var stack := _bag.displayed_slot(_selected_slot)
-	if stack.is_empty():
-		stack = _bag.cursor_stack()
+	var stack := _bag.cursor_stack() if not _bag.cursor_stack().is_empty() else _bag.displayed_slot(_selected_slot)
 	var id := String(stack.get("item", ""))
 	if id == "":
 		_detail_icon.clear_icon()
@@ -306,7 +310,21 @@ func _refresh_detail() -> void:
 			_detail_meta.text = "Equipped · " + _detail_meta.text
 	_use_button.disabled = not _bag.cursor_stack().is_empty() or (
 		Items.DEFINITIONS.get(id, {}).get("category", "") not in ["food", "drink", "container"] and not (Items.is_equippable(id) and _selected_slot < Inventory.HOTBAR_SIZE))
+	_drop_one_button.disabled = id == ""
+	_drop_stack_button.disabled = _drop_one_button.disabled
 	_use_button.text = "Equip" if Items.is_equippable(id) else "Use selected"
+
+func _drop_selected(whole_stack: bool) -> void:
+	if _bag == null:
+		return
+	var index := _bag.cursor_source_slot() if not _bag.cursor_stack().is_empty() else _selected_slot
+	var stack := _bag.cursor_stack() if not _bag.cursor_stack().is_empty() else _bag.slot_at(index)
+	if stack.is_empty():
+		return
+	var amount := int(stack.count) if whole_stack else 1
+	var error := player.drop_inventory_item(index, amount)
+	_set_feedback(error if error != "" else "Player: Dropped %d × %s." % [amount, Items.label(stack.item)],
+		"warning" if error != "" else "success")
 
 func select_recipe(id: String) -> void:
 	if _recipe_buttons.has(id):

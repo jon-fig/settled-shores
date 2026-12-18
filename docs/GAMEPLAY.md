@@ -16,7 +16,7 @@ Pause → **AI settings** optionally enables external-model control for individu
 | --- | --- |
 | WASD / mouse | Move / look |
 | Space / Shift / Ctrl | Jump / sprint / crouch |
-| I | Inventory, crafting, supplies and grounded rest |
+| I | Inventory, crafting, supplies and grounded rest; select or hold a stack, then use **Drop 1** or **Drop stack** to place it on safe ground in front |
 | 1–8 / wheel | Select one of eight hotbar slots |
 | Hold left click | Harvest an aimed voxel or bed; hold on a furnace, campfire, torch or hearth to dismantle it |
 | Right click | Use selected food or flask, refill a flask, fill/pour a bucket, water farmland with a filled bucket, plant seeds, or place a selected item |

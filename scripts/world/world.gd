@@ -791,6 +791,40 @@ func spawn_drop(cell: Vector3i, id: String, count := 1) -> void:
 	node.scale = Vector3.ONE * 0.1
 	node.create_tween().tween_property(node, "scale", Vector3.ONE, 0.15)
 
+## Shared player/LLM drop transaction. Search a bounded patch in front of
+## the actor; require a visible solid landing and never merge unlike piles.
+func drop_inventory_slot(bag: Inventory, index: int, amount: int, feet: Vector3, forward: Vector3) -> String:
+	var direction := Vector3(forward.x, 0.0, forward.z).normalized()
+	if direction.length_squared() < 0.5:
+		direction = Vector3.FORWARD
+	var origin := Vector3i((feet + direction * 2.5).floor())
+	var landing := FireSources.NO_CELL
+	for y in [0, -1, 1]:
+		for x in [0, -1, 1]:
+			for z in [0, -1, 1]:
+				var candidate := origin + Vector3i(x, y, z)
+				var offset := Vector3(candidate) + Vector3.ONE * 0.5 - feet
+				if offset.dot(direction) < 1.6 or not is_inside(candidate) or not is_walkable(candidate):
+					continue
+				if drops.has(candidate) or beds.footprint.has(candidate) or stations.footprint.has(candidate) or fire_sources.footprint.has(candidate):
+					continue
+				if not HarvestAction.can_reach(self, feet + Vector3.UP * 1.4, candidate + Vector3i.DOWN, 4.0):
+					continue
+				landing = candidate
+				break
+			if landing != FireSources.NO_CELL:
+				break
+		if landing != FireSources.NO_CELL:
+			break
+	if landing == FireSources.NO_CELL or drops.size() >= DROP_LIMIT:
+		return "There is no safe space to drop that item."
+	return bag.drop_slot_with_edit(index, amount, func(stack: Dictionary) -> bool:
+		var item := String(stack.item)
+		if stack.has("burn_remaining"):
+			return spawn_torch_drop(landing, item, float(stack.burn_remaining))
+		spawn_drop(landing, item, amount)
+		return true)
+
 func spawn_torch_drop(cell: Vector3i, id: String, remaining: float) -> bool:
 	if id not in ["lit_torch", "used_torch", "spent_torch"] or not is_finite(remaining):
 		return false

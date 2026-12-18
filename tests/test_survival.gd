@@ -25,6 +25,7 @@ func run(tf: TestFramework) -> void:
 	_activity_event_logger(tf)
 	_harvesting(tf)
 	_water_refill(tf)
+	_inventory_dropping(tf)
 	_ground_items(tf)
 	_station_icons(tf)
 	_competing_gatherers(tf)
@@ -640,6 +641,62 @@ func _water_refill(tf: TestFramework) -> void:
 	var before := bag.save_data()
 	error = HarvestAction.refill(world, bag, Vector3(8.5, 12.5, 14.5))
 	tf.check(error != "" and bag.save_data() == before, "out-of-reach water cannot refill or change inventory")
+	world.free()
+
+func _inventory_dropping(tf: TestFramework) -> void:
+	tf.begin_suite("Player inventory drop transactions")
+	var world := _small_world()
+	var player := Player.new()
+	player.world = world
+	player.position = world.spawn_position
+	var bag := Inventory.new(Inventory.PLAYER_CAPACITY)
+	player.survival.inventory = bag
+	bag.add("log", 4)
+	var panel := InventoryPanel.new()
+	panel._build()
+	panel.player = player
+	panel.world = world
+	panel._bag = bag
+	var notices: Array[String] = []
+	panel.action_feedback.connect(func(text: String, _kind: String) -> void: notices.append(text))
+	bag.click_slot(0)
+	panel._drop_selected(false)
+	tf.equal(bag.count("log"), 3, "Drop 1 debits the held source stack")
+	tf.equal(world.drops.size(), 1, "Drop 1 spawns exactly one world pile")
+	var cell: Vector3i = world.drops.keys()[0]
+	tf.check(world.is_walkable(cell) and cell.z < player.position.z - 1.5,
+		"dropped item lands on clear supported ground in front of the player")
+	tf.equal(world.drops[cell].get_meta("count"), 1, "world pile holds the debited count")
+	tf.check(not notices.is_empty() and notices[0].contains("Dropped"), "player drop announces activity feedback")
+	panel._drop_selected(true)
+	tf.equal(bag.count("log"), 0, "Drop stack debits the remaining selected stack")
+	var total := 0
+	for node: Node in world.drops.values():
+		total += int(node.get_meta("count"))
+	tf.equal(total, 4, "single and stack drops conserve all items")
+	bag.add("stone", 2)
+	bag.click_slot(0, true)
+	var before := bag.save_data()
+	var held := bag.cursor_stack()
+	tf.check(bag.drop_slot_with_edit(0, 1, func(_stack: Dictionary) -> bool: return false) != "",
+		"rejected world edit rejects inventory debit")
+	tf.equal([bag.save_data(), bag.cursor_stack()], [before, held], "failed drop preserves inventory and held cursor")
+	bag.settle_cursor()
+	player.position = Vector3(-10, 11, -10)
+	tf.check(player.drop_inventory_item(0, 1) != "" and bag.count("stone") == 2,
+		"no supported nearby landing rejects drop without losing items")
+	player.position = world.spawn_position
+	bag.add_torch_instance("used_torch", 123.0, func() -> bool: return true)
+	var torch_slot := -1
+	for index in range(bag.capacity):
+		if bag.slot_at(index).get("item") == "used_torch":
+			torch_slot = index
+	tf.equal(player.drop_inventory_item(torch_slot, 1), "", "torch instance can be dropped")
+	var torches: Array = world.drops.values().filter(func(node: Node) -> bool: return node.get_meta("item") == "used_torch")
+	tf.check(torches.size() == 1 and float(torches[0].get_meta("burn_remaining")) == 123.0,
+		"dropped torch retains its remaining burn time")
+	panel.free()
+	player.free()
 	world.free()
 
 func _ground_items(tf: TestFramework) -> void:

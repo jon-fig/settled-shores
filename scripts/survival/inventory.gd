@@ -48,6 +48,9 @@ func displayed_slot(index: int) -> Dictionary:
 			return {}
 	return stack
 
+func cursor_source_slot() -> int:
+	return _cursor_slot
+
 func cursor_stack() -> Dictionary:
 	if _cursor_slot == -1:
 		return {}
@@ -261,6 +264,22 @@ func exchange_with_edit(cost: Dictionary, gain: Dictionary, edit: Callable, debi
 		_cursor_count = held_count
 		return "The block edit failed."
 	_apply(_slots)
+	changed.emit()
+	return ""
+
+## Debit the explicit stack only after a world drop can be created. Preserve
+## instance metadata and leave both cursor and inventory intact on rejection.
+func drop_slot_with_edit(index: int, amount: int, edit: Callable) -> String:
+	if _cursor_slot != -1 and (index != _cursor_slot or amount > _cursor_count):
+		return "Choose a count from the held stack."
+	var stack := slot_at(index)
+	if stack.is_empty() or amount < 1 or amount > int(stack.count):
+		return "Choose an available item count."
+	var next := _slots.duplicate(true)
+	_debit(next, index, amount)
+	if not bool(edit.call(stack)):
+		return "There is no safe space to drop that item."
+	_apply(next)
 	changed.emit()
 	return ""
 
