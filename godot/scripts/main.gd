@@ -1113,6 +1113,7 @@ func _physics_process(delta: float) -> void:
 	var steps := 0
 	for i in range(world.sim_speed):
 		var minutes := world.clock.advance(delta)
+		world.advance_weather(minutes)
 		world.farm.advance(minutes)
 		if not observing:
 			player.advance_needs(minutes)
@@ -1280,6 +1281,7 @@ func advance_calendar(minutes: float) -> String:
 	if world.clock.total_minutes + minutes > 1e12:
 		return "That date is outside the supported calendar."
 	world.clock.total_minutes += minutes
+	world.advance_weather(minutes)
 	world.farm.advance(minutes)
 	# A calendar shortcut must not leave a plot's growth pending for a later
 	# frame; normal observation deliberately settles plots in bounded slices.

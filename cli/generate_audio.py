@@ -209,6 +209,30 @@ def ocean_loop() -> np.ndarray:
     return signal
 
 
+def lake_loop() -> np.ndarray:
+    seconds = 10.0
+    rng = rng_for(505)
+    # Gentle freshwater lapping: soft mid-band ripples instead of a heavy surf.
+    lapping = periodic_noise(seconds, rng, 140.0, 1100.0, tilt=-0.35)
+    ripples = periodic_noise(seconds, rng, 700.0, 2600.0, tilt=-0.85)
+    lap = 0.40 + 0.60 * lfo(seconds, 5.0, rng) ** 1.8
+    drift = 0.72 + 0.28 * lfo(seconds, 2.0, rng)
+    signal = lapping * lap * drift + ripples * (0.04 + 0.12 * lap**2)
+    return signal
+
+
+def rain_loop() -> np.ndarray:
+    seconds = 8.0
+    rng = rng_for(606)
+    # Steady shower bed with a light patter texture on top.
+    bed = periodic_noise(seconds, rng, 220.0, 4200.0, tilt=-0.55)
+    patter = periodic_noise(seconds, rng, 1100.0, 6500.0, tilt=-0.75)
+    gust = 0.78 + 0.22 * lfo(seconds, 3.0, rng)
+    chatter = 0.85 + 0.15 * lfo(seconds, 7.0, rng)
+    signal = bed * gust * chatter + patter * (0.18 + 0.14 * gust)
+    return signal
+
+
 def night_loop() -> np.ndarray:
     seconds = 12.0
     rng = rng_for(303)
@@ -310,6 +334,8 @@ def build() -> dict[Path, tuple[np.ndarray, float]]:
     environment = ASSET_ROOT / "sfx" / "environment"
 
     files[ambience / "ocean_loop.wav"] = (ocean_loop(), 0.10)
+    files[ambience / "lake_loop.wav"] = (lake_loop(), 0.075)
+    files[ambience / "rain_loop.wav"] = (rain_loop(), 0.085)
     files[ambience / "night_loop.wav"] = (night_loop(), 0.09)
     for index in range(1, 4):
         files[ambience / f"birds_day_{index}.wav"] = (birdsong(400 + index), 0.06)

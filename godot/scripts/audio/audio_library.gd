@@ -16,6 +16,8 @@ const MUSIC := {
 const AMBIENCE := {
 	"wind": "res://assets/audio/ambience/wind_loop.wav",
 	"ocean": "res://assets/audio/ambience/ocean_loop.wav",
+	"lake": "res://assets/audio/ambience/lake_loop.wav",
+	"rain": "res://assets/audio/ambience/rain_loop.wav",
 	"night": "res://assets/audio/ambience/night_loop.wav",
 	"birds": [
 		"res://assets/audio/ambience/birds_day_1.wav",
@@ -24,7 +26,7 @@ const AMBIENCE := {
 	],
 }
 
-const LOOPING_AMBIENCE := ["wind", "ocean", "night"]
+const LOOPING_AMBIENCE := ["wind", "ocean", "lake", "rain", "night"]
 
 const SFX := {
 	"footstep_grass": [

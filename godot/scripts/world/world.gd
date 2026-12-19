@@ -71,6 +71,25 @@ var simulation_paused := false
 ## Observation speed is local to this instance and never serialised.
 var sim_speed := 1
 var last_sim_steps := 1
+
+## Biome-weighted rain schedule. Intervals are dry gaps after rain; durations
+## are in simulated minutes (1 day = 1440 minutes).
+const RAIN_PROFILES := {
+	"tropical": {"min_interval_minutes": 1440.0, "max_interval_minutes": 2880.0, "min_duration_minutes": 180.0, "max_duration_minutes": 360.0},
+	"temperate": {"min_interval_minutes": 2880.0, "max_interval_minutes": 4320.0, "min_duration_minutes": 180.0, "max_duration_minutes": 300.0},
+	"highland": {"min_interval_minutes": 2880.0, "max_interval_minutes": 4320.0, "min_duration_minutes": 180.0, "max_duration_minutes": 300.0},
+	"arid": {"min_interval_minutes": 11520.0, "max_interval_minutes": 14400.0, "min_duration_minutes": 120.0, "max_duration_minutes": 180.0},
+}
+const RAIN_TINT_COLOR := Color(0.46, 0.52, 0.58)
+## Lightweight rain state, driven strictly by simulated minutes. Rain is
+## cosmetic and gentle: it restores farmland moisture on the farm update tick.
+var is_raining := false
+var rain_remaining_minutes := 0.0
+var next_rain_minutes := 1440.0
+var _weather_rng := RandomNumberGenerator.new()
+var _sky_rain := false
+var _rain_particles: GPUParticles3D = null
+var _rain_particles_camera: Camera3D = null
 ## Resource blocks explicitly placed by a builder are excluded from NPC jobs.
 ## Player-built harvestable cells. True means placed for free in creative.
 var placed_resources: Dictionary = {}
@@ -196,6 +215,7 @@ func _process(delta: float) -> void:
 	navigation.advance_frame(Engine.get_process_frames(), simulation_paused or _preparing)
 	if not farm.dirty_chunks.is_empty():
 		farm.flush_visuals()
+	_update_rain_visuals()
 	if profiler.enabled:
 		profiler.record_frame(int(delta * 1000000.0))
 
@@ -529,11 +549,214 @@ func _apply_visuals() -> void:
 	_sky_minute = -1
 	update_daylight()
 
+## Returns the biome name used to weight rain frequency and duration.
+func weather_biome() -> String:
+	for source: Variant in [generation_settings, biome_environment]:
+		if not source is Dictionary:
+			continue
+		var data: Dictionary = source
+		for key: String in ["custom_base", "weather_biome", "biome", "preset"]:
+			var explicit := String(data.get(key, ""))
+			if RAIN_PROFILES.has(explicit):
+				return explicit
+	var allowed_raw: Variant = generation_settings.get("allowed_biomes", [])
+	if allowed_raw is Array:
+		var allowed: Array = allowed_raw
+		if allowed.size() == 1 and String(allowed[0]) == "desert":
+			return "arid"
+		if allowed.has("snowy_highlands"):
+			return "highland"
+		if allowed.size() == 2 and allowed.has("plains") and allowed.has("temperate_forest"):
+			return "tropical"
+	var env_settings: Variant = biome_environment.get("settings", {})
+	if env_settings is Dictionary:
+		var env_allowed: Variant = (env_settings as Dictionary).get("allowed_biomes", [])
+		if env_allowed is Array:
+			var list: Array = env_allowed
+			if list.size() == 1 and String(list[0]) == "desert":
+				return "arid"
+			if list.has("snowy_highlands"):
+				return "highland"
+			if list.size() == 2 and list.has("plains") and list.has("temperate_forest"):
+				return "tropical"
+	return "temperate"
+
+static func rain_profile(biome: String) -> Dictionary:
+	return RAIN_PROFILES.get(biome, RAIN_PROFILES["temperate"])
+
+func _weather_reset() -> void:
+	is_raining = false
+	rain_remaining_minutes = 0.0
+	_weather_rng.seed = (world_seed * 1103515245 + 12345) & 0x7FFFFFFF
+	var profile := rain_profile(weather_biome())
+	next_rain_minutes = _weather_rng.randf_range(
+		float(profile["min_interval_minutes"]), float(profile["max_interval_minutes"])
+	)
+
+## Advances rain by simulated minutes only. Paused callers do not advance the
+## world clock, so weather pauses with it; sim_speed repeats the same step.
+func advance_weather(minutes: float) -> void:
+	if not is_finite(minutes) or minutes <= 0.0:
+		return
+	var remaining := minutes
+	var changed := false
+	var guard := 0
+	while remaining > 0.0 and guard < 4096:
+		guard += 1
+		if is_raining:
+			if rain_remaining_minutes <= remaining:
+				remaining -= maxf(rain_remaining_minutes, 0.0)
+				is_raining = false
+				rain_remaining_minutes = 0.0
+				_schedule_next_rain()
+				changed = true
+			else:
+				rain_remaining_minutes -= remaining
+				remaining = 0.0
+		else:
+			if next_rain_minutes <= remaining:
+				remaining -= maxf(next_rain_minutes, 0.0)
+				_start_rain()
+				changed = true
+			else:
+				next_rain_minutes -= remaining
+				remaining = 0.0
+	if changed:
+		update_daylight()
+		if not is_raining:
+			_detach_rain_particles()
+
+func _start_rain() -> void:
+	var profile := rain_profile(weather_biome())
+	is_raining = true
+	rain_remaining_minutes = _weather_rng.randf_range(
+		float(profile["min_duration_minutes"]), float(profile["max_duration_minutes"])
+	)
+	next_rain_minutes = 0.0
+	update_daylight()
+	_update_rain_visuals()
+
+## Developer/test override. Rain timing remains in simulated minutes; the
+## ambience controller observes the state on its next normal audio update.
+func set_raining(enabled: bool) -> void:
+	if is_raining == enabled:
+		_update_rain_visuals()
+		return
+	if enabled:
+		_start_rain()
+	else:
+		is_raining = false
+		rain_remaining_minutes = 0.0
+		_schedule_next_rain()
+		update_daylight()
+		_detach_rain_particles()
+
+func _schedule_next_rain() -> void:
+	var profile := rain_profile(weather_biome())
+	next_rain_minutes = _weather_rng.randf_range(
+		float(profile["min_interval_minutes"]), float(profile["max_interval_minutes"])
+	)
+
+func _restore_weather(raw: Variant) -> void:
+	if not raw is Dictionary:
+		if not is_raining and next_rain_minutes <= 0.0:
+			_schedule_next_rain()
+		return
+	var data: Dictionary = raw
+	var raining_value: Variant = data.get("is_raining", false)
+	var remaining_value: Variant = data.get("rain_remaining_minutes", 0.0)
+	var next_value: Variant = data.get("next_rain_minutes", 0.0)
+	var valid_remaining: bool = (remaining_value is int or remaining_value is float) and is_finite(float(remaining_value)) and float(remaining_value) > 0.0
+	var valid_next: bool = (next_value is int or next_value is float) and is_finite(float(next_value)) and float(next_value) > 0.0
+	if raining_value is bool and bool(raining_value) and valid_remaining:
+		is_raining = true
+		rain_remaining_minutes = float(remaining_value)
+		next_rain_minutes = 0.0
+	else:
+		is_raining = false
+		rain_remaining_minutes = 0.0
+		if valid_next:
+			next_rain_minutes = float(next_value)
+		else:
+			_schedule_next_rain()
+
+static func _rain_tint(color: Color) -> Color:
+	return color.lerp(RAIN_TINT_COLOR, 0.42)
+
+static func _desaturate(color: Color, amount: float) -> Color:
+	var gray := color.get_luminance()
+	return color.lerp(Color(gray, gray, gray, color.a), clampf(amount, 0.0, 1.0))
+
+func _update_rain_visuals() -> void:
+	if not is_raining or DisplayServer.get_name() == "headless" or not is_inside_tree():
+		_detach_rain_particles()
+		return
+	var camera := get_viewport().get_camera_3d()
+	if camera == null or not is_instance_valid(camera):
+		_detach_rain_particles()
+		return
+	_ensure_rain_particles(camera)
+
+func _ensure_rain_particles(camera: Camera3D) -> void:
+	if _rain_particles != null and is_instance_valid(_rain_particles) and _rain_particles_camera == camera:
+		_rain_particles.emitting = true
+		return
+	_detach_rain_particles()
+	var particles := GPUParticles3D.new()
+	particles.name = "RainParticles"
+	var particle_process := ParticleProcessMaterial.new()
+	particle_process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	particle_process.emission_box_extents = Vector3(9.0, 6.0, 9.0)
+	particle_process.direction = Vector3(0.0, -1.0, 0.0)
+	particle_process.spread = 4.0
+	particle_process.gravity = Vector3(0.0, -16.0, 0.0)
+	particle_process.initial_velocity_min = 16.0
+	particle_process.initial_velocity_max = 22.0
+	particle_process.scale_min = 0.55
+	particle_process.scale_max = 1.0
+	particles.process_material = particle_process
+	var mesh := QuadMesh.new()
+	mesh.size = Vector2(0.025, 0.34)
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.albedo_color = Color(0.72, 0.82, 0.92, 0.42)
+	material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.material = material
+	particles.draw_pass_1 = mesh
+	particles.amount = 70 if _graphics_preset in ["minimum", "low"] else 120
+	particles.lifetime = 0.78
+	particles.preprocess = 0.78
+	particles.local_coords = false
+	particles.visibility_aabb = AABB(Vector3(-12.0, -10.0, -12.0), Vector3(24.0, 20.0, 24.0))
+	particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	particles.emitting = true
+	camera.add_child(particles)
+	particles.position = Vector3.ZERO
+	_rain_particles = particles
+	_rain_particles_camera = camera
+
+func _detach_rain_particles() -> void:
+	if _rain_particles != null and is_instance_valid(_rain_particles):
+		_rain_particles.emitting = false
+		var parent := _rain_particles.get_parent()
+		if parent != null:
+			parent.remove_child(_rain_particles)
+		if _rain_particles.is_inside_tree():
+			_rain_particles.queue_free()
+		else:
+			_rain_particles.free()
+	_rain_particles = null
+	_rain_particles_camera = null
+
 func update_daylight() -> void:
 	var bucket := floori(clock.minute_of_day())
-	if bucket == _sky_minute or _environment_node == null:
+	var raining := is_raining
+	if (bucket == _sky_minute and raining == _sky_rain) or _environment_node == null:
 		return
 	_sky_minute = bucket
+	_sky_rain = raining
 	var phase := TAU * (bucket / 1440.0 - 0.25)
 	# Capped solar arc (see SUN_PEAK_ELEVATION_DEGREES). The lighting scalar and
 	# the light direction both come from this pitch, so the visible sun, the sky
@@ -547,6 +770,8 @@ func update_daylight() -> void:
 	var twilight := light * (1.0 - direct)
 	var lit := not (_graphics_preset in ["minimum", "low"])
 	var horizon := Color(0.14, 0.18, 0.31).lerp(Color(0.71, 0.83, 0.94), light)
+	if raining:
+		horizon = _rain_tint(horizon)
 	var env := _environment_node.environment
 	env.background_color = horizon
 	if lit:
@@ -567,6 +792,9 @@ func update_daylight() -> void:
 			GraphicsConfig.AMBIENT_DAY_COLOR.darkened(0.10), light
 		)
 		env.ambient_light_energy = lerpf(0.46, 0.72, light)
+	if raining:
+		env.ambient_light_color = _desaturate(env.ambient_light_color, 0.28).darkened(0.14)
+		env.ambient_light_energy *= 0.90
 	if env.sky != null:
 		if lit:
 			var atmosphere := env.sky.sky_material as ShaderMaterial
@@ -585,9 +813,15 @@ func update_daylight() -> void:
 				atmosphere.set_shader_parameter("cloud_texture", _cloud_texture)
 				env.sky.sky_material = atmosphere
 			horizon = horizon.lerp(Color("#e6ac92"), twilight * 0.85)
+			if raining:
+				horizon = _rain_tint(horizon)
 			atmosphere.set_shader_parameter("horizon", horizon)
-			atmosphere.set_shader_parameter("zenith", Color("#17233d").lerp(Color("#3f86c4"), light))
-			atmosphere.set_shader_parameter("cloud_cover", 0.38 if effect_preferences.get("clouds", true) else -1.0)
+			var zenith := Color("#17233d").lerp(Color("#3f86c4"), light)
+			if raining:
+				zenith = zenith.lerp(RAIN_TINT_COLOR, 0.35)
+			atmosphere.set_shader_parameter("zenith", zenith)
+			var clouds_enabled: bool = effect_preferences.get("clouds", true)
+			atmosphere.set_shader_parameter("cloud_cover", (0.52 if raining else 0.38) if clouds_enabled else -1.0)
 			atmosphere.set_shader_parameter("daylight", light)
 			atmosphere.set_shader_parameter("sun_direction", Basis.from_euler(Vector3(-pitch, deg_to_rad(38.0), 0.0)).z)
 		else:
@@ -599,7 +833,10 @@ func update_daylight() -> void:
 				sky.sun_curve = 0.1
 				sky.ground_bottom_color = Color(0.28, 0.40, 0.28)
 				env.sky.sky_material = sky
-			sky.sky_top_color = Color(0.025, 0.04, 0.10).lerp(Color(0.25, 0.45, 0.78), light)
+			var top_color := Color(0.025, 0.04, 0.10).lerp(Color(0.25, 0.45, 0.78), light)
+			if raining:
+				top_color = _rain_tint(top_color)
+			sky.sky_top_color = top_color
 			sky.sky_horizon_color = horizon
 			sky.ground_horizon_color = horizon
 	env.fog_enabled = lit and effect_preferences.get("fog", true)
@@ -609,6 +846,8 @@ func update_daylight() -> void:
 	elif _graphics_preset == "ultra":
 		fog_density = GraphicsConfig.FOG_DENSITY_ULTRA
 	env.fog_density = lerpf(GraphicsConfig.FOG_DENSITY_NIGHT, fog_density, light)
+	if raining:
+		env.fog_density *= 1.35
 	# Depth fog is what actually hides the edge of the rendered region, so it
 	# follows the selected draw distance instead of a fixed distance.
 	env.fog_mode = Environment.FOG_MODE_DEPTH
@@ -616,6 +855,8 @@ func update_daylight() -> void:
 	env.fog_depth_end = DrawDistance.fog_end(draw_distance)
 	env.fog_depth_curve = 1.0
 	env.fog_light_color = horizon.lerp(GraphicsConfig.FOG_DAY_COLOR, light * 0.35)
+	if raining:
+		env.fog_light_color = _desaturate(_rain_tint(env.fog_light_color), 0.20)
 	env.fog_sky_affect = 0.0
 	_sky_disk.rotation = Vector3(-pitch, deg_to_rad(38.0), 0.0)
 	_sky_disk.visible = _enhanced_visuals and elevation > -0.04
@@ -733,6 +974,7 @@ func generate(
 		chunks, world_seed, chunks_x, chunks_z, generation_version, generation_settings
 	)
 	biome_environment = WorldGenerator.last_environment.duplicate(true)
+	_weather_reset()
 
 	# Terrain generation is not a player edit: chunks start unmodified so saves
 	# only contain real edits.
@@ -906,6 +1148,11 @@ func _take_drop(cell: Vector3i, remaining: int) -> bool:
 
 func clear() -> void:
 	navigation.clear()
+	_detach_rain_particles()
+	is_raining = false
+	rain_remaining_minutes = 0.0
+	next_rain_minutes = 1440.0
+	_sky_rain = false
 	navigation_epoch += 1
 	terrain_jobs.cancel()
 	_structure_footprint_revision += 1
@@ -946,6 +1193,7 @@ func clear() -> void:
 	_stream_origin = Vector3(INF, INF, INF)
 
 func _exit_tree() -> void:
+	_detach_rain_particles()
 	navigation.clear()
 	terrain_jobs.cancel()
 	# A worker must never outlive the job it writes into.
@@ -2450,6 +2698,11 @@ func to_save_data(player_position: Vector3, player_look: Vector2, actor: Surviva
 		payload.ground_items.append(row)
 	payload.agriculture = farm.save_data()
 	payload.clock = clock.save_data()
+	payload.weather = {
+		"is_raining": is_raining,
+		"rain_remaining_minutes": rain_remaining_minutes,
+		"next_rain_minutes": next_rain_minutes,
+	}
 	var player_state := actor if actor != null else SurvivalState.new(Inventory.PLAYER_CAPACITY)
 	if player_state.inventory.capacity != Inventory.PLAYER_CAPACITY:
 		var migrated := SurvivalState.new(Inventory.PLAYER_CAPACITY)
@@ -2618,6 +2871,7 @@ func apply_save_data(payload: Dictionary, defer_render := false) -> String:
 	clock = SimulationClock.new()
 	if int(payload.format_version) >= 3:
 		clock.restore(payload.clock)
+	_restore_weather(payload.get("weather", null))
 	_sky_minute = -1
 	update_daylight()
 	if payload.has("spawn"):

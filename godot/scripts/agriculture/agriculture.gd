@@ -6,6 +6,9 @@ extends RefCounted
 const IRRIGATION_RADIUS := 3
 const MOIST_MINUTES := 36.0 * 60.0
 const UPDATE_MINUTES := 15.0
+## Gentle rain restoration per existing farm update tick. It more than offsets
+## the same tick's drying so non-irrigated soil slowly refills while it rains.
+const RAIN_MOISTURE_PER_TICK := 30.0
 ## At 16x a 15-minute bucket can elapse every rendered frame. Settle a rotating
 ## slice per bucket instead of scanning every plot; per-plot queries settle on
 ## demand, so growth stays correct without a full-list pass per frame.
@@ -50,10 +53,14 @@ func advance(minutes: float) -> void:
 	var started := Time.get_ticks_usec() if world.profiler.enabled else 0
 	var keys := plots.keys()
 	var count := mini(PLOTS_PER_UPDATE, keys.size())
+	var raining: bool = world.is_raining
 	for i in range(count):
 		var plot: Plot = plots[keys[_settle_cursor % keys.size()]]
 		_settle_cursor = (_settle_cursor + 1) % keys.size()
 		settle(plot)
+		if raining and not plot.irrigated and plot.moisture < MOIST_MINUTES:
+			plot.moisture = minf(MOIST_MINUTES, plot.moisture + RAIN_MOISTURE_PER_TICK)
+			_dirty(plot.cell)
 	if world.profiler.enabled:
 		world.profiler.record("farm_growth", Time.get_ticks_usec() - started)
 		world.profiler.set_gauge("farm_plots", plots.size())

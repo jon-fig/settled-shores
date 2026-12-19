@@ -28,6 +28,8 @@ PCM and loudness-matched to their category.
 | File(s) | Method | Modifications / status |
 | --- | --- | --- |
 | `ambience/ocean_loop.wav` | Wash and foam noise bands with periodic surge envelopes and a low rumble | Generated then normalized |
+| `ambience/lake_loop.wav` | Soft freshwater lapping bands with periodic ripple and drift envelopes | Generated then normalized |
+| `ambience/rain_loop.wav` | Steady filtered rain bed with gentle patter texture and slow swell modulation | Generated then normalized |
 | `ambience/night_loop.wav` | Quiet noise bed, staggered synthesized cricket chirps and a low pad | Generated then normalized |
 | `ambience/birds_day_1..3.wav` | Randomized sine-sweep chirps with vibrato and a faint air layer | Generated then normalized |
 | `sfx/interactions/pickup_1..2.wav` | Short sine lift with a soft noise tick | Generated then normalized |

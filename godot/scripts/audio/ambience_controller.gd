@@ -10,6 +10,8 @@ extends Node
 
 const WIND_GAIN := 0.40
 const OCEAN_GAIN := 0.85
+const LAKE_GAIN := 0.65
+const RAIN_GAIN := 0.70
 const NIGHT_GAIN := 0.55
 const BIRD_GAIN := 0.45
 const SAMPLE_SECONDS := 1.0
@@ -22,10 +24,15 @@ var library: AudioLibrary
 var enabled := true
 var is_day := true
 ## Smoothed water proximity in the range 0..1, exposed for diagnostics and tests.
+## `water_level` is the ocean bed; `freshwater_level` covers lakes, ponds and
+## rivers above sea level.
 var water_level := 0.0
+var freshwater_level := 0.0
 
 var _wind: AudioStreamPlayer
 var _ocean: AudioStreamPlayer
+var _lake: AudioStreamPlayer
+var _rain: AudioStreamPlayer
 var _night: AudioStreamPlayer
 var _birds_player: AudioStreamPlayer
 var _birds: Array[AudioStream] = []
@@ -42,10 +49,14 @@ func setup(audio_library: AudioLibrary, seed_value := 0) -> void:
 		_rng.seed = seed_value
 	_wind = _player("Wind")
 	_ocean = _player("Ocean")
+	_lake = _player("Lake")
+	_rain = _player("Rain")
 	_night = _player("Night")
 	_birds_player = _player("Birds")
 	_wind.stream = library.resource(String(AudioLibrary.AMBIENCE["wind"]))
 	_ocean.stream = library.resource(String(AudioLibrary.AMBIENCE["ocean"]))
+	_lake.stream = library.resource(String(AudioLibrary.AMBIENCE["lake"]))
+	_rain.stream = library.resource(String(AudioLibrary.AMBIENCE["rain"]))
 	_night.stream = library.resource(String(AudioLibrary.AMBIENCE["night"]))
 	_birds = library.streams("birds")
 	_bird_timer = _rng.randf_range(BIRD_MIN_SECONDS, BIRD_MAX_SECONDS)
@@ -62,9 +73,10 @@ func _player(node_name: String) -> AudioStreamPlayer:
 ## simply stay silent.
 func attach() -> void:
 	water_level = 0.0
+	freshwater_level = 0.0
 	_sample_timer = 0.0
 	_bird_timer = _rng.randf_range(BIRD_MIN_SECONDS, BIRD_MAX_SECONDS)
-	for player: AudioStreamPlayer in [_wind, _ocean, _night]:
+	for player: AudioStreamPlayer in [_wind, _ocean, _lake, _rain, _night]:
 		if player == null or player.stream == null:
 			continue
 		player.volume_db = AudioDirector.volume_db(0.0)
@@ -72,10 +84,11 @@ func attach() -> void:
 			player.play()
 
 func detach() -> void:
-	for player: AudioStreamPlayer in [_wind, _ocean, _night, _birds_player]:
+	for player: AudioStreamPlayer in [_wind, _ocean, _lake, _rain, _night, _birds_player]:
 		if player != null and player.playing:
 			player.stop()
 	water_level = 0.0
+	freshwater_level = 0.0
 
 ## Advances the layer. `player` may be null while a world is still loading.
 func update(delta: float, world: VoxelWorld, player: Player, daytime: bool) -> void:
@@ -86,11 +99,13 @@ func update(delta: float, world: VoxelWorld, player: Player, daytime: bool) -> v
 	if _sample_timer <= 0.0 or _sample_timer > SAMPLE_SECONDS:
 		_sample_timer = SAMPLE_SECONDS
 		if is_instance_valid(player):
-			water_level = move_toward(
-				water_level, water_fraction(world, player.global_position), RAMP_PER_SECOND
-			)
+			var kinds := water_fractions(world, player.global_position)
+			water_level = move_toward(water_level, kinds.x, RAMP_PER_SECOND)
+			freshwater_level = move_toward(freshwater_level, kinds.y, RAMP_PER_SECOND)
 	_set_gain(_wind, WIND_GAIN if is_day else WIND_GAIN * 0.7, delta)
 	_set_gain(_ocean, OCEAN_GAIN * proximity_gain(water_level), delta)
+	_set_gain(_lake, LAKE_GAIN * proximity_gain(freshwater_level), delta)
+	_set_gain(_rain, RAIN_GAIN if world.is_raining else 0.0, delta)
 	_set_gain(_night, 0.0 if is_day else NIGHT_GAIN, delta)
 	_update_birds(delta)
 
@@ -122,21 +137,40 @@ func _set_gain(player: AudioStreamPlayer, target: float, delta: float) -> void:
 	elif next <= 0.0005 and player.playing and player != _wind:
 		player.stop()
 
-## Shares of sampled cells that contain water, limited to a small footprint.
-static func water_fraction(world: VoxelWorld, feet: Vector3, radius := WATER_RADIUS) -> float:
+## Shares of sampled cells that contain water, split into ocean and inland
+## freshwater (lakes, ponds and rivers). One pass keeps the footprint cheap.
+static func water_fractions(world: VoxelWorld, feet: Vector3, radius := WATER_RADIUS) -> Vector2:
 	if not is_instance_valid(world):
-		return 0.0
+		return Vector2.ZERO
 	var origin := Vector3i(feet.floor())
-	var wet := 0
+	var sea_level := int(world.biome_environment.get("sea_level", WorldGenerator.V8_SEA_LEVEL))
+	var ocean := 0
+	var fresh := 0
 	var total := 0
 	for x in range(-radius, radius + 1):
 		for z in range(-radius, radius + 1):
 			total += 1
 			for y in range(-2, 2):
-				if Blocks.is_water(world.get_block(origin + Vector3i(x, y, z))):
-					wet += 1
+				var cell := origin + Vector3i(x, y, z)
+				if Blocks.is_water(world.get_block(cell)):
+					if is_ocean_cell(world, cell, sea_level):
+						ocean += 1
+					else:
+						fresh += 1
 					break
-	return float(wet) / float(maxi(total, 1))
+	var divisor := float(maxi(total, 1))
+	return Vector2(float(ocean) / divisor, float(fresh) / divisor)
+
+## True for generated sea water. Inland lakes and rivers sit above sea level.
+static func is_ocean_cell(world: VoxelWorld, cell: Vector3i, sea_level := -1) -> bool:
+	if sea_level < 0:
+		sea_level = int(world.biome_environment.get("sea_level", WorldGenerator.V8_SEA_LEVEL)) if is_instance_valid(world) else WorldGenerator.V8_SEA_LEVEL
+	return cell.y <= sea_level
+
+## Total share of sampled cells that contain water, limited to a small footprint.
+static func water_fraction(world: VoxelWorld, feet: Vector3, radius := WATER_RADIUS) -> float:
+	var kinds := water_fractions(world, feet, radius)
+	return kinds.x + kinds.y
 
 ## Turns a water fraction into an ocean gain. Nearby water is audible, a single
 ## glimpsed shoreline stays subtle, and open land keeps only the wind.
