@@ -214,10 +214,19 @@ static func validate_saved(payload: Dictionary, chunks: Dictionary) -> String:
 		return "Invalid agriculture data."
 	var soils := 0
 	var plants := 0
+	var layer := WorldConfig.CHUNK_SIZE * WorldConfig.CHUNK_SIZE
 	for raw: PackedByteArray in chunks.values():
 		soils += raw.count(Blocks.FARMLAND)
-		for rule: Dictionary in Crops.TYPES.values():
-			plants += raw.count(rule.block)
+		# Count only crop blocks directly above farmland. Natural melon clusters
+		# share the melon crop block id but are not farm-plot plants.
+		for index in range(layer, raw.size()):
+			if raw[index - layer] != Blocks.FARMLAND:
+				continue
+			var above := int(raw[index])
+			for rule: Dictionary in Crops.TYPES.values():
+				if above == int(rule.block):
+					plants += 1
+					break
 	if rows.size() != soils:
 		return "Missing or extra farmland record."
 	var seen := {}

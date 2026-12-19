@@ -331,13 +331,13 @@ static func _reed(surface: SurfaceTool, height: int, shape := 0) -> void:
 static func _fern(surface: SurfaceTool, height: int, shape := 0) -> void:
 	var green := Color("#456a3a")
 	var light := Color("#5a8750")
-	for index in range(5):
-		var angle := TAU * float(index) / 5.0 + float(shape) * 0.3
+	for index in range(7):
+		var angle := TAU * float(index) / 7.0 + float(shape) * 0.3
 		var dir := Vector3(cos(angle), 0.0, sin(angle))
 		var a := Vector3.ZERO
-		var b := dir * 0.7 + Vector3.UP * 0.15
-		var mid := dir * 0.32 + Vector3.UP * 0.24
-		var side := dir.cross(Vector3.UP) * 0.11
+		var b := dir * 0.82 + Vector3.UP * 0.58
+		var mid := dir * 0.38 + Vector3.UP * 0.43
+		var side := dir.cross(Vector3.UP) * 0.15
 		FacetedMesh.triangle(surface, a, mid + side, b, green)
 		FacetedMesh.triangle(surface, a, b, mid - side, light)
 

@@ -67,8 +67,16 @@ const V13_WETLAND_VERSION := 13
 ## Version 14 adds small natural cobblestone deposits near exposed rock and
 ## slopes. Earlier versions keep their exact original surface blocks.
 const V14_COBBLESTONE_VERSION := 14
-const NATURAL_VERSION := 14
+## Version 15 adds natural solid melon clusters: common in Tropical, rare in
+## Temperate and absent in Arid worlds. Earlier versions stay unchanged.
+const V15_MELON_VERSION := 15
+const NATURAL_VERSION := 15
 const PROTOTYPE_VERSION := NATURAL_VERSION
+const MELON_CHANCE_TROPICAL := 0.012
+const MELON_CHANCE_TEMPERATE := 0.001
+const MELON_CLUSTER_MAX := 2
+const FERN_SCATTER_FACTOR := 0.55
+const ROUND5_BERRY_ALLOCATION := 0.58
 
 ## True for both finite-island versions. Round 4 markers are gated separately by
 ## [method uses_round4_markers] so v9 data stays byte-identical when regenerated.
@@ -90,6 +98,10 @@ static func uses_round5_vegetation(version: int) -> bool:
 ## untouched chunks byte-for-byte as before.
 static func uses_cobblestone_deposits(version: int) -> bool:
 	return version >= V14_COBBLESTONE_VERSION
+
+## Part 2 wild melon clusters. Gated so earlier saves regenerate unchanged.
+static func uses_melon_clusters(version: int) -> bool:
+	return version >= V15_MELON_VERSION
 const GenSettings = preload("res://scripts/world/generation_settings.gd")
 ## Natural-world sea level. Ocean fills every column at or below this height and
 ## every map edge keeps this many cells of open water.
@@ -260,7 +272,7 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 			tree_timing["planted"] = int(tree_timing["planted"]) + cacti
 			var reeds := _plant_reeds_ferns_v8(
 				chunks, heights, wetland_biomes, width, depth, center_x, center_z,
-				world_seed, water_columns, float(v8["vegetation"])
+				world_seed, water_columns, float(v8["vegetation"]), v8
 			)
 			tree_timing["planted"] = int(tree_timing["planted"]) + reeds
 	else:
@@ -276,6 +288,11 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 			chunks, heights, wetland_biomes, width, depth, center_x, center_z,
 			world_seed, v8, water_columns, round4, round5
 		)
+		if uses_melon_clusters(version):
+			_place_melon_clusters(
+				chunks, heights, wetland_biomes, width, depth, center_x, center_z,
+				world_seed, water_columns, v8
+			)
 	elif version >= 3:
 		_scatter_vegetation(chunks, heights, width, depth, center_x, center_z, world_seed, water_columns)
 	else:
@@ -1301,7 +1318,7 @@ static func _scatter_v8_vegetation(
 				continue
 			var density := vegetation * (0.10 + patch * 0.55) * factor * 0.26
 			var roll := _hash01(x + 3, z + 9, world_seed + 181)
-			var berry_cutoff := density * (0.65 if round5 else 0.055)
+			var berry_cutoff := density * (ROUND5_BERRY_ALLOCATION if round5 else 0.055)
 			var shrub_cutoff := density * (0.72 if round5 else 0.11)
 			var crop_cutoff := density * (0.88 if round5 else 0.18)
 			var flower_cutoff := density * (0.90 if round5 else 0.38)
@@ -1672,10 +1689,99 @@ static func _place_cactus(chunks: Dictionary, x: int, top: int, z: int, world_se
 	for i in range(1, height):
 		_set_block(chunks, x, top + 1 + i, z, Blocks.NATURAL_TRUNK)
 
+## Natural wild melons (version 15): uncommon 1-2 block clusters on grass or mud
+## near grass/fern cover. Common in Tropical, rare in Temperate, absent in Arid.
+static func _place_melon_clusters(
+	chunks: Dictionary, heights: PackedInt32Array, biomes: PackedByteArray,
+	width: int, depth: int, center_x: float, center_z: float,
+	world_seed: int, water: Dictionary, settings: Dictionary
+) -> int:
+	if GenSettings.is_arid(settings):
+		return 0
+	var vegetation := clampf(float(settings["vegetation"]), 0.0, 1.0)
+	if vegetation <= 0.0:
+		return 0
+	var allowed: Array = settings.get("allowed_biomes", [])
+	var tropical := String(settings.get("custom_base", "")) == "tropical" or (
+		allowed.size() == 2 and allowed.has("plains") and allowed.has("temperate_forest"))
+	var chance := (MELON_CHANCE_TROPICAL if tropical else MELON_CHANCE_TEMPERATE) * (0.50 + vegetation)
+	var placed := 0
+	for z in range(2, depth - 2):
+		for x in range(2, width - 2):
+			if Vector2(float(x) - center_x, float(z) - center_z).length() <= SPAWN_CLEAR_RADIUS:
+				continue
+			var cell := Vector2i(x, z)
+			if water.has(cell):
+				continue
+			var habitat := String(Climate.DEFINITIONS[biomes[z * width + x]].id)
+			if habitat == "desert":
+				continue
+			var roll := _hash01(x + 61, z + 67, world_seed + 2203)
+			if roll >= chance:
+				continue
+			var top := heights[z * width + x]
+			var ground := _get_block(chunks, x, top, z)
+			if ground not in [Blocks.GRASS, Blocks.MUD]:
+				continue
+			if _get_block(chunks, x, top + 1, z) != Blocks.AIR:
+				continue
+			if not _melon_near_greenery(chunks, x, top, z, ground):
+				continue
+			var size := 1 + int(_hash01(x + 7, z + 13, world_seed + 2213) * float(MELON_CLUSTER_MAX))
+			var cells: Array[Vector2i] = [cell]
+			var first_dir := int(_hash01(x + 3, z + 5, world_seed + 2219) * 4.0) % 4
+			for step in range(4):
+				if cells.size() >= size:
+					break
+				var candidate: Vector2i = cell + DIRS_4[(first_dir + step) % 4]
+				if not _melon_cell_valid(chunks, heights, water, width, depth, candidate, top):
+					continue
+				var duplicate := false
+				for taken: Vector2i in cells:
+					if taken == candidate:
+						duplicate = true
+						break
+				if not duplicate:
+					cells.append(candidate)
+			for cluster_cell: Vector2i in cells:
+				_set_block(chunks, cluster_cell.x, top + 1, cluster_cell.y, Blocks.MELON)
+				placed += 1
+	return placed
+
+static func _melon_cell_valid(
+	chunks: Dictionary, heights: PackedInt32Array, water: Dictionary,
+	width: int, depth: int, cell: Vector2i, top: int
+) -> bool:
+	if cell.x < 1 or cell.y < 1 or cell.x >= width - 1 or cell.y >= depth - 1:
+		return false
+	if water.has(cell) or heights[cell.y * width + cell.x] != top:
+		return false
+	if _get_block(chunks, cell.x, top, cell.y) not in [Blocks.GRASS, Blocks.MUD]:
+		return false
+	return _get_block(chunks, cell.x, top + 1, cell.y) == Blocks.AIR
+
+## Melons prefer grass ground; mud sites need nearby grass or fern cover.
+static func _melon_near_greenery(
+	chunks: Dictionary, x: int, top: int, z: int, ground: int
+) -> bool:
+	if ground == Blocks.GRASS:
+		return true
+	for dz in range(-2, 3):
+		for dx in range(-2, 3):
+			if dx == 0 and dz == 0:
+				continue
+			var block := _get_block(chunks, x + dx, top, z + dz)
+			if block == Blocks.GRASS:
+				return true
+			var plant := _get_block(chunks, x + dx, top + 1, z + dz)
+			if plant in [Blocks.NATURAL_FERN, Blocks.TALL_GRASS, Blocks.SHORT_GRASS]:
+				return true
+	return false
+
 static func _plant_reeds_ferns_v8(
 	chunks: Dictionary, heights: PackedInt32Array, biomes: PackedByteArray,
 	width: int, depth: int, center_x: float, center_z: float,
-	world_seed: int, water: Dictionary, vegetation: float
+	world_seed: int, water: Dictionary, vegetation: float, settings: Dictionary
 ) -> int:
 	if vegetation <= 0.0:
 		return 0
@@ -1705,9 +1811,14 @@ static func _plant_reeds_ferns_v8(
 			if roll < 0.20 * vegetation:
 				_set_block(chunks, x, top + 1, z, Blocks.NATURAL_REED)
 				placed += 1
-			elif roll < 0.30 * vegetation and ground != Blocks.SAND and Climate.DEFINITIONS[biomes[z * width + x]].id in ["temperate_forest", "wetlands"]:
-				_set_block(chunks, x, top + 1, z, Blocks.NATURAL_FERN)
-				placed += 1
+			else:
+				var habitat_id: String = Climate.DEFINITIONS[biomes[z * width + x]].id
+				var tropical_island := String(settings.get("custom_base", "")) == "tropical"
+				var fern_habitat := habitat_id in ["temperate_forest", "wetlands"] \
+					or (tropical_island and habitat_id in ["plains", "temperate_forest"])
+				if roll < FERN_SCATTER_FACTOR * vegetation and ground != Blocks.SAND and fern_habitat:
+					_set_block(chunks, x, top + 1, z, Blocks.NATURAL_FERN)
+					placed += 1
 	return placed
 
 static func _plant_arid_starter_grove(

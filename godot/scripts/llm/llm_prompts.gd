@@ -25,12 +25,12 @@ Rules:
 
 Actions:
 - {"action":"drop_item","item_id":"known item ID","count":1,"reason":"optional short reason"} — drop a carried stack into the world
-- {"action":"gather","resource":"wood|stone|food|wheat_seed|carrot|potato|tomato|carrot_seeds|potato_seeds|tomato_seeds","quantity":1-8}
+- {"action":"gather","resource":"wood|stone|food|wheat_seed|carrot|potato|tomato|apple|melon|melon_slice|melon_seeds|carrot_seeds|potato_seeds|tomato_seeds","quantity":1-8}
 - {"action":"craft","recipe":"plank|stick|stone_axe|stone_pickaxe|stone_hoe|bed|bucket_empty|wooden_bowl|boat|torch|campfire","quantity":1-4}
 - {"action":"give_item","target_villager":"nearby villager ID","item_id":"known item ID","count":1-32,"requested_item":"optional item ID","reason":"optional short reason"} — walk within giving range, then make an authoritative gift or item-for-item trade
 - {"action":"move","destination":[x,y,z]}
 - {"action":"till|water|harvest","soil":[x,y,z]} / {"action":"fill_bucket"}
-- {"action":"plant","crop":"wheat|carrot|potato|tomato","soil":[x,y,z]}
+- {"action":"plant","crop":"wheat|carrot|potato|tomato|melon","soil":[x,y,z]}
 - {"action":"eat"} / {"action":"drink"} / {"action":"rest"}
 - {"action":"tend_furnace","station":"optional [x,y,z]","recipe":"optional charcoal|baked_potato|bread|vegetable_soup|hearty_vegetable_stew"} — deposit ingredients/fuel, select a recipe and collect products
 - {"action":"tend_campfire","fire":"optional [x,y,z]","recipe":"optional baked_potato|vegetable_soup|hearty_vegetable_stew"} — light a campfire, or deposit ingredients for a recipe and collect cooked food

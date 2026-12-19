@@ -1070,7 +1070,10 @@ func _cmd_give_all(args: PackedStringArray) -> String:
 	var bag: Inventory = player.survival.inventory
 	var added: Array[String] = []
 	var failed: Array[String] = []
-	for id: String in Items.ids_for_group(group):
+	var item_ids := Items.ids_for_group(group)
+	if group == "consumables":
+		item_ids.append("melon_seeds")
+	for id: String in item_ids:
 		var error: String = bag.add(id, quantity)
 		if error == "":
 			added.append("%s ×%d" % [id, quantity])

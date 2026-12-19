@@ -1725,7 +1725,8 @@ func _remove_dangling_decorations(changed: Array[Dictionary], changed_positions:
 		var support := get_block(position)
 		if Blocks.is_decoration(plant) and (not Blocks.is_solid(support) or (Blocks.is_crop(plant) and support != Blocks.FARMLAND)):
 			dangling[above] = true
-		if Blocks.is_crop(support) and get_block(position + Vector3i.DOWN) != Blocks.FARMLAND:
+		if Blocks.is_crop(support) and support != Blocks.MELON \
+			and get_block(position + Vector3i.DOWN) != Blocks.FARMLAND:
 			dangling[position] = true
 
 	for position: Vector3i in dangling:

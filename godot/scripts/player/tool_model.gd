@@ -6,8 +6,10 @@ const CELLS := ["stone_pickaxe", "stone_axe", "food", "water", "empty_flask",
 	"sand", "gravel", "crafting_table", "bed",
 	"bucket_empty", "bucket_water", "boat", "stone_hoe", "wheat_seed", "wheat", "carrot", "potato", "tomato_seed", "tomato",
 	"coconut", "furnace", "charcoal", "campfire", "torch", "lit_torch", "spent_torch", "used_torch",
-	"wooden_bowl", "baked_potato", "bread", "vegetable_soup", "hearty_vegetable_stew", "settlement_hearth"]
+	"wooden_bowl", "baked_potato", "bread", "vegetable_soup", "hearty_vegetable_stew", "settlement_hearth",
+	"apple", "melon_slice", "melon_seeds"]
 const CONSUMABLE_CELLS := {"food": true, "water": true, "empty_flask": true, "carrot": true, "potato": true, "tomato": true, "coconut": true,
+	"apple": true, "melon_slice": true,
 	"wooden_bowl": true, "baked_potato": true, "bread": true, "vegetable_soup": true, "hearty_vegetable_stew": true}
 const PIXEL := 0.036
 ## Resting grip for first-person tools; the hoe uses its own angle in Viewmodel.
@@ -49,7 +51,7 @@ static func icon(id: String) -> Texture2D:
 	return _icons[id]
 
 static func has_model(id: String) -> bool:
-	return Items.is_equippable(id) or CONSUMABLE_CELLS.has(id) or id in ["bucket_empty", "bucket_water", "wheat_seed", "carrot_seeds", "potato_seeds", "tomato_seed", "tomato_seeds", "wheat", "torch", "lit_torch", "used_torch", "spent_torch", "settlement_hearth"]
+	return Items.is_equippable(id) or CONSUMABLE_CELLS.has(id) or id in ["bucket_empty", "bucket_water", "wheat_seed", "carrot_seeds", "potato_seeds", "tomato_seed", "tomato_seeds", "melon_seeds", "wheat", "torch", "lit_torch", "used_torch", "spent_torch", "settlement_hearth"]
 
 func equip(id: String) -> void:
 	visible = has_model(id)

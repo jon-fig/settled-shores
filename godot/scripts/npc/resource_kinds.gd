@@ -17,6 +17,8 @@ const CATEGORY_LABELS := {
 	"carrot": "wild carrots",
 	"potato": "wild potatoes",
 	"tomato": "wild tomatoes",
+	"apple": "apples",
+	"melon": "wild melons",
 	"campfire": "campfires",
 	"seed": "seeds",
 	"wood": "wood",
@@ -41,9 +43,13 @@ const TASK_RESOURCES := {
 	"carrot": "carrot",
 	"potato": "potato",
 	"tomato": "tomato",
+	"apple": "apple",
+	"melon": "melon",
+	"melon_seeds": "melon",
+	"melon_slice": "melon",
 }
 
-const FOOD_CATEGORIES := ["berry", "carrot", "potato", "tomato", "crop"]
+const FOOD_CATEGORIES := ["berry", "carrot", "potato", "tomato", "apple", "melon", "crop"]
 const WATER_CATEGORIES := ["water"]
 
 ## The memory category for a task's concrete target block.
@@ -52,6 +58,12 @@ static func category_for_block(block: int) -> String:
 		return ""
 	if Blocks.is_water(block):
 		return "water"
+	# Wild melons and ferns keep their own food categories even though the melon
+	# is also a farmable crop block and the fern also yields seeds.
+	if block == Blocks.MELON:
+		return "melon"
+	if block == Blocks.NATURAL_FERN:
+		return "apple"
 	if Blocks.is_crop(block):
 		return "crop"
 	if Items.yields_logs(block):
@@ -59,6 +71,10 @@ static func category_for_block(block: int) -> String:
 	var rule: Dictionary = Items.HARVEST.get(block, {})
 	var item := String(rule.get("item", ""))
 	match item:
+		"apple":
+			return "apple"
+		"melon_slice":
+			return "melon"
 		"food":
 			return "berry"
 		"carrot":
@@ -98,6 +114,10 @@ static func matches_block(category: String, block: int, full_source_only := fals
 			return Items.yields_logs(block)
 		"berry":
 			return block == Blocks.BERRY_BUSH or block == Blocks.BUSH
+		"apple":
+			return block == Blocks.NATURAL_FERN
+		"melon":
+			return block == Blocks.MELON
 		"stone":
 			return block == Blocks.STONE or block == Blocks.LOOSE_STONE
 		"cobblestone":
@@ -115,6 +135,10 @@ static func observation_category(block: int) -> String:
 		return ""
 	if Blocks.is_water(block):
 		return "water"
+	if block == Blocks.NATURAL_FERN:
+		return "apple"
+	if block == Blocks.MELON:
+		return "wild_melon"
 	if Blocks.is_crop(block):
 		return "crops"
 	if Items.yields_logs(block):
@@ -122,6 +146,10 @@ static func observation_category(block: int) -> String:
 	var rule: Dictionary = Items.HARVEST.get(block, {})
 	var item := String(rule.get("item", ""))
 	match item:
+		"apple":
+			return "apple"
+		"melon_slice":
+			return "wild_melon"
 		"food":
 			return "food"
 		"carrot":

@@ -8,6 +8,10 @@ class ControllerProbe extends NpcController:
 
 class ConsoleMainProbe extends Node:
 	var player: Player
+	var world: VoxelWorld
+
+	func is_playing() -> bool:
+		return true
 
 func run(tf: TestFramework) -> void:
 	_character_family(tf)
@@ -20,6 +24,9 @@ func run(tf: TestFramework) -> void:
 	_area_need_search_suppression(tf)
 	_seeded_replant_priority(tf)
 	_wheat_seed_fallback(tf)
+	_rain_weather(tf)
+	_foraging_part2(tf)
+	_wild_food_fallback_and_dev_commands(tf)
 	_campfire_permanent(tf)
 	_autonomous_campfire_cooking(tf)
 	_activity_event_logger(tf)
@@ -171,6 +178,8 @@ func _nutrition_values(tf: TestFramework) -> void:
 	var expected := {
 		"food": {"satiety": 8.0, "hydration": 5.0, "seconds": 5.0},
 		"wheat": {"satiety": 6.0, "hydration": 0.0, "seconds": 5.0},
+		"apple": {"satiety": 10.0, "hydration": 0.0, "seconds": 5.0},
+		"melon_slice": {"satiety": 16.0, "hydration": 12.0, "seconds": 6.0},
 		"tomato": {"satiety": 14.0, "hydration": 10.0, "seconds": 6.0},
 		"carrot": {"satiety": 18.0, "hydration": 4.0, "seconds": 6.0},
 		"potato": {"satiety": 20.0, "hydration": 2.0, "seconds": 7.0},
@@ -518,6 +527,121 @@ func _wheat_seed_fallback(tf: TestFramework) -> void:
 	npc.free()
 	world.clear()
 
+func _rain_weather(tf: TestFramework) -> void:
+	tf.begin_suite("Lightweight rain weather, farm moisture and watering")
+	var expected := {
+		"tropical": [1440.0, 2880.0, 180.0, 360.0],
+		"temperate": [2880.0, 4320.0, 180.0, 300.0],
+		"highland": [2880.0, 4320.0, 180.0, 300.0],
+		"arid": [11520.0, 14400.0, 120.0, 180.0],
+	}
+	for biome: String in expected:
+		var profile: Dictionary = VoxelWorld.RAIN_PROFILES[biome]
+		tf.equal([
+			profile["min_interval_minutes"], profile["max_interval_minutes"],
+			profile["min_duration_minutes"], profile["max_duration_minutes"],
+		], expected[biome], biome + " rain interval and duration bounds match")
+	var world := _small_world()
+	world.generation_settings = GenerationSettings.preset("tropical")
+	tf.equal(world.weather_biome(), "tropical", "tropical preset selects the tropical rain profile")
+	world.generation_settings = GenerationSettings.preset("arid")
+	tf.equal(world.weather_biome(), "arid", "arid preset selects the arid rain profile")
+	world.generation_settings = GenerationSettings.preset("highland")
+	tf.equal(world.weather_biome(), "highland", "highland preset selects the highland rain profile")
+	world.generation_settings = GenerationSettings.preset("tropical")
+	world.is_raining = false
+	world.rain_remaining_minutes = 0.0
+	world.next_rain_minutes = 10.0
+	world.advance_weather(4.0)
+	tf.check(not world.is_raining and is_equal_approx(world.next_rain_minutes, 6.0), "dry weather counts down only by simulated minutes")
+	world.advance_weather(6.0)
+	tf.check(world.is_raining, "rain starts when the dry countdown elapses")
+	tf.check(world.rain_remaining_minutes >= 180.0 and world.rain_remaining_minutes <= 360.0,
+		"tropical rain lasts three to six in-game hours")
+	var remaining := world.rain_remaining_minutes
+	world.advance_weather(30.0)
+	tf.check(world.is_raining and is_equal_approx(world.rain_remaining_minutes, remaining - 30.0),
+		"active rain counts down by simulated minutes")
+	world.advance_weather(world.rain_remaining_minutes)
+	tf.check(not world.is_raining and world.rain_remaining_minutes == 0.0, "rain ends when its remaining minutes elapse")
+	tf.check(world.next_rain_minutes >= 1440.0 and world.next_rain_minutes <= 2880.0,
+		"the next tropical shower waits one to two in-game days")
+	world.is_raining = true
+	world.rain_remaining_minutes = 123.5
+	world.next_rain_minutes = 0.0
+	var payload := world.to_save_data(world.spawn_position, Vector2.ZERO)
+	tf.check(payload.has("weather"), "weather is written to the save payload")
+	var loaded := VoxelWorld.new()
+	tf.equal(loaded.apply_save_data(payload), "", "weather save loads")
+	tf.check(loaded.is_raining and is_equal_approx(loaded.rain_remaining_minutes, 123.5),
+		"active rain state persists across save and load")
+	world.is_raining = false
+	world.rain_remaining_minutes = 0.0
+	world.next_rain_minutes = 987.0
+	var dry_payload := world.to_save_data(world.spawn_position, Vector2.ZERO)
+	tf.equal(loaded.apply_save_data(dry_payload), "", "dry weather save loads")
+	tf.check(not loaded.is_raining and is_equal_approx(loaded.next_rain_minutes, 987.0),
+		"dry countdown persists across save and load")
+	var legacy := dry_payload.duplicate(true)
+	legacy.erase("weather")
+	tf.equal(loaded.apply_save_data(legacy), "", "older saves without weather still load")
+	tf.check(not loaded.is_raining and loaded.next_rain_minutes > 0.0,
+		"older saves receive a safe dry weather default")
+	loaded.free()
+	world.free()
+
+	var farm_world := _small_world()
+	var soil := Vector3i(8, 10, 9)
+	farm_world.set_block(soil, Blocks.FARMLAND)
+	farm_world.set_block(soil + Vector3i.UP, Blocks.CARROT)
+	var plot: Agriculture.Plot = farm_world.farm.plots[soil]
+	tf.check(plot != null and not plot.irrigated, "rain fixture plot is non-irrigated")
+	plot.moisture = 0.0
+	farm_world.is_raining = true
+	farm_world.farm.advance(Agriculture.UPDATE_MINUTES)
+	tf.check(plot.moisture > 0.0 and plot.moisture <= Agriculture.MOIST_MINUTES,
+		"rain adds moisture to non-irrigated farmland on the farm tick")
+	plot.moisture = Agriculture.MOIST_MINUTES - 5.0
+	farm_world.farm.advance(Agriculture.UPDATE_MINUTES)
+	tf.equal(plot.moisture, Agriculture.MOIST_MINUTES, "rain moisture never exceeds MOIST_MINUTES")
+	farm_world.free()
+
+	var npc_world := _small_world()
+	var npc_soil := Vector3i(8, 10, 9)
+	npc_world.set_block(npc_soil, Blocks.FARMLAND)
+	npc_world.set_block(npc_soil + Vector3i.UP, Blocks.CARROT)
+	var npc_plot: Agriculture.Plot = npc_world.farm.plots[npc_soil]
+	npc_plot.growth = 20.0
+	npc_plot.moisture = 0.0
+	var npc := Villager.new()
+	npc.world = npc_world
+	npc.home_cell = Vector3i(8, 11, 8)
+	npc.position = Vector3(8.5, 11.0, 8.5)
+	npc.survival.inventory.restore({"stacks": [], "equipped": ""})
+	npc.survival.inventory.add("bucket_water")
+	npc_world.is_raining = false
+	var dry_job := VillagerFarming.next_job(npc, BedSites.NONE)
+	tf.equal(dry_job.get("action", ""), "water", "dry non-irrigated crop requests bucket watering")
+	npc_world.is_raining = true
+	var wet_job := VillagerFarming.next_job(npc, BedSites.NONE)
+	tf.check(wet_job.get("action", "") != "water" and wet_job.get("action", "") != "fill_bucket",
+		"rain suppresses redundant NPC bucket watering jobs")
+	npc.free()
+	npc_world.free()
+
+	tf.check(AudioLibrary.AMBIENCE.has("lake") and AudioLibrary.AMBIENCE.has("rain"),
+		"lake and rain ambience beds are mapped")
+	tf.check(AudioLibrary.LOOPING_AMBIENCE.has("lake") and AudioLibrary.LOOPING_AMBIENCE.has("rain"),
+		"lake and rain ambience beds loop")
+	var audio_world := _small_world()
+	audio_world.biome_environment = {"sea_level": 12}
+	tf.check(
+		AmbienceController.is_ocean_cell(audio_world, Vector3i(4, 12, 4))
+		and not AmbienceController.is_ocean_cell(audio_world, Vector3i(4, 13, 4)),
+		"sea-level water uses ocean ambience and inland water above it uses lake ambience"
+	)
+	audio_world.free()
+
 func _autonomous_campfire_cooking(tf: TestFramework) -> void:
 	tf.begin_suite("Village controller establishes a campfire and cooks")
 	var world := _small_world()
@@ -574,10 +698,10 @@ func _autonomous_campfire_cooking(tf: TestFramework) -> void:
 
 func _harvesting(tf: TestFramework) -> void:
 	tf.begin_suite("Timed voxel harvests")
-	tf.equal(Items.harvest_yields(Blocks.BUSH, Vector3i(1, 11, 1), 3297930436).get("food", 0), 8,
-		"wild berry bushes yield eight edible berries per harvest")
-	tf.equal(Items.harvest_yields(Blocks.BERRY_BUSH, Vector3i(2, 11, 1), 3297930436).get("food", 0), 8,
-		"modern berry bushes use the same eight-berry yield")
+	tf.equal(Items.harvest_yields(Blocks.BUSH, Vector3i(1, 11, 1), 3297930436).get("food", 0), 4,
+		"wild berry bushes yield four edible berries per harvest")
+	tf.equal(Items.harvest_yields(Blocks.BERRY_BUSH, Vector3i(2, 11, 1), 3297930436).get("food", 0), 4,
+		"modern berry bushes use the same four-berry yield")
 	var world := _small_world()
 	var bag := Inventory.new()
 	var work := HarvestAction.new()
@@ -626,6 +750,149 @@ func _harvesting(tf: TestFramework) -> void:
 	world.remove_block(plant + Vector3i.DOWN)
 	tf.check(not world.placed_resources.has(plant), "removing support clears ownership of the uprooted bush")
 	world.free()
+
+func _foraging_part2(tf: TestFramework) -> void:
+	tf.begin_suite("Part 2 ferns, apples, melons and berry rebalance")
+	# Ferns keep a shared plant shape and now yield wild seeds plus a small
+	# chance at an apple.
+	tf.check(Vegetation.SHAPES.has(Blocks.NATURAL_FERN), "fern has a Vegetation shape entry")
+	tf.check(Vegetation.mesh_for(Blocks.NATURAL_FERN) != null, "fern builds a valid shared plant mesh")
+	var fern_rule: Dictionary = Items.HARVEST.get(Blocks.NATURAL_FERN, {})
+	tf.check(bool(Vegetation.SHAPES.has(Blocks.NATURAL_FERN)) and not fern_rule.is_empty(), "fern has a harvest rule")
+	tf.equal(String(fern_rule.get("item", "")), "wheat_seed", "fern drops wild seeds")
+	tf.equal(String(fern_rule.get("bonus_item", "")), "apple", "fern has a small apple bonus")
+	tf.check(float(fern_rule.get("bonus_chance", 0.0)) > 0.0 and float(fern_rule.get("bonus_chance", 0.0)) < 0.5,
+		"fern apple chance is small")
+	# Apple and melon slice nutrition and item registrations.
+	tf.equal(Items.DEFINITIONS.get("apple", {}).get("category", ""), "food", "apple is a registered food item")
+	tf.equal(SurvivalBalance.nutrition("apple"), {"satiety": 10.0, "hydration": 0.0, "seconds": 5.0}, "apple nutrition matches spec")
+	tf.equal(Items.DEFINITIONS.get("melon_slice", {}).get("category", ""), "food", "melon slice is a registered food item")
+	tf.equal(SurvivalBalance.nutrition("melon_slice"), {"satiety": 16.0, "hydration": 12.0, "seconds": 6.0}, "melon slice nutrition matches spec")
+	tf.equal(Items.DEFINITIONS.get("melon_seeds", {}).get("category", ""), "seed", "melon seeds are a registered seed item")
+	for icon_id: String in ["apple", "melon_slice", "melon_seeds"]:
+		tf.check(VoxelWorld.PickupArt.icon(icon_id) != null, icon_id + " has inventory artwork")
+	# Melon block, atlas faces, harvest rule and crop registration.
+	var melon_definition: Dictionary = Blocks.DEFINITIONS.get(Blocks.MELON, {})
+	tf.check(bool(melon_definition.get("solid", false)) and bool(melon_definition.get("opaque", false)) and bool(melon_definition.get("placeable", false)),
+		"melon is a solid, opaque, placeable block")
+	tf.check(Blocks.face_uv_rect(Blocks.MELON, Vector3i.UP) != Blocks.face_uv_rect(Blocks.MELON, Vector3i.RIGHT),
+		"melon top and side use different atlas tiles")
+	var melon_rule: Dictionary = Items.HARVEST.get(Blocks.MELON, {})
+	tf.equal(String(melon_rule.get("item", "")), "melon_slice", "melon block harvests into slices")
+	tf.equal([int(melon_rule.get("quantity_min", 0)), int(melon_rule.get("quantity_max", 0))], [3, 5], "melon drops a 3 to 5 slice range")
+	tf.equal(String(melon_rule.get("bonus_item", "")), "melon_seeds", "melon has a seed bonus")
+	for sample in range(12):
+		var melon_yield := Items.harvest_yields(Blocks.MELON, Vector3i(sample, 11, 7), 99)
+		var slices := int(melon_yield.get("melon_slice", 0))
+		tf.check(slices >= 3 and slices <= 5, "melon harvest slice count stays inside the 3 to 5 range")
+		tf.equal(melon_yield, Items.harvest_yields(Blocks.MELON, Vector3i(sample, 11, 7), 99), "melon yield is stable for its cell")
+	tf.equal(Crops.from_seed("melon_seeds"), "melon", "melon seeds map to the melon crop")
+	tf.equal(Crops.from_block(Blocks.MELON), "melon", "melon block maps to the melon crop")
+	tf.check(Crops.TYPES.has("melon") and int(Crops.TYPES["melon"].block) == Blocks.MELON, "melon crop is registered")
+	tf.equal(String(Crops.TYPES["melon"].seed), "melon_seeds", "melon crop uses melon seeds")
+	var melon_output := Crops.harvest_yield("melon", Vector3i(17, 11, 23), 3297930436)
+	tf.equal(int(melon_output.get("melon_slice", 0)), 3, "melon crop harvest returns three slices")
+	tf.check(int(melon_output.get("melon_seeds", 0)) in [1, 2], "melon crop harvest returns one or two seeds")
+	# Villagers classify and gather the new food sources.
+	tf.equal(ResourceKinds.category_for_block(Blocks.NATURAL_FERN), "apple", "NPCs classify ferns as apples")
+	tf.equal(ResourceKinds.category_for_block(Blocks.MELON), "melon", "NPCs classify wild melons as melons")
+	tf.check(VillagerTasks.RESOURCES.has("apple") and VillagerTasks.RESOURCES.has("melon") and VillagerTasks.RESOURCES.has("melon_seeds"),
+		"NPC gather resources include apple and melon")
+	tf.equal(ResourceKinds.category_for_task_resource("melon_seeds"), "melon", "NPC melon seed requests map to melon memory")
+	# Version gating for wild clusters.
+	tf.check(WorldGenerator.uses_melon_clusters(15) and not WorldGenerator.uses_melon_clusters(14),
+		"natural melon clusters are gated to version 15")
+	tf.equal(WorldGenerator.MELON_CLUSTER_MAX, 2, "wild melon clusters contain at most two blocks")
+	tf.equal(WorldGenerator.MELON_CHANCE_TROPICAL, 0.012, "tropical melon cluster chance is reduced")
+	tf.equal(WorldGenerator.MELON_CHANCE_TEMPERATE, 0.001, "temperate melon cluster chance remains rare")
+	tf.equal(WorldGenerator.ROUND5_BERRY_ALLOCATION, 0.58, "berry bush allocation is slightly reduced")
+	tf.equal(WorldGenerator.FERN_SCATTER_FACTOR, 0.55, "fern scatter allocation is raised for visibility")
+	tf.equal(Items.harvest_seconds(Blocks.MELON, ""), 8.0, "wild melon takes eight seconds to break")
+	var fern_mesh := Trees.mesh_for(Blocks.NATURAL_FERN, 4)
+	tf.check(fern_mesh != null and fern_mesh.get_surface_count() > 0,
+		"fern marker builds a visible low-poly tree mesh")
+
+func _wild_food_fallback_and_dev_commands(tf: TestFramework) -> void:
+	tf.begin_suite("Wild-food maintenance fallback and weather dev command")
+	var world := _small_world()
+	var npc := Villager.new()
+	npc.world = world
+	npc.npc_id = "melon_eater_probe"
+	npc.position = Vector3(8.5, 11.0, 8.5)
+	_clear_food_inventory(npc.survival.inventory)
+	npc.survival.needs.satiety = 0.0
+	var melon := Vector3i(9, 11, 8)
+	var melon_set := world.set_block(melon, Blocks.MELON)
+	tf.check(melon_set and world.get_block(melon) == Blocks.MELON,
+		"wild melon is accepted above grass instead of being removed as an unsupported farm crop")
+	var tasks := npc.tasks
+	tasks._start(npc, {"action": "eat"}, true)
+	for _step in range(2200):
+		if tasks.current.is_empty():
+			break
+		tasks.tick(npc, 0.25)
+	tf.equal(tasks.last_need_result.get("status", ""), "completed",
+		"empty-handed hungry villager finds and eats a nearby wild melon")
+	tf.check(npc.survival.inventory.count("melon_slice") in [2, 3, 4],
+		"wild melon harvest supplies slices and immediately consumes one")
+	tf.check(npc.survival.pending.satiety.size() > 0,
+		"eating the wild melon begins satiety restoration")
+
+	var farmed_melon := melon + Vector3i(0, 1, 0)
+	world.set_block(melon, Blocks.FARMLAND)
+	world.set_block(farmed_melon, Blocks.MELON)
+	tasks.current = {"request": {"action": "gather", "resource": "melon"}}
+	tf.check(tasks._is_excluded_farmed_melon(npc, Blocks.MELON, farmed_melon),
+		"generic melon gathering excludes melons planted above farmland")
+	world.set_block(farmed_melon, Blocks.AIR)
+	world.set_block(melon, Blocks.GRASS)
+	tf.check(not tasks._is_excluded_farmed_melon(npc, Blocks.MELON, farmed_melon),
+		"generic melon gathering still accepts wild melons")
+	npc.free()
+	world.free()
+
+	var empty_world := _small_world()
+	var gatherer := Villager.new()
+	gatherer.world = empty_world
+	gatherer.npc_id = "absent_melon_probe"
+	gatherer.position = empty_world.spawn_position
+	var gather_tasks := gatherer.tasks
+	var inventory_before := gatherer.survival.inventory.save_data()
+	gather_tasks._start(gatherer, {"action": "gather", "resource": "melon"}, false)
+	for _step in range(2200):
+		if gather_tasks.current.is_empty():
+			break
+		gather_tasks.tick(gatherer, 0.25)
+	tf.equal(gather_tasks.last_result.get("status", ""), "failed",
+		"searching an empty world for wild melon fails cleanly")
+	tf.equal(gatherer.survival.inventory.save_data(), inventory_before,
+		"failed melon search leaves inventory unchanged")
+	gatherer.free()
+	empty_world.free()
+
+	var console_world := _small_world()
+	var owner := ConsoleMainProbe.new()
+	owner.world = console_world
+	owner.player = Player.new()
+	var console := DevConsole.new()
+	console.setup(owner)
+	console._register_commands()
+	tf.check(console.registry.has_command("rain"), "rain toggle command is registered")
+	tf.equal(console.execute("rain on"), "Rain enabled.", "rain command enables rain immediately")
+	tf.check(console_world.is_raining, "rain command updates authoritative weather state")
+	tf.equal(console.execute("rain off"), "Rain disabled.", "rain command disables rain immediately")
+	var all_result := console.execute("give_all consumables 1")
+	tf.check(all_result.contains("apple ×1") and all_result.contains("melon_slice ×1")
+		and all_result.contains("melon_seeds ×1"),
+		"give_all consumables includes apples, melon slices and melon seeds")
+	console.free()
+	owner.free()
+	console_world.free()
+
+func _clear_food_inventory(bag: Inventory) -> void:
+	for item: String in Items.ids_for_group("consumables"):
+		if String(Items.DEFINITIONS[item].get("category", "")) == "food":
+			bag.remove(item, bag.count(item))
 
 func _water_refill(tf: TestFramework) -> void:
 	tf.begin_suite("Refilling at natural water")
@@ -796,10 +1063,14 @@ func _tasks(tf: TestFramework) -> void:
 	jobs.tick(npc, SurvivalBalance.STONE_PICKAXE_SECONDS + 0.5)
 	tf.equal(npc.survival.inventory.count("stone"), 1, "crafted pickaxe mines stone")
 	# No food is available, so the meal task has to search and fail.
-	npc.survival.inventory.remove("food", npc.survival.inventory.count("food"))
+	_clear_food_inventory(npc.survival.inventory)
 	npc.survival.needs.satiety = 0.0
+	jobs._need_latched.erase("satiety")
+	jobs._need_suppressed_signatures.erase("food")
+	jobs._area_need_suppressions.clear()
+	jobs._cooldowns["eat"] = 0.0
 	jobs.tick(npc, 0.1)
-	for tick in range(80):
+	for tick in range(2200):
 		jobs.tick(npc, 0.1)
 		if jobs.current.is_empty():
 			break

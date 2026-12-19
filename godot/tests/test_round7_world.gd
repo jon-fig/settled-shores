@@ -306,12 +306,13 @@ func _legacy_generation(tf: TestFramework) -> void:
 		"the Round 7 balance is gated to the new version"
 	)
 	tf.equal(WorldGenerator.V11_NATURAL_VERSION, 11, "Round 7 worlds retain version 11")
-	tf.equal(WorldGenerator.NATURAL_VERSION, 14, "new worlds use the cobblestone surface generator")
-	tf.check(
-		WorldGenerator.uses_cobblestone_deposits(WorldGenerator.NATURAL_VERSION)
+		tf.equal(WorldGenerator.NATURAL_VERSION, 15, "new worlds use the wild melon generator")
+	tf.check(WorldGenerator.uses_cobblestone_deposits(WorldGenerator.NATURAL_VERSION)
 			and not WorldGenerator.uses_cobblestone_deposits(WorldGenerator.V13_WETLAND_VERSION),
-		"cobblestone deposits are gated to version 14"
-	)
+		"cobblestone deposits are gated to version 14")
+	tf.check(WorldGenerator.uses_melon_clusters(WorldGenerator.NATURAL_VERSION)
+			and not WorldGenerator.uses_melon_clusters(WorldGenerator.V14_COBBLESTONE_VERSION),
+		"wild melon clusters are gated to version 15")
 	tf.check(not WorldGenerator.uses_round5_vegetation(11), "v11 retains its planting rules")
 	var cactus_case := _generate_version(4242, 4, 4, GenSettings.preset("arid"), 12)
 	tf.check(_count(cactus_case.chunks, Blocks.NATURAL_CACTUS) > 0, "Arid vegetation includes cacti")

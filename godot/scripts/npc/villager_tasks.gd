@@ -12,6 +12,8 @@ signal work_sound(key: String, position: Vector3, gain: float)
 const RESOURCES := {"wood": Blocks.WOOD, "stone": Blocks.STONE, "food": Blocks.BERRY_BUSH,
 	"wheat_seed": Blocks.TALL_GRASS, "carrot": Blocks.WILD_CARROT,
 	"potato": Blocks.WILD_POTATO, "tomato": Blocks.WILD_TOMATO,
+	"apple": Blocks.NATURAL_FERN, "melon": Blocks.MELON,
+	"melon_slice": Blocks.MELON, "melon_seeds": Blocks.MELON,
 	"carrot_seeds": Blocks.WILD_CARROT, "potato_seeds": Blocks.WILD_POTATO,
 	"tomato_seeds": Blocks.WILD_TOMATO, "tomato_seed": Blocks.WILD_TOMATO}
 const TIMEOUT := 90.0
@@ -26,6 +28,11 @@ const NEED_COOLDOWN := 30.0
 const MAX_MEMORY_ATTEMPTS := 4
 const NEED_SEARCH_AREA_SIZE := 96
 const FOOD_NO_SOURCE_BACKOFF_MINUTES := 720.0
+## Ordered wild-food discovery used by an empty-handed maintenance eat task.
+const FOOD_FALLBACK_BLOCKS := [
+	Blocks.BUSH, Blocks.MELON, Blocks.NATURAL_FERN,
+	Blocks.WILD_CARROT, Blocks.WILD_POTATO, Blocks.WILD_TOMATO,
+]
 const WATER_SEARCH_BACKOFF_MINUTES := 480.0
 const WATER_APPROACH_TIMEOUT_BACKOFF_MINUTES := 120.0
 const NPC_TRADE_RANGE := 2.6
@@ -87,6 +94,7 @@ var _area_need_suppressions := {}
 ## A valid water source can still be a poor approach from one actor's current
 ## position. Skip that source briefly after an approach deadline, then retry.
 var _timed_out_water_sources := {}
+var _food_fallback_index := 0
 ## Lightweight counters consumed by benchmark-only instrumentation. These do
 ## not alter task selection or execution and remain bounded scalar values.
 var memory_metrics := {
@@ -405,6 +413,7 @@ func _reset_execution() -> void:
 	_memory_exhausted = false
 	_memory_last = Vector3i.ZERO
 	_target_stand = Vector3i.ZERO
+	_food_fallback_index = 0
 
 func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
 	if status == "failed" and reason == "Task timed out." and current.get("request", {}).get("action", "") == "drink":
@@ -709,7 +718,7 @@ func _check_needs(npc: Villager, delta: float) -> void:
 
 func _task_acquires_need(request: Dictionary, need: String) -> bool:
 	if need in ["eat", "satiety"]:
-		return request.get("action", "") == "eat" or (request.get("action", "") == "harvest") or (request.get("action", "") == "gather" and request.get("resource", "") in ["food", "carrot", "potato", "tomato"])
+		return request.get("action", "") == "eat" or (request.get("action", "") == "harvest") or (request.get("action", "") == "gather" and request.get("resource", "") in ["food", "carrot", "potato", "tomato", "apple", "melon", "melon_slice"])
 	if need in ["drink", "hydration"]:
 		return request.get("action", "") == "drink"
 	return false
@@ -859,7 +868,7 @@ func _stable_food_knowledge(npc: Villager, origin: Vector3i) -> Array[Dictionary
 ## discovery search. The task executor still revalidates the live block and
 ## route before collecting anything.
 func _remembered_food_request(npc: Villager) -> Dictionary:
-	var sources: Array[Array] = [["berry", "food"], ["carrot", "carrot"], ["potato", "potato"], ["tomato", "tomato"]]
+	var sources: Array[Array] = [["berry", "food"], ["melon", "melon"], ["apple", "apple"], ["carrot", "carrot"], ["potato", "potato"], ["tomato", "tomato"]]
 	var origin := npc.get_cell()
 	var best_resource := ""
 	var best_distance := INF
@@ -973,7 +982,7 @@ func tick(npc: Villager, delta: float) -> void:
 			_diagnostics = outcome
 		"eat":
 			if npc.survival.meal_slot() == -1 and current.maintenance:
-				_work_at_resource(npc, Blocks.BUSH, delta)
+				_work_at_resource(npc, FOOD_FALLBACK_BLOCKS[_food_fallback_index], delta)
 				return
 			error = npc.survival.recover("eat")
 			if error == "":
@@ -1511,6 +1520,8 @@ func _try_memory_candidate(npc: Villager, block: int) -> bool:
 			memory_metrics.personal_attempts += 1
 		var live := npc.world.get_block(cell)
 		var placed := npc.world.placed_resources.has(cell)
+		if _is_excluded_farmed_melon(npc, block, cell):
+			continue
 		var matches := ResourceKinds.matches_block(category, live, full_source)
 		if not matches or placed:
 			# The world has changed since the entry was recorded. Retain the
@@ -1627,7 +1638,12 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 				_diagnostics = found.duplicate()
 				_diagnostics.equipped = bag.equipped
 				_diagnostics.path_found = false
+				if _advance_food_fallback(npc, block, found):
+					return
 				_finish(npc, "failed", found.reason)
+				return
+			if _is_excluded_farmed_melon(npc, block, found.cell):
+				_skip[found.cell] = true
 				return
 			_diagnostics = _search.diagnostics()
 			_diagnostics.merge({
@@ -1732,6 +1748,41 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 			_finish(npc, "completed")
 		else:
 			_phase = ""
+
+func _is_excluded_farmed_melon(npc: Villager, block: int, cell: Vector3i) -> bool:
+	if block != Blocks.MELON or current.is_empty():
+		return false
+	var request: Dictionary = current.get("request", {})
+	var wild_melon_search := String(request.get("resource", "")) in ["melon", "melon_slice", "melon_seeds"]
+	return (wild_melon_search or (request.get("action", "") == "eat" and bool(current.get("maintenance", false)))) \
+		and npc.world.get_block(cell + Vector3i.DOWN) == Blocks.FARMLAND
+
+func _advance_food_fallback(npc: Villager, block: int, result: Dictionary) -> bool:
+	if current.is_empty() or not bool(current.get("maintenance", false)) \
+		or current.get("request", {}).get("action", "") != "eat" \
+		or String(result.get("code", "")) != "RESOURCE_NOT_FOUND" \
+		or _food_fallback_index >= FOOD_FALLBACK_BLOCKS.size() - 1:
+		return false
+	if FOOD_FALLBACK_BLOCKS[_food_fallback_index] != block:
+		return false
+	var category := ResourceKinds.category_for_block(block)
+	if category != "":
+		npc.failures.record_failure("eat", category, _task_origin, "RESOURCE_NOT_FOUND", npc.world.clock.total_minutes)
+	_food_fallback_index += 1
+	# Each candidate gets its own bounded ResourceSearch pass and skip set; the
+	# maintenance eat task remains active until all food classes are checked.
+	cancel_navigation()
+	_search = null
+	_phase = ""
+	_target = Vector3i.ZERO
+	_target_stand = Vector3i.ZERO
+	_skip.clear()
+	_memory_candidates.clear()
+	_memory_index = 0
+	_memory_attempted = 0
+	_memory_active = false
+	_memory_exhausted = false
+	return true
 
 func _valid_water_stand(npc: Villager, eye: Vector3, water: Vector3i) -> bool:
 	if not npc.world.is_walkable(npc.get_cell()) or npc.get_cell() != _target_stand:
