@@ -807,7 +807,7 @@ func _foraging_part2(tf: TestFramework) -> void:
 	tf.equal(WorldGenerator.MELON_CHANCE_TEMPERATE, 0.001, "temperate melon cluster chance remains rare")
 	tf.equal(WorldGenerator.ROUND5_BERRY_ALLOCATION, 0.58, "berry bush allocation is slightly reduced")
 	tf.equal(WorldGenerator.FERN_SCATTER_FACTOR, 0.55, "fern scatter allocation is raised for visibility")
-	tf.equal(Items.harvest_seconds(Blocks.MELON, ""), 8.0, "wild melon takes eight seconds to break")
+	tf.equal(Items.harvest_seconds(Blocks.MELON, ""), 5.0, "wild melon takes five seconds to break")
 	var fern_mesh := Trees.mesh_for(Blocks.NATURAL_FERN, 4)
 	tf.check(fern_mesh != null and fern_mesh.get_surface_count() > 0,
 		"fern marker builds a visible low-poly tree mesh")

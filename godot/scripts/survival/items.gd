@@ -91,7 +91,7 @@ const HARVEST := {
 	Blocks.NATURAL_WILLOW: {"item": "log", "quantity": 6, "seconds": SurvivalBalance.TREE_HAND_SECONDS, "tool": "axe", "tool_seconds": SurvivalBalance.TREE_AXE_SECONDS},
 	Blocks.NATURAL_REED: {"item": "stick", "quantity": 2, "seconds": SurvivalBalance.STICK_SECONDS},
 	Blocks.NATURAL_FERN: {"item": "wheat_seed", "chance": 0.6, "bonus_item": "apple", "bonus_chance": 0.15, "seconds": 0.2},
-	Blocks.MELON: {"item": "melon_slice", "quantity_min": 3, "quantity_max": 5, "bonus_item": "melon_seeds", "bonus_chance": 0.5, "seconds": 8.0},
+	Blocks.MELON: {"item": "melon_slice", "quantity_min": 3, "quantity_max": 5, "bonus_item": "melon_seeds", "bonus_chance": 0.5, "seconds": 5.0},
 	Blocks.LEAVES: {"item": "leaves", "seconds": 0.25},
 	Blocks.DIRT: {"item": "dirt", "seconds": SurvivalBalance.DIRT_SECONDS},
 	Blocks.GRASS: {"item": "dirt", "seconds": SurvivalBalance.DIRT_SECONDS},
