@@ -70,7 +70,9 @@ const V14_COBBLESTONE_VERSION := 14
 ## Version 15 adds natural solid melon clusters: common in Tropical, rare in
 ## Temperate and absent in Arid worlds. Earlier versions stay unchanged.
 const V15_MELON_VERSION := 15
-const NATURAL_VERSION := 15
+const V16_INLAND_FERNS := 16
+const V17_LEAF_SHRUBS := 17
+const NATURAL_VERSION := V17_LEAF_SHRUBS
 const PROTOTYPE_VERSION := NATURAL_VERSION
 const MELON_CHANCE_TROPICAL := 0.012
 const MELON_CHANCE_TEMPERATE := 0.001
@@ -272,7 +274,7 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 			tree_timing["planted"] = int(tree_timing["planted"]) + cacti
 			var reeds := _plant_reeds_ferns_v8(
 				chunks, heights, wetland_biomes, width, depth, center_x, center_z,
-				world_seed, water_columns, float(v8["vegetation"]), v8
+				world_seed, water_columns, float(v8["vegetation"]), v8, version >= V16_INLAND_FERNS
 			)
 			tree_timing["planted"] = int(tree_timing["planted"]) + reeds
 	else:
@@ -286,7 +288,7 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	if is_natural_version(version):
 		_scatter_v8_vegetation(
 			chunks, heights, wetland_biomes, width, depth, center_x, center_z,
-			world_seed, v8, water_columns, round4, round5
+			world_seed, v8, water_columns, round4, round5, version >= V17_LEAF_SHRUBS
 		)
 		if uses_melon_clusters(version):
 			_place_melon_clusters(
@@ -1273,7 +1275,8 @@ static func _scatter_v8_vegetation(
 	settings: Dictionary,
 	water: Dictionary,
 	round4 := true,
-	round5 := false
+	round5 := false,
+	leaf_shrubs := false
 ) -> void:
 	var vegetation := clampf(float(settings["vegetation"]), 0.0, 1.0)
 	if vegetation <= 0.0:
@@ -1341,7 +1344,10 @@ static func _scatter_v8_vegetation(
 			elif roll < berry_cutoff and patch > (0.48 if round5 else 0.62) and (definition.id in ["temperate_forest", "plains"] or (round5 and definition.id in ["snowy_highlands", "desert"])):
 				_set_block(chunks, x, y, z, Blocks.BERRY_BUSH)
 			elif roll < shrub_cutoff and patch > (0.50 if round5 else 0.55):
-				_set_block(chunks, x, y, z, Blocks.DECOR_SHRUB)
+				var shrub := Blocks.DECOR_SHRUB
+				if leaf_shrubs and habitat in ["plains", "temperate_forest", "wetlands"] and _hash01(x, z, world_seed + 1883) < 0.35:
+					shrub = Blocks.LEAVES
+				_set_block(chunks, x, y, z, shrub)
 			elif roll < crop_cutoff and crop_noise.get_noise_2d(x, z) > (0.12 if round5 else 0.18):
 				var crop_pick := _hash01(x + 37, z + 43, world_seed + 197)
 				if habitat == "plains" and crop_pick < 0.48:
@@ -1781,10 +1787,11 @@ static func _melon_near_greenery(
 static func _plant_reeds_ferns_v8(
 	chunks: Dictionary, heights: PackedInt32Array, biomes: PackedByteArray,
 	width: int, depth: int, center_x: float, center_z: float,
-	world_seed: int, water: Dictionary, vegetation: float, settings: Dictionary
+	world_seed: int, water: Dictionary, vegetation: float, settings: Dictionary, inland_ferns: bool
 ) -> int:
 	if vegetation <= 0.0:
 		return 0
+	var allow_inland := inland_ferns and not GenSettings.is_arid(settings)
 	var placed := 0
 	for z in range(2, depth - 2):
 		for x in range(2, width - 2):
@@ -1793,13 +1800,13 @@ static func _plant_reeds_ferns_v8(
 			var cell := Vector2i(x, z)
 			if water.has(cell):
 				continue
-			# Only place near water.
+			# Reeds need a bank. A sparse second roll admits inland ferns.
 			var near_water := false
 			for dir: Vector2i in DIRS_4:
 				if water.has(cell + dir) and absi(heights[z * width + x] - int(water[cell + dir])) <= 1:
 					near_water = true
 					break
-			if not near_water:
+			if not near_water and (not allow_inland or _hash01(x, z, world_seed + 1879) >= 0.035):
 				continue
 			var top := heights[z * width + x]
 			var ground := _get_block(chunks, x, top, z)
@@ -1808,13 +1815,13 @@ static func _plant_reeds_ferns_v8(
 			if _get_block(chunks, x, top + 1, z) != Blocks.AIR:
 				continue
 			var roll := _hash01(x, z, world_seed + 1801)
-			if roll < 0.20 * vegetation:
+			if near_water and roll < 0.20 * vegetation:
 				_set_block(chunks, x, top + 1, z, Blocks.NATURAL_REED)
 				placed += 1
 			else:
 				var habitat_id: String = Climate.DEFINITIONS[biomes[z * width + x]].id
 				var tropical_island := String(settings.get("custom_base", "")) == "tropical"
-				var fern_habitat := habitat_id in ["temperate_forest", "wetlands"] \
+				var fern_habitat := habitat_id in ["temperate_forest", "wetlands"] or (not near_water and habitat_id == "plains") \
 					or (tropical_island and habitat_id in ["plains", "temperate_forest"])
 				if roll < FERN_SCATTER_FACTOR * vegetation and ground != Blocks.SAND and fern_habitat:
 					_set_block(chunks, x, top + 1, z, Blocks.NATURAL_FERN)
