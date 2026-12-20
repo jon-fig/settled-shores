@@ -30,25 +30,28 @@ func _layout(tf: TestFramework) -> void:
 func _uv(tf: TestFramework) -> void:
 	tf.begin_suite("Atlas UV compatibility")
 	for tier: int in [TIER.LEGACY, TIER.DETAILED]:
-		var atlas := float(TerrainAtlas.atlas_px(tier))
+		var atlas_width := float(TerrainAtlas.atlas_width_px(tier))
+		var atlas_height := float(TerrainAtlas.atlas_height_px(tier))
 		var inside := true
 		var sized := true
 		for index in range(TerrainAtlas.TILE_COUNT):
 			var rect := TerrainAtlas.uv_rect(index, tier)
 			inside = inside and rect.position.x >= 0.0 and rect.position.y >= 0.0 and rect.end.x <= 1.0 and rect.end.y <= 1.0
-			sized = sized and is_equal_approx(rect.size.x * atlas, float(TerrainAtlas.tile_px(tier)))
+			sized = sized and is_equal_approx(rect.size.x * atlas_width, float(TerrainAtlas.tile_px(tier))) \
+				and is_equal_approx(rect.size.y * atlas_height, float(TerrainAtlas.tile_px(tier)))
 		tf.check(inside, "tier %d tiles stay inside the unit square" % tier)
 		tf.check(sized, "tier %d tiles keep their pixel size in UVs" % tier)
-		var gap := float(TerrainAtlas.padding_px(tier) * 2) / atlas
+		var horizontal_gap := float(TerrainAtlas.padding_px(tier) * 2) / atlas_width
+		var vertical_gap := float(TerrainAtlas.padding_px(tier) * 2) / atlas_height
 		var first := TerrainAtlas.uv_rect(0, tier)
 		var right := TerrainAtlas.uv_rect(1, tier)
 		var below := TerrainAtlas.uv_rect(TerrainAtlas.TILE_COLUMNS, tier)
-		tf.check(is_equal_approx(right.position.x - first.end.x, gap), "horizontal neighbours keep both padding bands at tier %d" % tier)
-		tf.check(is_equal_approx(below.position.y - first.end.y, gap), "vertical neighbours keep both padding bands at tier %d" % tier)
+		tf.check(is_equal_approx(right.position.x - first.end.x, horizontal_gap), "horizontal neighbours keep both padding bands at tier %d" % tier)
+		tf.check(is_equal_approx(below.position.y - first.end.y, vertical_gap), "vertical neighbours keep both padding bands at tier %d" % tier)
 	# The legacy layout must stay exactly where the previous mesher put it.
 	tf.equal(
 		TerrainAtlas.uv_rect(TerrainAtlas.STONE, TIER.LEGACY),
-		Rect2(Vector2(104, 8) / 128.0, Vector2.ONE * (16.0 / 128.0)),
+		Rect2(Vector2(104.0 / 128.0, 8.0 / 160.0), Vector2(16.0 / 128.0, 16.0 / 160.0)),
 		"legacy stone UVs match the previous atlas layout"
 	)
 	# Padding scales with the tile, so a tile covers the same fraction of the

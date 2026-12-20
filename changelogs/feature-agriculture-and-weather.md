@@ -46,3 +46,9 @@ The implementation pass recorded 562 focused survival checks and 211 LLM checks 
 - **Open follow-ups:** Arid survival consistency and Tropical 20-day verification remain untested or unresolved. The overnight campaign paused after Arid iteration 14; no Tropical run was made.
 
 Verification for the wrap-up: Godot headless import passed; `tests/run_llm.gd` passed **211/211**; `git diff --check` passed. Focused survival checks during the final tuning iterations passed **603/603** before this wrap-up validation.
+
+## CI expectation refresh — 2026-12-20
+
+- Update crop registry and `crop_list` checks for the fifth crop, melon.
+- Update terrain atlas UV checks to use its rectangular 4×5 sheet dimensions, preserving the actual legacy stone tile coordinates and validating padding independently on both axes.
+- Full headless suite: **5,085 checks, 0 failures**; Godot import and `git diff --check` passed.

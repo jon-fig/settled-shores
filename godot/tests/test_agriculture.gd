@@ -87,7 +87,7 @@ func _sim_speed_reset(tf: TestFramework) -> void:
 
 func _definitions(tf: TestFramework) -> void:
 	tf.begin_suite("Agriculture: crop definitions")
-	tf.equal(Crops.TYPES.size(), 4, "four crop definitions exist")
+	tf.equal(Crops.TYPES.size(), 5, "five crop definitions exist")
 	tf.equal(int(Crops.TYPES["wheat"]["minutes"]), 3 * Crops.DAY, "wheat matures in three days")
 	tf.equal(int(Crops.TYPES["carrot"]["minutes"]), 2 * Crops.DAY, "carrots mature in two days")
 	tf.equal(int(Crops.TYPES["potato"]["minutes"]), 3 * Crops.DAY, "potatoes mature in three days")

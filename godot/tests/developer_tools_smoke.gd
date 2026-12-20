@@ -365,7 +365,7 @@ func _simulation_controls(tf: TestFramework, main) -> void:
 	for name: String in ["farm_info", "farm_stats", "crop_list", "sim_speed", "time_advance"]:
 		tf.check(console.registry.has_command(name), "the console registers %s" % name)
 	var listed: Variant = JSON.parse_string(console.execute("crop_list"))
-	tf.check(listed is Dictionary and (listed as Dictionary).size() == 4, "crop_list reports four crops")
+	tf.check(listed is Dictionary and (listed as Dictionary).size() == 5, "crop_list reports five crops")
 	var stats: Variant = JSON.parse_string(console.execute("farm_stats"))
 	tf.check(stats is Dictionary and (stats as Dictionary).has("plots"), "farm_stats returns structured plot counts")
 
