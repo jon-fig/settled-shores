@@ -12,7 +12,7 @@ signal work_sound(key: String, position: Vector3, gain: float)
 const RESOURCES := {"wood": Blocks.WOOD, "stone": Blocks.STONE, "food": Blocks.BERRY_BUSH,
 	"wheat_seed": Blocks.TALL_GRASS, "carrot": Blocks.WILD_CARROT,
 	"potato": Blocks.WILD_POTATO, "tomato": Blocks.WILD_TOMATO,
-	"apple": Blocks.NATURAL_FERN, "melon": Blocks.MELON,
+	"apple": Blocks.NATURAL_FERN, "melon": Blocks.MELON, "coconut": Blocks.NATURAL_PALM,
 	"melon_slice": Blocks.MELON, "melon_seeds": Blocks.MELON,
 	"carrot_seeds": Blocks.WILD_CARROT, "potato_seeds": Blocks.WILD_POTATO,
 	"tomato_seeds": Blocks.WILD_TOMATO, "tomato_seed": Blocks.WILD_TOMATO}
@@ -28,9 +28,10 @@ const NEED_COOLDOWN := 30.0
 const MAX_MEMORY_ATTEMPTS := 4
 const NEED_SEARCH_AREA_SIZE := 96
 const FOOD_NO_SOURCE_BACKOFF_MINUTES := 720.0
+const FOOD_SEARCH_TIMEOUT_BACKOFF_MINUTES := 120.0
 ## Ordered wild-food discovery used by an empty-handed maintenance eat task.
 const FOOD_FALLBACK_BLOCKS := [
-	Blocks.BUSH, Blocks.MELON, Blocks.NATURAL_FERN,
+	Blocks.BUSH, Blocks.NATURAL_PALM, Blocks.MELON, Blocks.NATURAL_FERN,
 	Blocks.WILD_CARROT, Blocks.WILD_POTATO, Blocks.WILD_TOMATO,
 ]
 const WATER_SEARCH_BACKOFF_MINUTES := 480.0
@@ -95,6 +96,7 @@ var _area_need_suppressions := {}
 ## position. Skip that source briefly after an approach deadline, then retry.
 var _timed_out_water_sources := {}
 var _food_fallback_index := 0
+var _food_search_timeout_backoffs: Dictionary = {}
 ## Lightweight counters consumed by benchmark-only instrumentation. These do
 ## not alter task selection or execution and remain bounded scalar values.
 var memory_metrics := {
@@ -418,6 +420,15 @@ func _reset_execution() -> void:
 func _finish(npc: Villager, status: String, reason := "") -> Dictionary:
 	if status == "failed" and reason == "Task timed out." and current.get("request", {}).get("action", "") == "drink":
 		_backoff_water_source(npc)
+	if status == "failed" and reason == "Task timed out." and bool(current.get("maintenance", false)) \
+		and current.get("request", {}).get("action", "") == "eat" and _search != null \
+		and _search.status == "searching" and _food_fallback_index < FOOD_FALLBACK_BLOCKS.size():
+		# A search deadline is not proof that a food source is absent. Temporarily
+		# move this candidate behind the other food classes so each new eat task
+		# does not restart the same truncated search from the beginning.
+		var timed_out_block: int = FOOD_FALLBACK_BLOCKS[_food_fallback_index]
+		_food_search_timeout_backoffs[timed_out_block] = npc.world.clock.total_minutes \
+			+ FOOD_SEARCH_TIMEOUT_BACKOFF_MINUTES
 	var failed_need_kind := String(active_objective.get("kind", "")) \
 		if status == "failed" and active_objective.get("kind", "") in ["food", "water"] else ""
 	var result: Dictionary = current.request.duplicate(true)
@@ -670,6 +681,26 @@ func _check_needs(npc: Villager, delta: float) -> void:
 		if reserve < lowest:
 			lowest = reserve
 			candidate = action
+	# Hydrating food is an emergency bridge when a water approach keeps failing.
+	# Use a carried meal only at the critical threshold, and only when no
+	# hydration restoration is already queued; ordinary food prioritization and
+	# explicit villager orders remain unchanged.
+	var meal_slot := npc.survival.meal_slot()
+	var has_hydrating_meal := meal_slot >= 0 and float(SurvivalBalance.nutrition(
+		String(npc.survival.inventory.slot_at(meal_slot).get("item", ""))).get("hydration", 0.0)) > 0.0
+	if has_hydrating_meal and float(npc.survival.needs.hydration) \
+		+ npc.survival.pending_gain("hydration") <= critical_threshold:
+		var active_action := String(current.get("request", {}).get("action", ""))
+		if active_action == "eat":
+			return
+		if current.is_empty() or (bool(current.get("maintenance", false)) and active_action == "drink"):
+			if active_action == "drink":
+				if _phase == "approaching":
+					# The next water task must not immediately select the same
+					# long-running source/stand after this survival interruption.
+					_backoff_water_source(npc)
+				_finish(npc, "cancelled", "Using carried hydrating food before retrying water.")
+			candidate = "eat"
 	if candidate in ["eat", "drink"]:
 		if candidate == "eat" and float(npc.survival.needs.satiety) > critical_threshold \
 			and npc.controller is VillageController:
@@ -888,9 +919,9 @@ func _clear_objective() -> void:
 		"target_id": "", "started_at": 0.0, "attempt_sig": "", "failure_count": 0}
 
 ## Preventive hydration applies only when the villager already carries water or
-## an empty flask and knows a water source. Food prevention applies only when a
-## meal is already in the bag; otherwise the original urgent threshold still
-## allows a hungry villager to search for wild food or harvest a mature crop.
+## an empty flask and knows a water source. Food discovery starts early enough
+## for an empty-handed villager to search and reach a wild source before reserves
+## become critical.
 func _need_threshold(npc: Villager, key: String) -> float:
 	var bag := npc.survival.inventory
 	if key == "hydration":
@@ -902,8 +933,13 @@ func _need_threshold(npc: Villager, key: String) -> float:
 	if key == "satiety":
 		if npc.survival.meal_slot() != -1:
 			return preventive_threshold
-		return low_threshold
+		return PREVENTIVE_SATIETY
 	return low_threshold
+
+func _should_pause_task_timeout(npc: Villager) -> bool:
+	if String(current.get("request", {}).get("action", "")) != "rest":
+		return false
+	return rest.phase == "sleeping" or (rest.phase == "grounded" and npc.is_on_floor())
 
 func tick(npc: Villager, delta: float) -> void:
 	if _social_suspended:
@@ -913,8 +949,10 @@ func tick(npc: Villager, delta: float) -> void:
 		return
 	# Travel and search have a deadline. A character making progress at rest
 	# may need hours of world time, including on very slow worlds.
-	var awaiting_navigation := npc.navigation_pending() or rest._route != null or (_search != null and _search.status == "searching")
-	if not awaiting_navigation and rest.phase != "sleeping" and not (rest.phase == "grounded" and npc.is_on_floor()):
+	# Search and route requests are bounded work, so they must consume the active
+	# task budget too. Pausing the clock while navigation was pending let a stale
+	# water route hold a villager indefinitely and suppress every other need.
+	if not _should_pause_task_timeout(npc):
 		_apply_route_timeout(npc)
 		current.remaining -= delta
 	if current.remaining <= 0.0:
@@ -982,7 +1020,7 @@ func tick(npc: Villager, delta: float) -> void:
 			_diagnostics = outcome
 		"eat":
 			if npc.survival.meal_slot() == -1 and current.maintenance:
-				_work_at_resource(npc, FOOD_FALLBACK_BLOCKS[_food_fallback_index], delta)
+				_work_at_resource(npc, _food_fallback_block(npc), delta)
 				return
 			error = npc.survival.recover("eat")
 			if error == "":
@@ -1685,6 +1723,9 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 		if npc.is_walking():
 			return
 		if not HarvestAction.can_reach(npc.world, eye, _target):
+			if block == Blocks.SPRING:
+				if _move_to_alternate_water_stand(npc):
+					return
 			if _memory_active:
 				npc.memory.mark_failure(_target, npc.world.clock.total_minutes)
 				if _try_memory_candidate(npc, block):
@@ -1701,9 +1742,7 @@ func _work_at_resource(npc: Villager, block: int, delta: float) -> void:
 				active_objective.target_id = str(block)
 		if block == Blocks.SPRING:
 			if not _valid_water_stand(npc, eye, _target):
-				_target_stand = _water_refill_stand(npc, _target)
-				if _target_stand == Vector3i.ZERO or _target_stand == npc.get_cell() \
-					or not npc.move_to_cell(_target_stand, NavigationPolicy.FARM_NODES):
+				if not _move_to_alternate_water_stand(npc):
 					_retry(npc, "No reachable stand beside water.")
 					return
 				_phase = "approaching"
@@ -1784,6 +1823,17 @@ func _advance_food_fallback(npc: Villager, block: int, result: Dictionary) -> bo
 	_memory_exhausted = false
 	return true
 
+func _food_fallback_block(npc: Villager) -> int:
+	var now := npc.world.clock.total_minutes
+	while _food_fallback_index < FOOD_FALLBACK_BLOCKS.size() - 1:
+		var block: int = FOOD_FALLBACK_BLOCKS[_food_fallback_index]
+		var backoff_until := float(_food_search_timeout_backoffs.get(block, 0.0))
+		if backoff_until <= now:
+			_food_search_timeout_backoffs.erase(block)
+			break
+		_food_fallback_index += 1
+	return FOOD_FALLBACK_BLOCKS[min(_food_fallback_index, FOOD_FALLBACK_BLOCKS.size() - 1)]
+
 func _valid_water_stand(npc: Villager, eye: Vector3, water: Vector3i) -> bool:
 	if not npc.world.is_walkable(npc.get_cell()) or npc.get_cell() != _target_stand:
 		return false
@@ -1791,23 +1841,41 @@ func _valid_water_stand(npc: Villager, eye: Vector3, water: Vector3i) -> bool:
 		return false
 	return HarvestAction.can_reach(npc.world, eye, Vector3(water) + Vector3.ONE * 0.5)
 
-func _water_refill_stand(npc: Villager, water: Vector3i) -> Vector3i:
+func _water_refill_stand(npc: Villager, water: Vector3i, excluded_stand := Vector3i.ZERO) -> Vector3i:
 	var stands: Array[Vector3i] = []
-	for direction: Vector2i in VoxelNavigation.DIRS_4:
-		for dy: int in [1, 0, 2, -1]:
-			var stand := water + Vector3i(direction.x, dy, direction.y)
-			if stand == npc.get_cell():
+	# Steep banks and shoreline blocks can make every directly adjacent cell
+	# unusable even though the water remains interactable from nearby ground.
+	# Search only within the existing refill interaction radius.
+	for dx in range(-3, 4):
+		for dz in range(-3, 4):
+			if dx == 0 and dz == 0:
 				continue
-			if not npc.world.is_walkable(stand):
-				continue
-			var stand_eye := VoxelNavigation.center_of(stand) + Vector3.UP * 1.35
-			if not _refill_search_contains(stand_eye, water):
-				continue
-			if HarvestAction.can_reach(npc.world, stand_eye, Vector3(water) + Vector3.ONE * 0.5):
+			for dy: int in [1, 0, 2, -1]:
+				var stand := water + Vector3i(dx, dy, dz)
+				if stand == npc.get_cell() or stand == excluded_stand:
+					continue
+				if not npc.world.is_walkable(stand):
+					continue
 				stands.append(stand)
 	stands.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
 		return a.distance_squared_to(npc.get_cell()) < b.distance_squared_to(npc.get_cell()))
-	return stands[0] if not stands.is_empty() else Vector3i.ZERO
+	for stand: Vector3i in stands:
+		var stand_eye := VoxelNavigation.center_of(stand) + Vector3.UP * 1.35
+		if not _refill_search_contains(stand_eye, water):
+			continue
+		if HarvestAction.can_reach(npc.world, stand_eye, Vector3(water) + Vector3.ONE * 0.5):
+			return stand
+	return Vector3i.ZERO
+
+func _move_to_alternate_water_stand(npc: Villager) -> bool:
+	var alternate_stand := _water_refill_stand(npc, _target, _target_stand)
+	if alternate_stand == Vector3i.ZERO or alternate_stand == npc.get_cell():
+		return false
+	if not npc.move_to_cell(alternate_stand, NavigationPolicy.FARM_NODES):
+		return false
+	_target_stand = alternate_stand
+	current["route_timeout_applied"] = false
+	return true
 
 static func _refill_search_contains(eye: Vector3, water: Vector3i) -> bool:
 	var source := Vector3i(roundi(eye.x), roundi(eye.y), roundi(eye.z))

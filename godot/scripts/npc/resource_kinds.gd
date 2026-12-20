@@ -19,6 +19,7 @@ const CATEGORY_LABELS := {
 	"tomato": "wild tomatoes",
 	"apple": "apples",
 	"melon": "wild melons",
+	"coconut": "coconuts",
 	"campfire": "campfires",
 	"seed": "seeds",
 	"wood": "wood",
@@ -47,9 +48,10 @@ const TASK_RESOURCES := {
 	"melon": "melon",
 	"melon_seeds": "melon",
 	"melon_slice": "melon",
+	"coconut": "coconut",
 }
 
-const FOOD_CATEGORIES := ["berry", "carrot", "potato", "tomato", "apple", "melon", "crop"]
+const FOOD_CATEGORIES := ["berry", "carrot", "potato", "tomato", "apple", "melon", "coconut", "crop"]
 const WATER_CATEGORIES := ["water"]
 
 ## The memory category for a task's concrete target block.
@@ -64,6 +66,8 @@ static func category_for_block(block: int) -> String:
 		return "melon"
 	if block == Blocks.NATURAL_FERN:
 		return "apple"
+	if block == Blocks.NATURAL_PALM:
+		return "coconut"
 	if Blocks.is_crop(block):
 		return "crop"
 	if Items.yields_logs(block):
@@ -118,6 +122,8 @@ static func matches_block(category: String, block: int, full_source_only := fals
 			return block == Blocks.NATURAL_FERN
 		"melon":
 			return block == Blocks.MELON
+		"coconut":
+			return block == Blocks.NATURAL_PALM
 		"stone":
 			return block == Blocks.STONE or block == Blocks.LOOSE_STONE
 		"cobblestone":

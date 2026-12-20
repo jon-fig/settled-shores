@@ -72,9 +72,15 @@ const V14_COBBLESTONE_VERSION := 14
 const V15_MELON_VERSION := 15
 const V16_INLAND_FERNS := 16
 const V17_LEAF_SHRUBS := 17
-const NATURAL_VERSION := V17_LEAF_SHRUBS
+const V18_FOOD_BALANCE := 18
+const V19_HIGHLAND_FOOD := 19
+const V20_HIGHLAND_BERRY_BOOST := 20
+const NATURAL_VERSION := V20_HIGHLAND_BERRY_BOOST
 const PROTOTYPE_VERSION := NATURAL_VERSION
-const MELON_CHANCE_TROPICAL := 0.012
+const MELON_CHANCE_TROPICAL := 0.004
+const TEMPERATE_BERRY_ALLOCATION := 0.54
+const HIGHLAND_BERRY_ALLOCATION := 1.40
+const HIGHLAND_BERRY_ALLOCATION_V20 := 2.20
 const MELON_CHANCE_TEMPERATE := 0.001
 const MELON_CLUSTER_MAX := 2
 const FERN_SCATTER_FACTOR := 0.55
@@ -288,12 +294,15 @@ static func generate(chunks: Dictionary, world_seed: int, chunks_x: int, chunks_
 	if is_natural_version(version):
 		_scatter_v8_vegetation(
 			chunks, heights, wetland_biomes, width, depth, center_x, center_z,
-			world_seed, v8, water_columns, round4, round5, version >= V17_LEAF_SHRUBS
+			world_seed, v8, water_columns, round4, round5, version >= V17_LEAF_SHRUBS,
+			version >= V18_FOOD_BALANCE and v8 == GenSettings.preset("temperate"),
+			HIGHLAND_BERRY_ALLOCATION_V20 if version >= V20_HIGHLAND_BERRY_BOOST and v8 == GenSettings.preset("highland") \
+			else (HIGHLAND_BERRY_ALLOCATION if version >= V19_HIGHLAND_FOOD and v8 == GenSettings.preset("highland") else 0.0)
 		)
 		if uses_melon_clusters(version):
 			_place_melon_clusters(
 				chunks, heights, wetland_biomes, width, depth, center_x, center_z,
-				world_seed, water_columns, v8
+				world_seed, water_columns, v8, version >= V18_FOOD_BALANCE
 			)
 	elif version >= 3:
 		_scatter_vegetation(chunks, heights, width, depth, center_x, center_z, world_seed, water_columns)
@@ -1276,7 +1285,7 @@ static func _scatter_v8_vegetation(
 	water: Dictionary,
 	round4 := true,
 	round5 := false,
-	leaf_shrubs := false
+	leaf_shrubs := false, temperate_balance := false, highland_berry_allocation := 0.0
 ) -> void:
 	var vegetation := clampf(float(settings["vegetation"]), 0.0, 1.0)
 	if vegetation <= 0.0:
@@ -1321,7 +1330,8 @@ static func _scatter_v8_vegetation(
 				continue
 			var density := vegetation * (0.10 + patch * 0.55) * factor * 0.26
 			var roll := _hash01(x + 3, z + 9, world_seed + 181)
-			var berry_cutoff := density * (ROUND5_BERRY_ALLOCATION if round5 else 0.055)
+			var berry_allocation := highland_berry_allocation if highland_berry_allocation > 0.0 else (TEMPERATE_BERRY_ALLOCATION if temperate_balance else (ROUND5_BERRY_ALLOCATION if round5 else 0.055))
+			var berry_cutoff := density * berry_allocation
 			var shrub_cutoff := density * (0.72 if round5 else 0.11)
 			var crop_cutoff := density * (0.88 if round5 else 0.18)
 			var flower_cutoff := density * (0.90 if round5 else 0.38)
@@ -1700,7 +1710,7 @@ static func _place_cactus(chunks: Dictionary, x: int, top: int, z: int, world_se
 static func _place_melon_clusters(
 	chunks: Dictionary, heights: PackedInt32Array, biomes: PackedByteArray,
 	width: int, depth: int, center_x: float, center_z: float,
-	world_seed: int, water: Dictionary, settings: Dictionary
+	world_seed: int, water: Dictionary, settings: Dictionary, current_balance := true
 ) -> int:
 	if GenSettings.is_arid(settings):
 		return 0
@@ -1710,7 +1720,8 @@ static func _place_melon_clusters(
 	var allowed: Array = settings.get("allowed_biomes", [])
 	var tropical := String(settings.get("custom_base", "")) == "tropical" or (
 		allowed.size() == 2 and allowed.has("plains") and allowed.has("temperate_forest"))
-	var chance := (MELON_CHANCE_TROPICAL if tropical else MELON_CHANCE_TEMPERATE) * (0.50 + vegetation)
+	var tropical_chance := MELON_CHANCE_TROPICAL if current_balance else 0.012
+	var chance := (tropical_chance if tropical else MELON_CHANCE_TEMPERATE) * (0.50 + vegetation)
 	var placed := 0
 	for z in range(2, depth - 2):
 		for x in range(2, width - 2):

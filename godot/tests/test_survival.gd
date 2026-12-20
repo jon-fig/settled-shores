@@ -1,5 +1,7 @@
 extends RefCounted
 
+const GenSettings = preload("res://scripts/world/generation_settings.gd")
+
 class ControllerProbe extends NpcController:
 	var updates := 0
 
@@ -17,11 +19,13 @@ func run(tf: TestFramework) -> void:
 	_character_family(tf)
 	_inventory(tf)
 	_seed_items(tf)
+	_highland_berry_generation(tf)
 	_recipes(tf)
 	_nutrition_values(tf)
 	_time_and_needs(tf)
 	_death_and_state_logging(tf)
 	_area_need_search_suppression(tf)
+	_critical_hydrating_food_fallback(tf)
 	_seeded_replant_priority(tf)
 	_wheat_seed_fallback(tf)
 	_rain_weather(tf)
@@ -40,6 +44,7 @@ func run(tf: TestFramework) -> void:
 	_tasks(tf)
 	_utility_crafting_tasks(tf)
 	_village_routine(tf)
+	_fallback_gather_soft_caps(tf)
 	_hungry_farm_maintenance(tf)
 	_home_return_routine(tf)
 	_player_progression(tf)
@@ -344,6 +349,20 @@ func _death_and_state_logging(tf: TestFramework) -> void:
 	manager.advance_dead_bodies()
 	tf.check(manager.npcs.is_empty(), "dead body is removed after six in-game hours")
 	manager.free()
+	var edge_npc := Villager.new()
+	edge_npc.world = world
+	edge_npc.position = Vector3(6.5, 11.0, 6.5)
+	edge_npc._last_safe_position = edge_npc.position
+	edge_npc.tasks.current = {"request":{"action":"drink"},"status":"running","retries":0,"collected":0,"remaining":60.0,"maintenance":true,"task_id":"edge:1"}
+	edge_npc.tasks.suspended = {"request":{"action":"gather","resource":"food"},"status":"suspended","retries":0,"collected":0,"remaining":45.0,"maintenance":false,"task_id":"edge:2"}
+	var edge_terminal_results: Array[Dictionary] = []
+	edge_npc.tasks.finished.connect(func(result: Dictionary) -> void: edge_terminal_results.append(result))
+	edge_npc.position = Vector3(200.0, -2.0, 6.5)
+	tf.check(edge_npc._recover_from_world_bounds(), "villager leaving finite terrain returns to its last safe grounded position")
+	tf.equal(edge_npc.position, Vector3(6.5, 11.0, 6.5), "world-edge recovery restores a valid walkable position")
+	tf.check(edge_npc.tasks.current.is_empty() and edge_npc.tasks.suspended.is_empty() and edge_terminal_results.size() == 2,
+		"world-edge recovery cancels both the active need and suspended job cleanly")
+	edge_npc.free()
 	world.free()
 
 	var log_path := "user://test_npc_state_%d.jsonl" % OS.get_process_id()
@@ -381,11 +400,30 @@ func _death_and_state_logging(tf: TestFramework) -> void:
 	var water_npc := Villager.new()
 	water_npc.world = water_world
 	water_npc.position = Vector3(7.5, 11.0, 8.5)
+	# Feet just below the walkable surface, as seen on the Arid bank.
+	var physical_start := Vector3i(3, 10, 8)
+	var route_search := ResourceSearch.new(physical_start)
+	var route := route_search.step(water_world, Blocks.SPRING, {})
+	for step_index in 256:
+		if route.status != "searching":
+			break
+		route = route_search.step(water_world, Blocks.SPRING, {})
+	tf.check(route_search.matches_origin(physical_start), "water discovery remains anchored to the stationary actor")
+	tf.check(route.get("status") == "found" and route.get("start") == VoxelNavigation.snap_to_walkable(water_world, physical_start).cell, "water route advertises its walkable starting cell")
 	var replacement_stand := water_npc.tasks._water_refill_stand(water_npc, water_cell)
 	tf.check(replacement_stand != Vector3i.ZERO and replacement_stand != water_npc.get_cell(), "invalid current water stand is excluded while selecting a replacement")
+	var second_water_stand := water_npc.tasks._water_refill_stand(water_npc, water_cell, replacement_stand)
+	tf.check(second_water_stand == Vector3i.ZERO or second_water_stand != replacement_stand,
+		"failed water reach validation can select a different adjacent stand")
 	water_npc.remember_resource(water_cell, "water", Blocks.SPRING, replacement_stand, 0.0)
 	water_npc.tasks.current = {"request":{"action":"drink"},"status":"running","retries":0}
 	water_npc.tasks._target = water_cell
+	water_npc.tasks._target_stand = replacement_stand
+	water_npc.tasks.current["route_timeout_applied"] = true
+	tf.check(water_npc.tasks._move_to_alternate_water_stand(water_npc),
+		"failed actual-position water reach redirects to another adjacent stand")
+	tf.check(not bool(water_npc.tasks.current.get("route_timeout_applied", true)),
+		"water stand redirect starts a fresh bounded route timeout")
 	water_npc.tasks._memory_active = true
 	water_npc.tasks._retry(water_npc, "No reachable stand beside water.")
 	var water_memory := water_npc.resource_candidates("water", water_npc.get_cell(), 48.0)
@@ -409,6 +447,28 @@ func _death_and_state_logging(tf: TestFramework) -> void:
 	water_world.clock.total_minutes += VillagerTasks.WATER_APPROACH_TIMEOUT_BACKOFF_MINUTES + 1.0
 	timeout_tasks._start(water_npc, {"action":"drink"}, true)
 	tf.check(not timeout_tasks._skip.has(water_cell), "water source becomes eligible again after the short backoff")
+	var food_timeout_tasks := VillagerTasks.new()
+	food_timeout_tasks._start(water_npc, {"action":"eat"}, true)
+	food_timeout_tasks._search = ResourceSearch.new(water_npc.get_cell())
+	food_timeout_tasks._search.status = "searching"
+	food_timeout_tasks._finish(water_npc, "failed", "Task timed out.")
+	tf.check(float(food_timeout_tasks._food_search_timeout_backoffs.get(Blocks.BUSH, 0.0))
+		== water_world.clock.total_minutes + VillagerTasks.FOOD_SEARCH_TIMEOUT_BACKOFF_MINUTES,
+		"timed-out food discovery temporarily backs off its current candidate")
+	food_timeout_tasks._start(water_npc, {"action":"eat"}, true)
+	tf.equal(food_timeout_tasks._food_fallback_block(water_npc), Blocks.NATURAL_PALM,
+		"the next hungry search advances to another wild-food candidate after a timeout")
+	water_world.clock.total_minutes += VillagerTasks.FOOD_SEARCH_TIMEOUT_BACKOFF_MINUTES + 1.0
+	food_timeout_tasks._start(water_npc, {"action":"eat"}, true)
+	tf.equal(food_timeout_tasks._food_fallback_block(water_npc), Blocks.BUSH,
+		"timed-out wild-food candidates become searchable again after the bounded backoff")
+	for direction: Vector2i in VoxelNavigation.DIRS_4:
+		var nearby_stand := water_cell + Vector3i(direction.x, 0, direction.y)
+		if nearby_stand != water_npc.get_cell():
+			water_world.set_block(nearby_stand, Blocks.STONE)
+	var shoreline_stand := water_npc.tasks._water_refill_stand(water_npc, water_cell)
+	tf.check(shoreline_stand != Vector3i.ZERO and shoreline_stand.distance_to(water_cell) > 1.0,
+		"water search finds an interactable stand when every direct shoreline cell is blocked")
 	water_npc.free()
 	water_world.free()
 
@@ -456,6 +516,12 @@ func _area_need_search_suppression(tf: TestFramework) -> void:
 	npc.home_cell = Vector3i(8, 11, 8)
 	npc.position = Vector3(8.5, 11.0, 8.5)
 	var jobs := npc.tasks
+	tf.equal(jobs._need_threshold(npc, "satiety"), VillagerTasks.PREVENTIVE_SATIETY,
+		"empty-handed villager starts food discovery at the preventive threshold")
+	npc.survival.inventory.add("food")
+	tf.equal(jobs._need_threshold(npc, "satiety"), jobs.preventive_threshold,
+		"carried food keeps its existing preventive consumption threshold")
+	npc.survival.inventory.remove("food", 1)
 	jobs.current = {"maintenance": true}
 	jobs._record_area_need_suppression(npc, {
 		"action": "eat", "status": "failed",
@@ -486,6 +552,57 @@ func _area_need_search_suppression(tf: TestFramework) -> void:
 	})
 	world.clock.total_minutes += VillagerTasks.WATER_SEARCH_BACKOFF_MINUTES
 	tf.check(not jobs._area_need_search_suppressed(npc, "water"), "water discovery becomes eligible after the bounded backoff")
+	npc.free()
+	world.clear()
+
+func _critical_hydrating_food_fallback(tf: TestFramework) -> void:
+	tf.begin_suite("Critical hydration uses carried hydrating food")
+	var world := _small_world()
+	var npc := Villager.new()
+	npc.world = world
+	npc.npc_id = "hydration_probe"
+	npc.position = world.spawn_position
+	npc.survival.inventory.restore({"stacks": [], "equipped": ""})
+	npc.survival.inventory.add("coconut")
+	npc.survival.needs.satiety = 60.0
+	npc.survival.needs.hydration = SurvivalState.CRITICAL_RESERVE - 10.0
+	npc.survival.queue_restoration("hydration", 3.0, 8.0)
+	var water_source := Vector3i(9, 11, 8)
+	world.set_block(water_source, Blocks.SPRING)
+	var jobs := VillagerTasks.new()
+	jobs.active_objective = {"kind":"water", "phase":"resolve_prereq", "target_pos":Vector3i.ZERO,
+		"target_id":"", "started_at":0.0, "attempt_sig":"", "failure_count":0}
+	jobs._start(npc, {"action":"drink"}, true)
+	jobs._target = water_source
+	jobs._phase = "approaching"
+	jobs._check_needs(npc, 0.1)
+	tf.equal(jobs.current.get("request", {}).get("action", ""), "eat",
+		"critical dehydration cancels a maintenance water retry when carried food restores hydration")
+	tf.equal(jobs.last_need_result.get("status", ""), "cancelled",
+		"displaced water attempt receives a terminal cancellation result")
+	tf.check(jobs._water_source_timed_out(water_source, world.clock.total_minutes),
+		"emergency interruption backs off its currently approached water source")
+	jobs.tick(npc, 0.1)
+	tf.equal(jobs.last_need_result.get("status", ""), "completed",
+		"authoritative eat action consumes the hydrating meal")
+	tf.equal(npc.survival.inventory.count("coconut"), 0, "one carried coconut is consumed")
+	tf.check(npc.survival.pending_gain("hydration") > 0.0,
+		"coconut queues hydration restoration before the next water approach")
+	jobs._start(npc, {"action":"drink"}, true)
+	tf.check(jobs._skip.has(water_source),
+		"the next water discovery skips the interrupted source during its backoff")
+	jobs.cancel(npc)
+	var buffered := VillagerTasks.new()
+	npc.survival.inventory.add("coconut")
+	npc.survival.needs.hydration = 10.0
+	npc.survival.pending.hydration.clear()
+	npc.survival.queue_restoration("hydration", 15.0, 8.0)
+	buffered.active_objective = {"kind":"water", "phase":"resolve_prereq", "target_pos":Vector3i.ZERO,
+		"target_id":"", "started_at":0.0, "attempt_sig":"", "failure_count":0}
+	buffered._start(npc, {"action":"drink"}, true)
+	buffered._check_needs(npc, 0.1)
+	tf.equal(buffered.current.get("request", {}).get("action", ""), "drink",
+		"pending hydration above critical preserves the current water attempt")
 	npc.free()
 	world.clear()
 
@@ -696,6 +813,30 @@ func _autonomous_campfire_cooking(tf: TestFramework) -> void:
 	npc.free()
 	world.clear()
 
+func _highland_berry_generation(tf: TestFramework) -> void:
+	tf.begin_suite("Highland berry generation balance")
+	var settings := GenSettings.preset("highland")
+	var old_count := _generated_berry_count(3297930436, WorldGenerator.V18_FOOD_BALANCE, settings)
+	var version_19_count := _generated_berry_count(3297930436, WorldGenerator.V19_HIGHLAND_FOOD, settings)
+	var new_count := _generated_berry_count(3297930436, WorldGenerator.NATURAL_VERSION, settings)
+	tf.equal(WorldGenerator.NATURAL_VERSION, 20, "highland food tuning uses a new generator version")
+	tf.check(version_19_count > old_count, "version 19 increases Highland berry patches")
+	tf.check(new_count > version_19_count, "version 20 further increases Highland berry patches")
+	var temperate_old := _generated_berry_count(3297930436, WorldGenerator.V18_FOOD_BALANCE, GenSettings.preset("temperate"))
+	var temperate_new := _generated_berry_count(3297930436, WorldGenerator.NATURAL_VERSION, GenSettings.preset("temperate"))
+	tf.equal(temperate_new, temperate_old, "Highland berry tuning leaves Temperate generation unchanged")
+
+func _generated_berry_count(seed_value: int, version: int, settings: Dictionary) -> int:
+	var chunks := {}
+	for z in range(8):
+		for x in range(8):
+			chunks[Vector2i(x, z)] = Chunk.new(Vector2i(x, z))
+	WorldGenerator.generate(chunks, seed_value, 8, 8, version, settings)
+	var count := 0
+	for chunk: Chunk in chunks.values():
+		count += chunk.blocks.count(Blocks.BUSH) + chunk.blocks.count(Blocks.BERRY_BUSH)
+	return count
+
 func _harvesting(tf: TestFramework) -> void:
 	tf.begin_suite("Timed voxel harvests")
 	tf.equal(Items.harvest_yields(Blocks.BUSH, Vector3i(1, 11, 1), 3297930436).get("food", 0), 4,
@@ -796,14 +937,18 @@ func _foraging_part2(tf: TestFramework) -> void:
 	# Villagers classify and gather the new food sources.
 	tf.equal(ResourceKinds.category_for_block(Blocks.NATURAL_FERN), "apple", "NPCs classify ferns as apples")
 	tf.equal(ResourceKinds.category_for_block(Blocks.MELON), "melon", "NPCs classify wild melons as melons")
+	tf.equal(ResourceKinds.category_for_block(Blocks.NATURAL_PALM), "coconut", "NPCs classify palms as coconuts")
 	tf.check(VillagerTasks.RESOURCES.has("apple") and VillagerTasks.RESOURCES.has("melon") and VillagerTasks.RESOURCES.has("melon_seeds"),
 		"NPC gather resources include apple and melon")
+	tf.equal(int(VillagerTasks.RESOURCES.get("coconut", Blocks.AIR)), Blocks.NATURAL_PALM,
+		"NPC gather resources include coconuts from palms")
 	tf.equal(ResourceKinds.category_for_task_resource("melon_seeds"), "melon", "NPC melon seed requests map to melon memory")
+	tf.equal(ResourceKinds.category_for_task_resource("coconut"), "coconut", "NPC coconut searches share coconut memory")
 	# Version gating for wild clusters.
 	tf.check(WorldGenerator.uses_melon_clusters(15) and not WorldGenerator.uses_melon_clusters(14),
 		"natural melon clusters are gated to version 15")
 	tf.equal(WorldGenerator.MELON_CLUSTER_MAX, 2, "wild melon clusters contain at most two blocks")
-	tf.equal(WorldGenerator.MELON_CHANCE_TROPICAL, 0.012, "tropical melon cluster chance is reduced")
+	tf.equal(WorldGenerator.MELON_CHANCE_TROPICAL, 0.004, "tropical melon cluster chance is reduced")
 	tf.equal(WorldGenerator.MELON_CHANCE_TEMPERATE, 0.001, "temperate melon cluster chance remains rare")
 	tf.equal(WorldGenerator.ROUND5_BERRY_ALLOCATION, 0.58, "berry bush allocation is slightly reduced")
 	tf.equal(WorldGenerator.FERN_SCATTER_FACTOR, 0.55, "fern scatter allocation is raised for visibility")
@@ -837,6 +982,21 @@ func _wild_food_fallback_and_dev_commands(tf: TestFramework) -> void:
 		"wild melon harvest supplies slices and immediately consumes one")
 	tf.check(npc.survival.pending.satiety.size() > 0,
 		"eating the wild melon begins satiety restoration")
+	_clear_food_inventory(npc.survival.inventory)
+	npc.survival.pending.satiety.clear()
+	npc.survival.needs.satiety = 0.0
+	tf.check(world.set_block(melon, Blocks.NATURAL_PALM), "test palm is placed as a wild coconut source")
+	tasks._start(npc, {"action": "eat"}, true)
+	for _step in range(2200):
+		if tasks.current.is_empty():
+			break
+		tasks.tick(npc, 0.25)
+	tf.equal(tasks.last_need_result.get("status", ""), "completed",
+		"empty-handed hungry villager finds and eats a coconut from a nearby palm")
+	tf.equal(npc.survival.inventory.count("coconut"), 2,
+		"palm harvest leaves two coconuts after eating one")
+	tf.equal(npc.survival.inventory.count("log"), 5,
+		"coconut search preserves the palm's authoritative log drops")
 
 	var farmed_melon := melon + Vector3i(0, 1, 0)
 	world.set_block(melon, Blocks.FARMLAND)
@@ -1088,6 +1248,22 @@ func _tasks(tf: TestFramework) -> void:
 	jobs.tick(npc, VillagerTasks.TIMEOUT + 1)
 	tf.equal(jobs.last_result.get("reason"), "Task timed out.", "timeout stops pending work")
 	jobs.submit(npc, request)
+	npc._navigation_request = NavigationSearch.new(world, npc.get_cell(), npc.get_cell() + Vector3i(4, 0, 0),
+		NavigationPolicy.STANDARD_NODES, VoxelNavigation.MAX_DROP)
+	jobs._phase = "approaching"
+	jobs.tick(npc, VillagerTasks.TIMEOUT + 1)
+	tf.equal(jobs.last_result.get("reason"), "Task timed out.", "pending navigation consumes the bounded task timeout")
+	tf.check(jobs.current.is_empty() and npc._navigation_request == null,
+		"a stalled navigation request releases the villager to choose a fresh need task")
+	jobs.current = {"request":{"action":"drink"}}
+	jobs.rest.phase = "grounded"
+	tf.check(not jobs._should_pause_task_timeout(npc), "grounded rest state never pauses an active drink timeout")
+	jobs.current.request.action = "rest"
+	jobs.rest.phase = "sleeping"
+	tf.check(jobs._should_pause_task_timeout(npc), "a villager sleeping during an actual rest task pauses its active timeout")
+	jobs.current = {}
+	jobs.rest.reset(npc)
+	jobs.submit(npc, request)
 	tf.equal(jobs.cancel(npc).status, "cancelled", "cancellation yields a terminal result")
 	tf.check(jobs.current.is_empty() and npc.path.is_empty(), "cancel clears movement and unfinished work")
 	var first := Vector3i(9,11,8)
@@ -1294,6 +1470,28 @@ func _village_routine(tf: TestFramework) -> void:
 	tf.equal(bag.count("stone"), 1, "village routine then mines ordinary stone")
 	npc.free()
 	world.free()
+
+func _fallback_gather_soft_caps(tf: TestFramework) -> void:
+	tf.begin_suite("Fallback gathering respects carried material soft caps")
+	var inventory := Inventory.new()
+	inventory.add("log", 24)
+	inventory.add("stone", 24)
+	var candidates: Array[Dictionary] = []
+	VillageController.new()._append_fallback_candidates(candidates, inventory)
+	var resources: Array[String] = []
+	for candidate: Dictionary in candidates:
+		resources.append(String(candidate.get("resource", "")))
+	tf.check(not resources.has("wood"), "fallback wood search stops at its 24 unit soft cap")
+	tf.check(not resources.has("stone"), "fallback stone search stops at its 24 unit soft cap")
+	tf.check(resources.has("food"), "urgent fallback food search remains available at the material caps")
+	var prerequisite_inventory := Inventory.new()
+	prerequisite_inventory.add("log", 24)
+	prerequisite_inventory.add("stone", 2)
+	var prerequisite: Array[Dictionary] = []
+	VillageController.new()._append_fallback_candidates(prerequisite, prerequisite_inventory)
+	tf.check(prerequisite.any(func(candidate: Dictionary) -> bool:
+		return String(candidate.get("resource", "")) == "stone"),
+		"stone remains available below the soft cap while a tool prerequisite needs it")
 
 func _home_return_routine(tf: TestFramework) -> void:
 	tf.begin_suite("Home return does not restart local wandering at night")

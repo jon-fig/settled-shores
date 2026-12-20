@@ -306,7 +306,7 @@ func _legacy_generation(tf: TestFramework) -> void:
 		"the Round 7 balance is gated to the new version"
 	)
 	tf.equal(WorldGenerator.V11_NATURAL_VERSION, 11, "Round 7 worlds retain version 11")
-	tf.equal(WorldGenerator.NATURAL_VERSION, 17, "new worlds generate harvestable leaf shrubs")
+	tf.equal(WorldGenerator.NATURAL_VERSION, 20, "new worlds use regional food balance")
 	tf.check(WorldGenerator.uses_cobblestone_deposits(WorldGenerator.NATURAL_VERSION)
 			and not WorldGenerator.uses_cobblestone_deposits(WorldGenerator.V13_WETLAND_VERSION),
 		"cobblestone deposits are gated to version 14")
