@@ -30,7 +30,9 @@ The HUD shows the three survival reserves, selected item and world time. The inv
 - Placeable beds with collision, persistence and simulated-time energy recovery. Villagers reserve beds or rest on the ground when needed, show animated `Zzz` while bed sleeping, and keep daily routine offsets.
 - Wading and swimming villagers with a blended swim stroke, water-aware weighted navigation, refillable flasks from source or flowing water, craftable buckets and player-rowed boats with original models, a walkable deck, paddle animation and persistence.
 - Renewable farming with four staged crops, a stone hoe, manual bucket watering, passive irrigation, data-driven growth calendars and villager gardening through the shared task executor. See [Agriculture](docs/AGRICULTURE.md).
-- Deterministic villager controllers, bounded voxel pathfinding, resource searches, work and survival priorities.
+- Simulated-time weather with biome-based rain, rain ambience and visuals, and rain-aware crop watering.
+- Wild food and forageable plants including berries, coconuts, melons, apples, ferns and harvestable leaf shrubs. NPCs can gather nearby wild food and use it to meet survival needs.
+- Deterministic villager controllers, bounded voxel pathfinding, resource searches, work and survival priorities, and recovery from leaving finite world bounds.
 - Optional per-villager LLM controllers using Groq, NVIDIA NIM or a mock provider, with validated high-level actions, bounded observations and deterministic fallback.
 - Unified speech events with local hearing, bounded perception inboxes, conversation records, camera-facing speech bubbles and **T**-key player chat.
 - First person tool and consumption gestures, animated villagers, a modular HUD and a developer console.
@@ -111,7 +113,7 @@ assistance. Asset history is recorded in the [provenance notes](docs/ASSET_PROVE
 
 ## Current limitations
 
-Worlds have a fixed size and one save slot. Terrain generation is synchronous, while mesh and collision preparation is sliced across frames. Villager searches have bounded budgets and can fail for distant or enclosed resources. Speech bubbles, player chat and conversation history are session state and reset on reload. External AI is optional and automated verification uses a mock provider; live provider compatibility must be confirmed manually. Controller assignments are session-only, and there is no off-screen conversation indicator yet. The [gameplay](docs/GAMEPLAY.md#limitations), [NPC](docs/NPC_SYSTEM.md#limits) and [performance](docs/PERFORMANCE.md) guides provide details.
+Worlds have a fixed size and one save slot. Terrain generation is synchronous, while mesh and collision preparation is sliced across frames. Villager searches have bounded budgets and can fail for distant or enclosed resources. Long-term survival is not consistent in every biome; Arid food and water access still need tuning, and Tropical 20-day survival has not been verified. Speech bubbles, player chat and conversation history are session state and reset on reload. External AI is optional and automated verification uses a mock provider; live provider compatibility must be confirmed manually. Controller assignments are session-only, and there is no off-screen conversation indicator yet. The [gameplay](docs/GAMEPLAY.md#limitations), [NPC](docs/NPC_SYSTEM.md#limits) and [performance](docs/PERFORMANCE.md) guides provide details.
 
 ## Future direction
 
