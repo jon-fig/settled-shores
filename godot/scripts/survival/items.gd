@@ -51,6 +51,10 @@ const DEFINITIONS := {
 	"tomato_seeds": {"name": "Tomato seeds", "category": "seed", "stack": 32},
 	"tomato": {"name": "Tomato", "category": "food", "stack": 16},
 	"coconut": {"name": "Coconut", "category": "food", "stack": 12},
+	# Part 2 foraging: orchard fruit, wild melon slices and plantable melon seeds.
+	"apple": {"name": "Apple", "category": "food", "stack": 16},
+	"melon_slice": {"name": "Melon slice", "category": "food", "stack": 16},
+	"melon_seeds": {"name": "Melon seeds", "category": "seed", "stack": 32},
 	# Round 4 cooking: reusable bowls and prepared meals. Nutrition lives in
 	# SurvivalBalance.NUTRITION so the player, villagers and interface share it.
 	"wooden_bowl": {"name": "Wooden bowl", "category": "container", "stack": 16},
@@ -70,8 +74,8 @@ const HARVEST := {
 	# Solid stone and cobblestone yield nothing bare-handed: the pickaxe is required.
 	Blocks.STONE: {"item": "stone", "seconds": SurvivalBalance.STONE_HAND_SECONDS, "tool": "pickaxe", "tool_seconds": SurvivalBalance.STONE_PICKAXE_SECONDS, "required": true},
 	Blocks.LOOSE_STONE: {"item": "stone", "quantity": 3, "seconds": SurvivalBalance.LOOSE_STONE_SECONDS},
-	Blocks.BUSH: {"item": "food", "quantity": 8, "seconds": SurvivalBalance.BERRY_SECONDS},
-	Blocks.BERRY_BUSH: {"item": "food", "quantity": 8, "seconds": SurvivalBalance.BERRY_SECONDS},
+	Blocks.BUSH: {"item": "food", "quantity": 4, "seconds": SurvivalBalance.BERRY_SECONDS},
+	Blocks.BERRY_BUSH: {"item": "food", "quantity": 4, "seconds": SurvivalBalance.BERRY_SECONDS},
 	Blocks.DECOR_SHRUB: {"seconds": 0.18},
 	Blocks.SHORT_GRASS: {"item": "wheat_seed", "chance": 0.10, "seconds": 0.12},
 	Blocks.WILD_CARROT: {"item": "carrot", "bonus_item": "carrot_seeds", "bonus_chance": 1.0, "seconds": 0.22},
@@ -86,8 +90,9 @@ const HARVEST := {
 	Blocks.NATURAL_BIRCH: {"item": "log", "quantity": 5, "seconds": SurvivalBalance.TREE_HAND_SECONDS, "tool": "axe", "tool_seconds": SurvivalBalance.TREE_AXE_SECONDS},
 	Blocks.NATURAL_WILLOW: {"item": "log", "quantity": 6, "seconds": SurvivalBalance.TREE_HAND_SECONDS, "tool": "axe", "tool_seconds": SurvivalBalance.TREE_AXE_SECONDS},
 	Blocks.NATURAL_REED: {"item": "stick", "quantity": 2, "seconds": SurvivalBalance.STICK_SECONDS},
-	Blocks.NATURAL_FERN: {"seconds": 0.2},
-	Blocks.LEAVES: {"item": "leaves", "seconds": 0.25},
+	Blocks.NATURAL_FERN: {"item": "wheat_seed", "chance": 0.5, "bonus_item": "apple", "bonus_chance": 0.15,"seconds": 0.6},
+	Blocks.MELON: {"item": "melon_slice", "quantity_min": 3, "quantity_max": 5, "bonus_item": "melon_seeds", "bonus_chance": 0.5, "seconds": 5.0},
+	Blocks.LEAVES: {"item": "leaves", "bonus_item": "apple", "bonus_chance": 0.005, "seconds": 0.25},
 	Blocks.DIRT: {"item": "dirt", "seconds": SurvivalBalance.DIRT_SECONDS},
 	Blocks.GRASS: {"item": "dirt", "seconds": SurvivalBalance.DIRT_SECONDS},
 	# Legacy tables can be removed from old worlds, but never return a crafting-table item.
@@ -128,7 +133,14 @@ static func harvest_yields(block: int, cell: Vector3i, world_seed: int) -> Dicti
 	var result := {}
 	var item := String(rule.get("item", ""))
 	if item != "" and _yield_roll(cell, world_seed, 17) < float(rule.get("chance", 1.0)):
-		result[item] = int(rule.get("quantity", 1))
+		var quantity := int(rule.get("quantity", 1))
+		if rule.has("quantity_min") or rule.has("quantity_max"):
+			var low := int(rule.get("quantity_min", quantity))
+			var high := int(rule.get("quantity_max", low))
+			var span := maxi(0, high - low)
+			quantity = low + int(floor(_yield_roll(cell, world_seed, 23) * float(span + 1)))
+			quantity = clampi(quantity, low, high)
+		result[item] = quantity
 	var bonus := String(rule.get("bonus_item", ""))
 	if bonus != "" and _yield_roll(cell, world_seed, 29) < float(rule.get("bonus_chance", 0.0)):
 		result[bonus] = int(rule.get("bonus_quantity", 1))

@@ -9,6 +9,7 @@ const TYPES := {
 	"carrot": {"name": "Carrots", "block": Blocks.CARROT, "seed": "carrot_seeds", "minutes": 2 * DAY, "stages": 4, "min_moisture": 0, "yield": {"carrot": 3, "carrot_seeds": 1}, "regrow_stage": -1},
 	"potato": {"name": "Potatoes", "block": Blocks.POTATO, "seed": "potato_seeds", "minutes": 3 * DAY, "stages": 4, "min_moisture": 0, "yield": {"potato": 3, "potato_seeds": 1}, "regrow_stage": -1},
 	"tomato": {"name": "Tomatoes", "block": Blocks.TOMATO, "seed": "tomato_seeds", "minutes": 4 * DAY, "stages": 4, "min_moisture": 0, "yield": {"tomato": 3, "tomato_seeds": 1}, "regrow_stage": 2},
+	"melon": {"name": "Melons", "block": Blocks.MELON, "seed": "melon_seeds", "minutes": 5 * DAY, "stages": 4, "min_moisture": 0, "yield": {"melon_slice": 3, "melon_seeds": 1}, "regrow_stage": -1},
 }
 
 static func from_seed(item: String) -> String:

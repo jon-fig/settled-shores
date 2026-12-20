@@ -56,6 +56,8 @@ const NATURAL_BIRCH := 45
 const NATURAL_WILLOW := 46
 const NATURAL_REED := 47
 const NATURAL_FERN := 48
+## Part 2 foraging: solid melon blocks and their farmed crop use the same id.
+const MELON := 49
 
 ## Block ids the player can select in the hotbar, in hotbar order.
 const PLACEABLE := [GRASS, DIRT, STONE, WOOD, LEAVES, PLANKS, COBBLESTONE, SAND, GRAVEL]
@@ -74,6 +76,7 @@ static var TERRAIN_ATLAS: Texture2D = TerrainAtlas.build(TEXTURE_TIER)
 enum Tile {
 	GRASS_TOP, GRASS_SIDE, DIRT, STONE, BARK, END_GRAIN, LEAVES, LEAVES_ALT,
 	BOARDS, COBBLE, WATER, TABLE_TOP, TABLE_SIDE, GRASS_TOP_ALT, SNOW, SAND,
+	MELON_RIND, MELON_STRIPE,
 }
 
 static func face_uv_rect(id: int, normal: Vector3i, alternate := false) -> Rect2:
@@ -96,6 +99,8 @@ static func face_uv_rect(id: int, normal: Vector3i, alternate := false) -> Rect2
 				tile = Tile.TABLE_TOP if normal.y > 0 else Tile.BOARDS
 		SNOW: tile = Tile.SNOW
 		SAND: tile = Tile.SAND
+		MELON:
+			tile = Tile.MELON_RIND if normal.y != 0 else Tile.MELON_STRIPE
 		GRAVEL: tile = Tile.STONE
 	return TerrainAtlas.uv_rect(tile, TEXTURE_TIER)
 
@@ -281,6 +286,7 @@ const BASE_DEFINITIONS := {
 	NATURAL_WILLOW: {"id": NATURAL_WILLOW, "name": "Willow", "solid": true, "opaque": false, "placeable": false, "tree": true, "color": Color("#6f8a4a")},
 	NATURAL_REED: {"id": NATURAL_REED, "name": "Reed", "solid": false, "opaque": false, "placeable": false, "tree": true, "color": Color("#7a9a55")},
 	NATURAL_FERN: {"id": NATURAL_FERN, "name": "Fern", "solid": false, "opaque": false, "placeable": false, "tree": true, "color": Color("#4f7a40")},
+	MELON: {"id": MELON, "name": "Melon", "solid": true, "opaque": true, "placeable": true, "color": Color("#4e6b3c")},
 }
 
 ## id-indexed property tables. Generation and navigation ask for solid/opaque/
@@ -354,7 +360,7 @@ static func get_face_color(block_id: int, face_normal: Vector3i) -> Color:
 	return get_color(block_id)
 
 static func is_crop(id: int) -> bool:
-	return id >= WHEAT and id <= TOMATO
+	return (id >= WHEAT and id <= TOMATO) or id == MELON
 
 static func is_water(id: int) -> bool:
 	return id == SPRING or is_flowing_water(id)

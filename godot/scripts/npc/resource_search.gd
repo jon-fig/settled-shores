@@ -26,6 +26,7 @@ var _extended_nodes: int
 var _extended_flood: int
 var _min_flood: Vector3i
 var _max_flood: Vector3i
+var _actor_origin: Vector3i
 var _origin: Vector3i
 var _full_source_only: bool
 var _queue: Array[Vector3i] = []
@@ -62,6 +63,7 @@ var _started_usec := 0
 var _slice := 0
 
 func _init(start: Vector3i, full_source_only := false, budgets: Dictionary = {}) -> void:
+	_actor_origin = start
 	_origin = start
 	_min_flood = start
 	_max_flood = start
@@ -85,6 +87,16 @@ func schedule_with(scheduler: NavigationScheduler, owner: Object, p_priority := 
 
 func step(world: VoxelWorld, block: int, skip: Dictionary) -> Dictionary:
 	if _world == null:
+		# Route acceptance checks the actor's snapped start, even when their
+		# physical feet lie partway up a step. Seed both searches from it.
+		var snapped := VoxelNavigation.snap_to_walkable(world, _actor_origin)
+		if snapped.ok and snapped.cell != _origin:
+			_origin = snapped.cell
+			_queue[0] = _origin
+			_visited.clear()
+			_visited[_origin] = true
+			_min_flood = _origin
+			_max_flood = _origin
 		_world = weakref(world)
 		_epoch = world.navigation_epoch
 		_block = block
@@ -282,7 +294,7 @@ func _changed(cell: Vector3i, _material: int) -> void:
 		cancel("invalidated")
 
 func matches_origin(cell: Vector3i) -> bool:
-	return cell == _origin
+	return cell == _actor_origin
 
 func diagnostics() -> Dictionary:
 	return {"search_origin": [_origin.x, _origin.y, _origin.z], "candidates": candidates,

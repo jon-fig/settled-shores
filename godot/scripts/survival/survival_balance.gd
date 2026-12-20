@@ -62,6 +62,8 @@ const DEFAULT_CRAFT_SECONDS := 2.0
 const NUTRITION := {
 	"food": {"satiety": 8.0, "hydration": 5.0, "seconds": 5.0},
 	"wheat": {"satiety": 6.0, "hydration": 0.0, "seconds": 5.0},
+	"apple": {"satiety": 10.0, "hydration": 0.0, "seconds": 5.0},
+	"melon_slice": {"satiety": 16.0, "hydration": 12.0, "seconds": 6.0},
 	"tomato": {"satiety": 14.0, "hydration": 10.0, "seconds": 6.0},
 	"carrot": {"satiety": 18.0, "hydration": 4.0, "seconds": 6.0},
 	"potato": {"satiety": 20.0, "hydration": 2.0, "seconds": 7.0},

@@ -26,7 +26,9 @@ static func batches(plots: Dictionary) -> Dictionary:
 		if not grouped.has(soil):
 			grouped[soil] = []
 		grouped[soil].append(transform)
-		if plot.crop != "":
+		# A melon plot already renders its solid melon block through the chunk
+		# mesh, so it needs no extra farm overlay batch.
+		if plot.crop != "" and plot.crop != "melon":
 			var key := "%s/%d" % [plot.crop, plot.stage()]
 			if not grouped.has(key):
 				grouped[key] = []
@@ -56,6 +58,8 @@ static func mesh_for(key: String) -> Mesh:
 		var age := float(stage) / (int(Crops.TYPES[parts[0]].stages) - 1)
 		if parts[0] == "wheat":
 			_wheat(surface, age)
+		elif parts[0] == "melon":
+			_melon(surface, age)
 		else:
 			_broadleaf(surface, parts[0], age)
 	_meshes[key] = surface.commit()
@@ -100,6 +104,15 @@ static func _wheat(s: SurfaceTool, age: float) -> void:
 			for j in range(4):
 				var grain := ear + Vector3.UP * j*0.047 + dir * (0.022 if j%2 else -0.022)
 				FacetedMesh.fruit(s, grain, 0.035, 0.097, husk)
+
+static func _melon(s: SurfaceTool, age: float) -> void:
+	FacetedMesh.ring(s, Vector3.ZERO, Vector3.UP * (0.05 + age * 0.10), 0.03, 0.02, STEM, 5)
+	for i in range(4):
+		var angle := i * PI * 0.5 + 0.4
+		_leaf(s, Vector3.ZERO, angle, 0.16 + age * 0.10, 0.08 + age * 0.05, 0.09, LIGHT_LEAF if i % 2 == 0 else LEAF)
+	if age >= 0.6:
+		var fruit := 0.10 + age * 0.12
+		FacetedMesh.fruit(s, Vector3.UP * 0.12, fruit, fruit * 1.5, Color("#4f6f3c") if age < 1.0 else Color("#5e7f44"))
 
 static func _broadleaf(s: SurfaceTool, crop: String, age: float) -> void:
 	var tomato := crop == "tomato"

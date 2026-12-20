@@ -145,7 +145,7 @@ static func next_job(npc: Villager, skip: Vector3i, preferred := BedSites.NONE) 
 			if bag.count(item) == 0:
 				return {"action": "gather", "resource": item}
 			return {"action": "plant", "crop": crop, "soil": at}
-		if plot.crop != "" and not plot.mature() and plot.moisture < Agriculture.MOIST_MINUTES * 0.5:
+		if plot.crop != "" and not plot.mature() and not world.is_raining and plot.moisture < Agriculture.MOIST_MINUTES * 0.5:
 			if bag.count("bucket_water") > 0:
 				return {"action": "water", "soil": at}
 			if bag.count("bucket_empty") > 0:
@@ -194,6 +194,9 @@ static func replant_job(npc: Villager) -> Dictionary:
 		return {"action": "plant", "crop": crop, "soil": VillagerRest.coordinates(plot.cell)}
 	return {}
 
+## Melon seeds and slices use the same shared crop table and food-inventory
+## checks as every other crop, so planting, harvesting and eating need no
+## separate branch here.
 static func _carried_seed_crop(bag: Inventory) -> String:
 	var best := ""
 	var best_count := 0

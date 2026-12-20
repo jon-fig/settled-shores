@@ -320,7 +320,11 @@ func _unhandled_input(event: InputEvent) -> void:
 						_action_label = "Removing bed"
 					get_viewport().set_input_as_handled()
 					return
-				if Blocks.is_crop(hit.get("block_id", Blocks.AIR)):
+				var aimed_block: int = hit.get("block_id", Blocks.AIR)
+				# A wild melon is both a solid food block and the melon crop block.
+				# Only a crop growing over a real farm plot takes the farm-harvest
+				# path; natural melons use ordinary voxel harvesting.
+				if Blocks.is_crop(aimed_block) and hit.has("position") and world.farm.plots.has(hit.position + Vector3i.DOWN):
 					# Farmed crops need the same sustained interaction as other
 					# gathering. The atomic FarmActions transaction runs once, on
 					# completion, so an interrupted stroke yields nothing.
@@ -408,15 +412,16 @@ func _use_active_item() -> void:
 			else:
 				feedback.emit(error)
 			return
-	var farming := item == "stone_hoe" or (item == "bucket_water" and (block == Blocks.FARMLAND or Blocks.is_crop(block)))
+	var farmed_crop := Blocks.is_crop(block) and hit.has("position") and world.farm.plots.has(hit.position + Vector3i.DOWN)
+	var farming := item == "stone_hoe" or (item == "bucket_water" and (block == Blocks.FARMLAND or farmed_crop))
 	var crop := Crops.from_seed(item)
-	if crop != "" and (block == Blocks.FARMLAND or Blocks.is_crop(block) or Items.DEFINITIONS[item].category == "seed"):
+	if crop != "" and (block == Blocks.FARMLAND or farmed_crop or Items.DEFINITIONS[item].category == "seed"):
 		farming = true
 	if farming:
 		if not hit.has("position"):
 			feedback.emit("Aim at a plot within reach.")
 			return
-		var soil: Vector3i = hit.position + Vector3i.DOWN if Blocks.is_crop(block) else hit.position
+		var soil: Vector3i = hit.position + Vector3i.DOWN if farmed_crop else hit.position
 		var action := "plant" if crop != "" else ("water" if item == "bucket_water" else "till")
 		if action == "till":
 			# Tilling is a sustained hoe stroke: hold right-click until it finishes.
@@ -734,7 +739,9 @@ func _aimed_soil() -> Vector3i:
 		return BedSites.NONE
 	var block: int = hit.get("block_id", Blocks.AIR)
 	if Blocks.is_crop(block):
-		return hit.position + Vector3i.DOWN
+		if hit.has("position") and world.farm.plots.has(hit.position + Vector3i.DOWN):
+			return hit.position + Vector3i.DOWN
+		return BedSites.NONE
 	if block in [Blocks.GRASS, Blocks.DIRT, Blocks.FARMLAND]:
 		return hit.position
 	return BedSites.NONE

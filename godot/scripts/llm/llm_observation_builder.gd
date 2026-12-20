@@ -332,7 +332,7 @@ func _farm() -> Dictionary:
 			if result.tillable.size() >= 3:
 				break
 	var materials := {}
-	for id: String in ["wheat_seed", "carrot_seeds", "potato_seeds", "tomato_seeds", "carrot", "potato", "tomato_seed"]:
+	for id: String in ["wheat_seed", "carrot_seeds", "potato_seeds", "tomato_seeds", "melon_seeds", "carrot", "potato", "tomato_seed", "melon_slice"]:
 		var count := npc.survival.inventory.count(id)
 		if count > 0:
 			materials[id] = count

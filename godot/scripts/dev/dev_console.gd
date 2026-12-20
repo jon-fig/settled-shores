@@ -200,6 +200,7 @@ func _register_commands() -> void:
 	registry.register("sim_status", "sim_status", "Show simulation pause and speed state", 0, 0, _cmd_sim_status)
 	registry.register("time_advance", "time_advance 6h|1d", "Advance calendar and moisture-dependent growth", 1, 1, _cmd_farm.bind("time_advance"))
 	registry.register("time", "time [set HH:MM]", "Show the world clock or set its time of day", 0, 2, _cmd_time)
+	registry.register("rain", "rain [on|off|toggle]", "Set or toggle rain immediately for weather testing", 0, 1, _cmd_rain)
 	registry.register("day_length", "day_length [SECONDS]", "Show or set real seconds per simulated day", 0, 1, _cmd_day_length)
 	registry.register("mode", "mode survival|creative", "Choose player gathering or free building", 1, 1, _cmd_mode)
 	registry.register("freeze_needs", "freeze_needs [on|off]", "Freeze or resume all player needs for testing", 0, 1, _cmd_freeze_needs)
@@ -303,6 +304,17 @@ func _cmd_time(args: PackedStringArray) -> String:
 		world.update_daylight()
 		main.hud.refresh_stats()
 	return world.clock.label()
+
+func _cmd_rain(args: PackedStringArray) -> String:
+	var world := _world()
+	if world == null:
+		return NO_SESSION
+	var mode := String(args[0]).to_lower() if not args.is_empty() else "toggle"
+	if mode not in ["on", "off", "toggle"]:
+		return "Error: usage: rain [on|off|toggle]"
+	var enabled := not world.is_raining if mode == "toggle" else mode == "on"
+	world.set_raining(enabled)
+	return "Rain %s." % ("enabled" if enabled else "disabled")
 
 func _cmd_farm(args: PackedStringArray, command: String) -> String:
 	var result := api.farm_command(command, args)
@@ -1058,7 +1070,10 @@ func _cmd_give_all(args: PackedStringArray) -> String:
 	var bag: Inventory = player.survival.inventory
 	var added: Array[String] = []
 	var failed: Array[String] = []
-	for id: String in Items.ids_for_group(group):
+	var item_ids := Items.ids_for_group(group)
+	if group == "consumables":
+		item_ids.append("melon_seeds")
+	for id: String in item_ids:
 		var error: String = bag.add(id, quantity)
 		if error == "":
 			added.append("%s ×%d" % [id, quantity])

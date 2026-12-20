@@ -24,6 +24,9 @@ const SHAPES := {
 	Blocks.WILD_CARROT: {"column": 0, "size": Vector2(0.38, 0.43)},
 	Blocks.WILD_POTATO: {"column": 4, "size": Vector2(0.58, 0.42)},
 	Blocks.WILD_TOMATO: {"column": 1, "size": Vector2(0.64, 0.70)},
+	# Ferns also use the shared low-poly marker mesh in Trees; this card entry
+	# keeps the plant vocabulary complete for shared vegetation tooling.
+	Blocks.NATURAL_FERN: {"column": 0, "size": Vector2(0.62, 0.55)},
 }
 
 static var _stone_material := StandardMaterial3D.new()
@@ -97,6 +100,8 @@ static func build_chunk_vegetation(
 					tint = Color(0.82, 0.90 + shade * 0.10, 0.73)
 				elif block_id == Blocks.WILD_TOMATO:
 					tint = Color(0.94 + hue * 0.06, 0.86 + shade * 0.08, 0.82)
+				elif block_id == Blocks.NATURAL_FERN:
+					tint = Color(0.68 + hue * 0.08, 0.86 + shade * 0.10, 0.60 + hue * 0.06)
 				var color_list: Array = colors.get(block_id, [])
 				color_list.append(tint)
 				colors[block_id] = color_list
@@ -148,7 +153,7 @@ static func mesh_for(block_id: int) -> ArrayMesh:
 	# angles without changing the authoritative scatter density.
 	var cards := [Vector3.RIGHT, Vector3.BACK]
 	if block_id in [Blocks.TALL_GRASS, Blocks.BUSH, Blocks.DECOR_SHRUB, Blocks.BERRY_BUSH,
-			Blocks.WILD_POTATO, Blocks.WILD_TOMATO]:
+			Blocks.WILD_POTATO, Blocks.WILD_TOMATO, Blocks.NATURAL_FERN]:
 		cards.append(Vector3(0.707, 0.0, 0.707))
 	for across: Vector3 in cards:
 		var half_width := across * size.x * 0.5

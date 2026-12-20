@@ -52,6 +52,7 @@ const STUCK_INTERVAL := 0.7
 const STUCK_MIN_TRAVEL := 0.06
 const STUCK_STRIKES := 2
 const BODY_SIZE := Vector3(0.6, 1.6, 0.6)
+const WORLD_EDGE_RECOVERY_MARGIN := 0.35
 
 var npc_id := ""
 var display_name := "Villager"
@@ -94,6 +95,10 @@ var last_failure := ""
 var rest_decision := "not evaluated"
 var replan_count := 0
 var home_cell := Vector3i.ZERO
+## Last grounded position inside the finite voxel map. Long accelerated walks
+## can otherwise carry a body over the map edge, where there is no terrain to
+## stop its fall and no route back to water or food.
+var _last_safe_position := Vector3.ZERO
 var debug_visible := false
 ## True while a villager with a home settlement is walking back to it.
 var _home_returning := false
@@ -137,6 +142,9 @@ func setup(
 	home_cell = p_home if p_home != Vector3i.ZERO else VoxelNavigation.cell_of(get_world_position())
 	if home_cell == Vector3i.ZERO:
 		home_cell = VoxelNavigation.cell_of(get_world_position())
+	_last_safe_position = get_world_position()
+	if not world.is_walkable(VoxelNavigation.cell_of(_last_safe_position)):
+		_last_safe_position = Vector3.ZERO
 	_ensure_model()
 	model.set_appearance(appearance, npc_id)
 	model.set_world_material(world.villager_material)
@@ -451,12 +459,50 @@ func simulate_step(delta: float) -> void:
 		move_and_slide()
 	else:
 		velocity = Vector3.ZERO
+	if _recover_from_world_bounds():
+		return
 	_update_sleep_pose(delta)
 
 	if state == STATE_WANDERING:
 		_tick_stuck(delta)
 	if world.profiler.enabled:
 		world.profiler.record("npc_tick", Time.get_ticks_usec() - tick_started)
+
+func _recover_from_world_bounds() -> bool:
+	if world == null:
+		return false
+	var position_now := get_world_position()
+	var width := float(world.chunks_x * WorldConfig.CHUNK_SIZE)
+	var depth := float(world.chunks_z * WorldConfig.CHUNK_SIZE)
+	var outside := not position_now.is_finite() \
+		or position_now.x < WORLD_EDGE_RECOVERY_MARGIN \
+		or position_now.x > width - WORLD_EDGE_RECOVERY_MARGIN \
+		or position_now.z < WORLD_EDGE_RECOVERY_MARGIN \
+		or position_now.z > depth - WORLD_EDGE_RECOVERY_MARGIN \
+		or not world.is_inside(VoxelNavigation.cell_of(position_now))
+	if not outside:
+		var cell := VoxelNavigation.cell_of(position_now)
+		if is_on_floor() and world.is_walkable(cell):
+			_last_safe_position = position_now
+		return false
+
+	var safe_position := _last_safe_position
+	var safe_cell := VoxelNavigation.cell_of(safe_position)
+	if safe_position == Vector3.ZERO or not world.is_walkable(safe_cell):
+		var fallback := VoxelNavigation.snap_to_walkable(world, home_cell, 8, 8, false)
+		if not bool(fallback.get("ok", false)):
+			fallback = VoxelNavigation.snap_to_walkable(world, VoxelNavigation.cell_of(world.spawn_position), 16, 8, false)
+		if not bool(fallback.get("ok", false)):
+			return false
+		safe_cell = fallback.cell
+		safe_position = VoxelNavigation.center_of(safe_cell)
+	_last_safe_position = safe_position
+	global_position = safe_position
+	velocity = Vector3.ZERO
+	tasks.cancel_all(self, "Cancelled after leaving the playable world bounds.")
+	_home_returning = false
+	_set_state(STATE_IDLE)
+	return true
 
 ## Home-return behavior for villagers with an assigned home settlement. A
 ## villager walks to a reachable destination near its home hearth when its

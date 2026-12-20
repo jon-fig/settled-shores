@@ -4,6 +4,8 @@ extends WanderController
 ## Each failed job gets a break before the next resource search.
 
 const HUNGRY_FARM_ACTIONS := ["harvest", "water", "fill_bucket"]
+const FALLBACK_WOOD_SOFT_CAP := 24
+const FALLBACK_STONE_SOFT_CAP := 24
 
 var _work_in := 4.0
 var _last_failed_plot := BedSites.NONE
@@ -75,9 +77,7 @@ func update(npc: Node, delta: float) -> void:
 			candidates.append({"action": "gather", "resource": "stone"})
 		# Recovery alternatives: if a preferred objective is in a local failure
 		# cooldown, do another useful job instead of idling or retrying forever.
-		candidates.append({"action": "gather", "resource": "wood", "quantity": 2})
-		candidates.append({"action": "gather", "resource": "food"})
-		candidates.append({"action": "gather", "resource": "stone"})
+		_append_fallback_candidates(candidates, bag)
 		# Establish shared cooking infrastructure only after urgent survival,
 		# farming and the basic tool path have had first choice. This remains a
 		# bounded fallback so one villager can make progress for the settlement.
@@ -264,6 +264,13 @@ func _try_candidates(villager: Villager, candidates: Array[Dictionary]) -> bool:
 		if String(result.get("status", "")) == "pending":
 			return true
 	return false
+
+func _append_fallback_candidates(candidates: Array[Dictionary], bag: Inventory) -> void:
+	if bag.count("log") + bag.count("plank") + bag.count("stick") < FALLBACK_WOOD_SOFT_CAP:
+		candidates.append({"action": "gather", "resource": "wood", "quantity": 2})
+	candidates.append({"action": "gather", "resource": "food"})
+	if bag.count("stone") + bag.count("cobblestone") < FALLBACK_STONE_SOFT_CAP:
+		candidates.append({"action": "gather", "resource": "stone"})
 
 static func _edible_count(bag: Inventory) -> int:
 	var total := 0

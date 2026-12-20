@@ -17,7 +17,7 @@ extends RefCounted
 enum Tier { LEGACY, DETAILED, HIGH, ULTRA }
 
 ## Bump whenever painter output changes so disk-cached atlases invalidate cleanly.
-const PAINTER_VERSION := 7
+const PAINTER_VERSION := 8
 
 ## Tile order, which must match Blocks.Tile. Values are atlas indices, not
 ## block ids, so this file never depends on the block registry.
@@ -37,8 +37,11 @@ const TABLE_SIDE := 12
 const GRASS_TOP_ALT := 13
 const SNOW := 14
 const SAND := 15
-const TILE_COUNT := 16
+const MELON_RIND := 16
+const MELON_STRIPE := 17
+const TILE_COUNT := 18
 const TILE_COLUMNS := 4
+const TILE_ROWS := 5
 
 ## Half a tile of padding on every edge (8 px at 16 px, 32 px at 64 px, 64 px
 ## at 128 px, 128 px at 256 px). The padding is edge-replicated, so the highest
@@ -100,6 +103,14 @@ const WATER_DARK := Color("244f5c")
 const WATER_BASE := Color("397d80")
 const WATER_LIGHT := Color("83b7ad")
 const TABLE_FRAME := Color("6e4a24")
+# Muted green melon rind and carved stripes, matching the olive foliage family.
+const MELON_RIND_DARK := Color("30452a")
+const MELON_RIND_BASE := Color("4d6b3a")
+const MELON_RIND_LIGHT := Color("6c8549")
+const MELON_RIND_FLECK := Color("8b995f")
+const MELON_STRIPE_DARK := Color("263a24")
+const MELON_STRIPE_BASE := Color("3f5c32")
+const MELON_STRIPE_LIGHT := Color("597740")
 
 static var _field_cache := {}
 static var last_build_stats := {"tier": -1, "cache_hit": false, "build_ms": 0.0}
@@ -115,8 +126,14 @@ static func padding_px(tier: int) -> int:
 static func cell_px(tier: int) -> int:
 	return tile_px(tier) + padding_px(tier) * 2
 
-static func atlas_px(tier: int) -> int:
+static func atlas_width_px(tier: int) -> int:
 	return cell_px(tier) * TILE_COLUMNS
+
+static func atlas_height_px(tier: int) -> int:
+	return cell_px(tier) * TILE_ROWS
+
+static func atlas_px(tier: int) -> int:
+	return atlas_width_px(tier)
 
 ## Top-left pixel of the *artwork* (not the padded cell) inside the atlas.
 static func cell_origin(index: int, tier: int) -> Vector2i:
@@ -128,16 +145,17 @@ static func cell_origin(index: int, tier: int) -> Vector2i:
 	)
 
 static func uv_rect(index: int, tier: int) -> Rect2:
-	var atlas := float(atlas_px(tier))
+	var width := float(atlas_width_px(tier))
+	var height := float(atlas_height_px(tier))
+	var origin := cell_origin(index, tier)
 	return Rect2(
-		Vector2(cell_origin(index, tier)) / atlas,
-		Vector2.ONE * (float(tile_px(tier)) / atlas)
+		Vector2(float(origin.x) / width, float(origin.y) / height),
+		Vector2(float(tile_px(tier)) / width, float(tile_px(tier)) / height)
 	)
 
 ## Rough VRAM cost of the sheet with its mip chain.
 static func estimated_bytes(tier: int) -> int:
-	var side := atlas_px(tier)
-	return side * side * 4 * 4 / 3
+	return atlas_width_px(tier) * atlas_height_px(tier) * 4 * 4 / 3
 
 static func has_texture(tier: int) -> bool:
 	return TIER_PIXELS.has(tier)
@@ -159,10 +177,11 @@ static func build(tier: int, use_cache := true) -> ImageTexture:
 
 	var effective_tier := tier if has_texture(tier) else Tier.DETAILED
 	var path := cache_path(effective_tier)
-	var expected := atlas_px(effective_tier)
+	var expected_width := atlas_width_px(effective_tier)
+	var expected_height := atlas_height_px(effective_tier)
 	if use_cache and FileAccess.file_exists(path):
 		var cached := Image.load_from_file(path)
-		if cached != null and cached.get_width() == expected and cached.get_height() == expected:
+		if cached != null and cached.get_width() == expected_width and cached.get_height() == expected_height:
 			if cached.get_format() != Image.FORMAT_RGBA8:
 				cached.convert(Image.FORMAT_RGBA8)
 			cached.generate_mipmaps()
@@ -197,9 +216,11 @@ static func _save_cached(path: String, image: Image) -> void:
 ## snow and sand keep their stable grain. The layout and UVs stay
 ## exactly where the previous lightweight renderer put them.
 static func _legacy_image() -> Image:
-	var atlas := preload("res://assets/blocks/terrain.png").get_image()
-	if atlas.is_compressed():
-		atlas.decompress()
+	var legacy_source := preload("res://assets/blocks/terrain.png").get_image()
+	if legacy_source.is_compressed():
+		legacy_source.decompress()
+	var atlas := Image.create(atlas_width_px(Tier.LEGACY), atlas_height_px(Tier.LEGACY), false, Image.FORMAT_RGBA8)
+	atlas.blit_rect(legacy_source, Rect2i(0, 0, legacy_source.get_width(), legacy_source.get_height()), Vector2i.ZERO)
 	for tile_origin: Vector2i in [Vector2i(0, 0), Vector2i(32, 96)]:
 		for y in range(32):
 			for x in range(32):
@@ -251,6 +272,11 @@ static func _legacy_image() -> Image:
 			var py := clampi(y - 8, 0, 15)
 			var grain := float((px * 19 + py * 31 + px * py * 7) % 17) / 17.0
 			atlas.set_pixel(96 + x, 96 + y, Color(0.68 + grain * 0.06, 0.63 + grain * 0.06, 0.52 + grain * 0.06))
+	for index: int in [MELON_RIND, MELON_STRIPE]:
+		var legacy_size := tile_px(Tier.LEGACY)
+		var tile := Image.create(legacy_size, legacy_size, false, Image.FORMAT_RGBA8)
+		_paint(index, legacy_size, tile)
+		atlas.blit_rect(tile, Rect2i(0, 0, legacy_size, legacy_size), cell_origin(index, Tier.LEGACY))
 	atlas.generate_mipmaps()
 	return atlas
 
@@ -258,8 +284,9 @@ static func _legacy_image() -> Image:
 static func _build_tier_image(tier: int) -> Image:
 	var size := tile_px(tier)
 	var pad := padding_px(tier)
-	var total := atlas_px(tier)
-	var atlas := Image.create(total, total, false, Image.FORMAT_RGBA8)
+	var total_width := atlas_width_px(tier)
+	var total_height := atlas_height_px(tier)
+	var atlas := Image.create(total_width, total_height, false, Image.FORMAT_RGBA8)
 	for index in range(TILE_COUNT):
 		var tile := Image.create(size, size, false, Image.FORMAT_RGBA8)
 		_paint(index, size, tile)
@@ -341,6 +368,10 @@ static func _paint(index: int, size: int, image: Image) -> void:
 			_paint_snow(image, size, broad, fine, micro)
 		SAND:
 			_paint_sand(image, size, broad, fine, micro)
+		MELON_RIND:
+			_paint_melon_rind(image, size, broad, fine, micro)
+		MELON_STRIPE:
+			_paint_melon_stripe(image, size, broad, fine, micro)
 
 ## Shared periodic fields give every material multi-scale variation without
 ## per-pixel random noise. Higher resolutions add a finer micro-octave lattice.
@@ -840,4 +871,45 @@ static func _paint_sand(image: Image, size: int, broad: PackedFloat32Array, fine
 				color = color.lerp(SAND_LIGHT.lightened(0.10), 0.5)
 			elif speck < 0.024:
 				color = color.lerp(SAND_DARK, 0.45)
+			image.set_pixel(x, y, color)
+
+static func _paint_melon_rind(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array, micro: PackedFloat32Array) -> void:
+	var bands := 5 if size >= 128 else 4
+	var scale := maxi(1, size / 64)
+	for y in range(size):
+		for x in range(size):
+			var index := y * size + x
+			var blend := broad[index] * 0.40 + fine[index] * 0.38 + micro[index] * 0.22
+			var color := _mix3(MELON_RIND_DARK, MELON_RIND_BASE, MELON_RIND_LIGHT, _banded(blend, bands, x, y))
+			var speck := _hash01(x, y, 419)
+			if speck > 0.972:
+				color = color.lerp(MELON_RIND_FLECK, 0.46)
+			elif speck < 0.028:
+				color = color.lerp(MELON_RIND_DARK, 0.42)
+			image.set_pixel(x, y, color)
+	# Soft pale mottling reads as a natural rind rather than a flat green cube.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0x4E10
+	for _fleck in range(maxi(5, size / 7)):
+		var cx := rng.randi_range(0, size - 1)
+		var cy := rng.randi_range(0, size - 1)
+		var w := rng.randi_range(scale, 3 * scale)
+		_block_wrapped(image, size, cx, cy, w, maxi(1, scale), MELON_RIND_FLECK, 0.30)
+
+static func _paint_melon_stripe(image: Image, size: int, broad: PackedFloat32Array, fine: PackedFloat32Array, micro: PackedFloat32Array) -> void:
+	var bands := 5 if size >= 128 else 4
+	var scale := maxi(1, size / 64)
+	var ridge := maxi(1, scale * 2)
+	for y in range(size):
+		for x in range(size):
+			var index := y * size + x
+			var wave := sin((float(x) / float(size)) * TAU * 4.0 + fine[index] * 1.3) * 0.5 + 0.5
+			var blend := wave * 0.48 + broad[index] * 0.28 + micro[index] * 0.24
+			var color := _mix3(MELON_STRIPE_DARK, MELON_STRIPE_BASE, MELON_STRIPE_LIGHT, _banded(blend, bands, x, y))
+			if wave < 0.24:
+				color = color.lerp(MELON_STRIPE_DARK, 0.42)
+			elif wave > 0.78:
+				color = color.lerp(MELON_RIND_FLECK, 0.28)
+			if (y % ridge) == 0 and _hash01(x, y, 467) > 0.35:
+				color = color.lerp(MELON_STRIPE_LIGHT, 0.16)
 			image.set_pixel(x, y, color)
