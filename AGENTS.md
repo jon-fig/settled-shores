@@ -68,6 +68,21 @@ Do not modify system Python, install packages globally, or bypass externally
 managed-environment restrictions. The environment is local-only and must never
 be committed.
 
+## Agent workspace
+
+Use the gitignored repository folder `agents/` for all agent-created temporary
+files, including logs, screenshots, captures, temporary test harnesses, test
+saves and working folders. Create task-organized subfolders inside `agents/` as
+needed, and keep these artifacts untracked for local inspection. Do not use
+`/tmp` or external cache directories for development artifacts.
+
+- Store temporary `SceneTree` test harnesses, isolated test saves and `TMPDIR`
+  overrides in subfolders under `agents/` instead of `/tmp` or the repository
+  root.
+- Put ad-hoc scratch logs and active agent-run traces/recordings in dedicated
+  subfolders under `agents/` (for example `agents/recording/` or task-named
+  subfolders) unless explicitly directed otherwise.
+
 ## Repository rules
 
 - Keep changes focused; no unrelated refactors, new survival mechanics or asset
@@ -80,4 +95,8 @@ be committed.
 - Do not merge into `main` or bypass branch protection; open a pull request.
 
 Commit-level technical changes go into tracked `changelogs/<branch-name-with-hyphens>.md` files; cite source logs as local archive references, not repository links.
-Headless simulation outputs, `.jsonl` traces, and investigations are archived locally in dated subfolders under `changelogs/logs/`; this directory is gitignored and its raw files must never be staged or committed.
+Archived headless simulation outputs, `.jsonl` traces, and investigations are
+kept locally in dated subfolders under `changelogs/logs/`; this directory is
+gitignored and its raw files must never be staged or committed. Active agent-run
+traces/recordings and ad-hoc scratch logs go under `agents/` as described above
+unless explicitly directed otherwise.
