@@ -36,9 +36,11 @@ var settings_path := GameSettings.PATH
 var settings: GameSettings = null
 ## Session audio owner: buses, music schedule, ambience and gameplay effects.
 var audio: AudioDirector = null
-## Created only when --activity-log is supplied at process launch.
+## Created only when --activity-log is supplied at process launch; a bare flag
+## writes a timestamped file under agents/recording/.
 var activity_logger: ActivityEventLogger = null
-## --npc-state-log opt-in compact per-villager snapshots.
+## --npc-state-log opt-in compact per-villager snapshots; a bare flag writes
+## under agents/recording/.
 var npc_state_logger: NpcStateLogger = null
 var _player_warning_active := {"satiety": false, "hydration": false}
 var _death_overlay: Control = null
@@ -206,13 +208,7 @@ func _start_activity_logger() -> void:
 func _activity_log_path_from_command_line() -> String:
 	var arguments: Array = OS.get_cmdline_args()
 	arguments.append_array(OS.get_cmdline_user_args())
-	for index in range(arguments.size()):
-		var argument := String(arguments[index])
-		if argument.begins_with("--activity-log="):
-			return argument.trim_prefix("--activity-log=").strip_edges()
-		if argument == "--activity-log" and index + 1 < arguments.size():
-			return String(arguments[index + 1]).strip_edges()
-	return ""
+	return RecordingPaths.path_from_arguments(arguments, "--activity-log", "activity")
 
 func _start_npc_state_logger() -> void:
 	var output_path := _npc_state_log_path_from_command_line()
@@ -228,13 +224,7 @@ func _start_npc_state_logger() -> void:
 func _npc_state_log_path_from_command_line() -> String:
 	var arguments: Array = OS.get_cmdline_args()
 	arguments.append_array(OS.get_cmdline_user_args())
-	for index in range(arguments.size()):
-		var argument := String(arguments[index])
-		if argument.begins_with("--npc-state-log="):
-			return argument.trim_prefix("--npc-state-log=").strip_edges()
-		if argument == "--npc-state-log" and index + 1 < arguments.size():
-			return String(arguments[index + 1]).strip_edges()
-	return ""
+	return RecordingPaths.path_from_arguments(arguments, "--npc-state-log", "npc_state")
 
 func _exit_tree() -> void:
 	if activity_logger != null:

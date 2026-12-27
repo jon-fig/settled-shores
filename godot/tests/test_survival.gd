@@ -52,7 +52,7 @@ func run(tf: TestFramework) -> void:
 
 func _activity_event_logger(tf: TestFramework) -> void:
 	tf.begin_suite("Timestamped activity log")
-	var path := "user://test_activity_log_%d.jsonl" % OS.get_process_id()
+	var path := RecordingPaths.recording_dir().path_join("test_activity_log_%d.jsonl" % OS.get_process_id())
 	var clock := SimulationClock.new()
 	clock.total_minutes = 1445.0
 	var logger := ActivityEventLogger.new()
@@ -365,7 +365,7 @@ func _death_and_state_logging(tf: TestFramework) -> void:
 	edge_npc.free()
 	world.free()
 
-	var log_path := "user://test_npc_state_%d.jsonl" % OS.get_process_id()
+	var log_path := RecordingPaths.recording_dir().path_join("test_npc_state_%d.jsonl" % OS.get_process_id())
 	var log_world := _small_world()
 	var logger := NpcStateLogger.new()
 	tf.equal(logger.start(log_path), "", "NPC state log accepts one opt-in path")
