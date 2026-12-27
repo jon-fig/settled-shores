@@ -79,9 +79,13 @@ needed, and keep these artifacts untracked for local inspection. Do not use
 - Store temporary `SceneTree` test harnesses, isolated test saves and `TMPDIR`
   overrides in subfolders under `agents/` instead of `/tmp` or the repository
   root.
-- Put ad-hoc scratch logs and active agent-run traces/recordings in dedicated
-  subfolders under `agents/` (for example `agents/recording/` or task-named
-  subfolders) unless explicitly directed otherwise.
+- The built-in JSONL recorders (`--activity-log` and `--npc-state-log`) write
+  timestamped files under `agents/recording/` by default when no explicit path
+  is supplied; keep those recordings there.
+- Put ad-hoc scratch logs, active agent-run traces/recordings and headless
+  simulation outputs in dedicated subfolders under `agents/` (for example
+  `agents/recording/` or a task-named folder such as
+  `agents/search_investigation/out/`) unless explicitly directed otherwise.
 
 ## Repository rules
 
@@ -98,5 +102,5 @@ Commit-level technical changes go into tracked `changelogs/<branch-name-with-hyp
 Archived headless simulation outputs, `.jsonl` traces, and investigations are
 kept locally in dated subfolders under `changelogs/logs/`; this directory is
 gitignored and its raw files must never be staged or committed. Active agent-run
-traces/recordings and ad-hoc scratch logs go under `agents/` as described above
-unless explicitly directed otherwise.
+traces/recordings, built-in JSONL recorder output and ad-hoc scratch logs default
+to `agents/` subfolders as described above unless explicitly directed otherwise.

@@ -6,6 +6,7 @@ func run(tf: TestFramework) -> void:
 	_request_building(tf)
 	_action_catalogue(tf)
 	_screenshot_paths(tf)
+	_recording_paths(tf)
 	_bridge_allowlist(tf)
 
 func _request_building(tf: TestFramework) -> void:
@@ -104,6 +105,33 @@ func _screenshot_paths(tf: TestFramework) -> void:
 		DevApi.SCREENSHOT_DIR.begins_with("res://.godot/"),
 		"screenshots live in the ignored .godot cache"
 	)
+
+func _recording_paths(tf: TestFramework) -> void:
+	tf.begin_suite("Development recording paths")
+	var recording_dir := RecordingPaths.recording_dir()
+	var expected_dir := ProjectSettings.globalize_path("res://").trim_suffix("/").get_base_dir().path_join("agents/recording")
+	tf.equal(recording_dir, expected_dir, "JSONL recordings default to the ignored agents/recording directory")
+	tf.equal(RecordingPaths.path_from_arguments([], "--activity-log", "activity"), "",
+		"activity logging stays opt-in without its flag")
+	var activity := RecordingPaths.path_from_arguments(["--activity-log"], "--activity-log", "activity")
+	tf.check(activity.begins_with(recording_dir + "/activity_") and activity.ends_with(".jsonl"),
+		"bare --activity-log selects a timestamped recording")
+	var npc_state := RecordingPaths.path_from_arguments(["--npc-state-log"], "--npc-state-log", "npc_state")
+	tf.check(npc_state.begins_with(recording_dir + "/npc_state_") and npc_state.ends_with(".jsonl"),
+		"bare --npc-state-log selects a timestamped recording")
+	tf.equal(
+		RecordingPaths.path_from_arguments(["--activity-log=agents/recording/custom.jsonl"], "--activity-log", "activity"),
+		"agents/recording/custom.jsonl",
+		"an explicit --activity-log=path overrides the default"
+	)
+	tf.equal(
+		RecordingPaths.path_from_arguments(["--npc-state-log", "agents/recording/custom_npc.jsonl"], "--npc-state-log", "npc_state"),
+		"agents/recording/custom_npc.jsonl",
+		"an explicit split --npc-state-log path overrides the default"
+	)
+	var separated := RecordingPaths.path_from_arguments(["--activity-log", "--npc-state-log"], "--activity-log", "activity")
+	tf.check(separated.begins_with(recording_dir + "/activity_"),
+		"a bare flag followed by another flag uses the default path")
 
 func _bridge_allowlist(tf: TestFramework) -> void:
 	tf.begin_suite("Developer bridge allowlist")

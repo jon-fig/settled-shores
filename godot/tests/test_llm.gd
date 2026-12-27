@@ -223,7 +223,7 @@ func _npc_dropping(tf: TestFramework) -> void:
 	ada.set_controller(LlmVillagerController.new(manager.llm, ada.npc_id))
 	var events: Array[Dictionary] = []
 	manager.events.published.connect(func(event: Dictionary) -> void: events.append(event))
-	var path := "user://test_drop_state_%d.jsonl" % OS.get_process_id()
+	var path := RecordingPaths.recording_dir().path_join("test_drop_state_%d.jsonl" % OS.get_process_id())
 	var logger := NpcStateLogger.new()
 	logger.start(path)
 	logger.tick(manager)
