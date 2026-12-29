@@ -356,14 +356,16 @@ func npc_control(target_id: String, enabled: bool) -> Dictionary:
 # Spectator camera
 # ---------------------------------------------------------------------------
 
-func spectate(target_id: String) -> Dictionary:
+func spectate(target_id: String, seconds := 18.0) -> Dictionary:
 	var spectator: NpcSpectator = _spectator()
 	if spectator == null:
 		return _result("no game session is running.")
 	var outcome: Dictionary
 	var key := target_id.strip_edges().to_lower()
-	if key in ["", "off", "none"]:
+	if key in ["", "off", "none", "stop"]:
 		outcome = spectator.stop()
+	elif key == "shuffle":
+		outcome = spectator.start_shuffle(seconds)
 	else:
 		outcome = spectator.spectate(target_id)
 	outcome["camera"] = spectator.status()

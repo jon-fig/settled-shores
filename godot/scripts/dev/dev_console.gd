@@ -251,7 +251,7 @@ func _register_commands() -> void:
 	registry.register("settlement_name", "settlement_name SETTLEMENT_ID NAME...", "Name or rename a settlement", 2, 8, _cmd_settlement_name)
 	registry.register("npc_cancel", "npc_cancel ID", "Cancel the selected villager's current action", 1, 1, _cmd_npc_cancel)
 	registry.register("npc_control", "npc_control ID on|off", "Take manual control of one villager, or hand it back to its controller", 2, 2, _cmd_npc_control)
-	registry.register("spectate", "spectate ID|off", "Follow a villager with the third-person spectator camera", 1, 1, _cmd_spectate)
+	registry.register("spectate", "spectate ID|off|stop|shuffle [seconds]", "Follow a villager or cycle living villagers (default 18 real seconds)", 1, 2, _cmd_spectate)
 	registry.register("spectate_orbit", "spectate_orbit YAW PITCH [DISTANCE]", "Aim the spectator camera without the mouse", 2, 3, _cmd_spectate_orbit)
 	registry.register("screenshot", "screenshot [PATH]", "Save the rendered frame under .godot/dev_screenshots", 0, 1, _cmd_screenshot)
 	registry.register("dev_bridge", "dev_bridge [on|off|status]", "Enable, disable or inspect the localhost agent bridge", 0, 1, _cmd_dev_bridge)
@@ -850,7 +850,15 @@ func _cmd_npc_control(args: PackedStringArray) -> String:
 	]
 
 func _cmd_spectate(args: PackedStringArray) -> String:
-	var result: Dictionary = api.spectate(String(args[0]))
+	var seconds := 18.0
+	if args.size() == 2:
+		if args[0].to_lower() != "shuffle":
+			return "Error: only spectate shuffle accepts seconds."
+		var parsed := ConsoleCommandRegistry.parse_number(args[1])
+		if not parsed.ok or not is_finite(float(parsed.value)) or float(parsed.value) <= 0.0:
+			return "Error: shuffle seconds must be a positive finite number."
+		seconds = float(parsed.value)
+	var result: Dictionary = api.spectate(String(args[0]), seconds)
 	api._last_spectate = result
 	if not bool(result["ok"]):
 		return "Error: " + String(result["error"])

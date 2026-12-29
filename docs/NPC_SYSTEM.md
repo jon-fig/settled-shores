@@ -121,6 +121,11 @@ Transfers call `Inventory.transfer`, which plans both sides before publishing ei
 
 ## Survival and daily routine
 
+Background fallback foraging stops at 24 carried food-category items, mirroring
+the 24-unit wood and stone stocking soft caps. This limits surplus berry
+gathering, not urgent meal tasks or low-food recovery. Harvest yields can take
+the bag slightly above the threshold; no items are discarded.
+
 Needs latch below 35. A reserve at 12 or below can interrupt ordinary work. Moderate needs wait for work. A failed need action backs off for 30 seconds. The latch releases once the reserve plus its pending gradual restoration rises above the low threshold, and an actor never starts a second action for a reserve that is already restoring food. One real meal therefore ends the hunt and the villager returns to work instead of emptying the bag. Critical hunger can harvest berries during a meal task, and drinking can refill an empty flask at a reachable source or flowing water, including a bank across a swimmable lake. Grounded rest needs floor contact and recovers 6 energy per simulated hour, completing at 80 energy.
 
 Villagers use the player's timed actions rather than instantaneous equivalents. `HarvestAction` covers gathering and mining, `FarmWork`/`VillagerFarming` cover the farm strokes, and `CraftAction` covers crafting; the executor advances them with its own tick delta, revalidates the target, tool and inventory before completion, and commits the reward once. A villager can therefore never collect a resource an instant earlier than a player would, and two villagers competing for one block cannot both be paid. Food and water use the same `SurvivalBalance` values and the same gradual restoration, delivered by the session loop.

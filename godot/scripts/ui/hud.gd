@@ -43,6 +43,11 @@ var _slots: Array[HotbarSlot] = []
 var _selected_index := 0
 var _selected_block_id := Blocks.GRASS
 var _survival_panel: PanelContainer
+var _survival_header: Label
+var _spectate_task: Label
+var _spectate_inventory: Label
+var _crosshair: Control
+var _spectated_npc: Villager = null
 var _survival_bars: Dictionary = {}
 var _survival_values := {"satiety": 100.0, "hydration": 100.0, "energy": 100.0}
 var _survival_pending := {"satiety": 0.0, "hydration": 0.0, "energy": 0.0}
@@ -106,6 +111,50 @@ func _ready() -> void:
 func set_sleeping(value: bool) -> void:
 	if _sleep_overlay != null:
 		_sleep_overlay.visible = value
+
+func set_spectated_npc(npc: Villager) -> void:
+	_spectated_npc = npc
+	var active := is_instance_valid(npc)
+	if _crosshair == null:
+		return
+	_crosshair.visible = not active
+	_hotbar.visible = not active
+	_mode_label.visible = not active
+	_spectate_task.visible = active
+	_spectate_inventory.visible = active
+	_survival_panel.offset_top = -170.0 if active else -128.0
+	_survival_header.text = npc.display_name.to_upper() if active else "SURVIVAL"
+	_refresh_prompt()
+	_refresh_action_progress()
+	_refresh_live()
+
+static func spectate_task_text(npc: Villager) -> String:
+	var task := npc.tasks.current
+	if task.is_empty():
+		return "Walking" if npc.is_walking() else "Idle"
+	var request: Dictionary = task.get("request", {})
+	var action := String(request.get("action", ""))
+	if npc.is_walking():
+		return "Walking to water" if action == "drink" else "Walking to work"
+	if action == "gather":
+		var resource := String(request.get("resource", ""))
+		return "Gathering " + ("berries" if resource == "food" else resource)
+	return {"eat": "Eating", "drink": "Drinking", "rest": "Resting",
+		"craft": "Crafting", "harvest": "Harvesting", "water": "Watering",
+		"plant": "Planting", "till": "Tilling", "fill_bucket": "Filling bucket"}.get(action, action.capitalize())
+
+static func spectate_inventory_text(npc: Villager) -> String:
+	var bag := npc.survival.inventory
+	var text := "Food: %d" % VillageController._edible_count(bag)
+	var item := bag.equipped
+	if Items.DEFINITIONS.get(item, {}).get("category", "") != "tool":
+		for stack: Dictionary in bag.stacks():
+			if Items.DEFINITIONS.get(stack.item, {}).get("category", "") == "tool":
+				item = stack.item
+				break
+	if Items.DEFINITIONS.get(item, {}).get("category", "") == "tool":
+		text += " · " + Items.label(item)
+	return text
 
 ## Connects the HUD to a live world/player/tool and subscribes to their signals.
 func bind(p_world: Node, p_player: Node, p_tool: Node) -> void:
@@ -368,6 +417,7 @@ func _build() -> void:
 
 func _build_crosshair() -> void:
 	var crosshair := Crosshair.new()
+	_crosshair = crosshair
 	crosshair.set_anchors_preset(Control.PRESET_CENTER)
 	crosshair.offset_left = -9.0
 	crosshair.offset_top = -9.0
@@ -411,6 +461,7 @@ func _refresh_action_progress() -> void:
 	var active: bool = (
 		tool != null and is_instance_valid(tool) and tool.has_method("action_active")
 		and bool(tool.action_active()) and visible and not _loading and not _paused
+		and not is_instance_valid(_spectated_npc)
 	)
 	if not active:
 		if _action_visible:
@@ -548,13 +599,21 @@ func _build_survival_panel() -> void:
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_theme_constant_override("separation", 3)
 	_survival_panel.add_child(column)
-	var header := _make_label("SURVIVAL", 10, HudTheme.MUTED)
-	column.add_child(header)
+	_survival_header = _make_label("SURVIVAL", 10, HudTheme.MUTED)
+	_survival_header.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	column.add_child(_survival_header)
 	for kind: String in ["satiety", "hydration", "energy"]:
 		var bar := SurvivalBar.new()
 		bar.setup(kind)
 		column.add_child(bar)
 		_survival_bars[kind] = bar
+	_spectate_task = _make_label("", 11, HudTheme.MUTED)
+	_spectate_inventory = _make_label("", 11, HudTheme.MUTED)
+	for label: Label in [_spectate_task, _spectate_inventory]:
+		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		label.clip_text = true
+		label.hide()
+		column.add_child(label)
 
 func _build_hotbar() -> void:
 	var bottom := VBoxContainer.new()
@@ -695,15 +754,21 @@ func _refresh_live() -> void:
 	_refresh_clock()
 	if player == null or not is_instance_valid(player):
 		return
-	var survival := _is_survival()
+	var spectating := is_instance_valid(_spectated_npc)
+	var survival := _is_survival() or spectating
 	if survival != _survival_mode_cached:
 		_survival_mode_cached = survival
 		_refresh_hotbar()
 	if survival:
-		var needs: Dictionary = player.survival.needs
+		var state: SurvivalState = _spectated_npc.survival if spectating else player.survival
+		var needs: Dictionary = state.needs
+		if spectating:
+			_survival_header.text = _spectated_npc.display_name.to_upper()
+			_spectate_task.text = spectate_task_text(_spectated_npc)
+			_spectate_inventory.text = spectate_inventory_text(_spectated_npc)
 		for key: String in _survival_bars:
 			var value := float(needs.get(key, 0.0))
-			var pending: float = player.survival.pending_gain(key) if key != "energy" else 0.0
+			var pending: float = state.pending_gain(key) if key != "energy" else 0.0
 			_survival_values[key] = value
 			_survival_pending[key] = pending
 			_survival_bars[key].set_value(value, pending)
@@ -769,7 +834,7 @@ func _refresh_hotbar() -> void:
 func _refresh_prompt() -> void:
 	if _prompt_panel == null:
 		return
-	var allowed := _prompt_text != "" and not _paused and not _loading and visible
+	var allowed := _prompt_text != "" and not _paused and not _loading and visible and not is_instance_valid(_spectated_npc)
 	_prompt_panel.visible = allowed
 	if allowed:
 		_prompt_label.text = _prompt_text
