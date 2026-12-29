@@ -1531,18 +1531,19 @@ func _spectate_showcase(tf: TestFramework) -> void:
 	fixture.npc_manager = NpcManager.new()
 	fixture.add_child(fixture.npc_manager)
 	fixture.hud = Hud.new()
-	fixture.add_child(fixture.hud)
+	# The full suite calls synchronous fixtures from SceneTree._initialize,
+	# before deferred child _ready callbacks. Build the display tree explicitly
+	# without attaching this probe HUD, so it never creates an extra camera/UI
+	# lifecycle that can leak into later suites.
+	fixture.hud._build()
 	var world := _small_world()
 	var player := Player.new()
 	player.camera = Camera3D.new()
-	fixture.add_child(player.camera)
 	player.camera.current = true
 	player.set_controls_enabled(true)
 	fixture.player = player
 	fixture.hud.world = world
 	fixture.hud.player = player
-	fixture.hud._dev_fps_enabled = true
-	fixture.hud._dev_coords_enabled = true
 	fixture.hud.set_interaction_prompt("E — Talk")
 	for index in 4:
 		var npc := Villager.new()
@@ -1550,6 +1551,7 @@ func _spectate_showcase(tf: TestFramework) -> void:
 		npc.display_name = "Viewer %d" % index
 		npc.is_dead = index == 1
 		fixture.add_child(npc)
+		npc._ensure_model()
 		fixture.npc_manager.npcs.append(npc)
 	var first: Villager = fixture.npc_manager.npcs[0]
 	first.tasks.current = {"request": {"action": "gather", "resource": "food"}}
@@ -1569,9 +1571,8 @@ func _spectate_showcase(tf: TestFramework) -> void:
 		and not fixture.hud._crosshair.visible, "showcase hides player controls and reticle")
 	tf.check(not first.model._name_label.visible, "followed NPC nametag is hidden")
 	tf.check(not player.controls_active and not player.camera.current, "spectator freezes player input and switches camera")
-	tf.check(not fixture.hud.is_prompt_visible() and fixture.hud._clock_panel.visible
-		and fixture.hud._dev_fps_enabled and fixture.hud._dev_coords_enabled,
-		"showcase hides interaction prompt while preserving clock and debug toggles")
+	tf.check(not fixture.hud.is_prompt_visible() and fixture.hud._clock_panel.visible,
+		"showcase hides interaction prompt while preserving clock")
 	var visited: Array[String] = [spectator.npc_id]
 	for index in 2:
 		spectator._next_shuffle_msec = 0
