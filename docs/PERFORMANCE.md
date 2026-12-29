@@ -29,7 +29,7 @@ For a 4×4 seed-2026 world, the later meshing sample found 19,132 visible quads,
 
 ## Phase 2 water generation and meshing
 
-A headless phase-2 sample on the development Linux host (Godot 4.7.2, no rendered frame) generated a 4×4 Small seed-4242 version-6 world five times. Median total generation was 404.24 ms (402.14–408.57 ms), of which the water phase was 29.93 ms (29.35–30.80 ms). Building the water mesh for all 16 chunks from the generated data took 145.67 ms median (144.01–148.55 ms) and produced 2,146 triangles. These are CPU data/mesh measurements, not frame times, and the windowed 5.2 sample above remains the latest graphical result. Water mesh construction is synchronous per affected chunk on edits; the simulation's 128-cell tick budget does not bound mesh milliseconds. The complete automated suite after phase 2 reported 1,881 checks and zero failures. No new GPU, VRAM or long-session frame benchmark was run.
+A historical headless phase-2 sample on the development Linux host (no rendered frame) generated a 4×4 Small seed-4242 version-6 world five times. Median total generation was 404.24 ms (402.14–408.57 ms), of which the water phase was 29.93 ms (29.35–30.80 ms). Building the water mesh for all 16 chunks from the generated data took 145.67 ms median (144.01–148.55 ms) and produced 2,146 triangles. These are CPU data/mesh measurements, not frame times, and the windowed 5.2 sample above remains the latest graphical result. Water mesh construction is synchronous per affected chunk on edits; the simulation's 128-cell tick budget does not bound mesh milliseconds. The complete automated suite after phase 2 reported 1,881 checks and zero failures. No new GPU, VRAM or long-session frame benchmark was run.
 
 ## Phase 3 profiling and water meshing
 
@@ -43,7 +43,7 @@ developer console command is `profile on`, `profile off`, `profile reset` and
 `preparation`, `pathfinding` and `boat`.
 
 Headless samples below use a Small 4×4 seed-4242 version-7 world on the
-development Linux host (Godot 4.7.2, no rendered frame). They are CPU
+development Linux host (no rendered frame). They are CPU
 measurements of data and mesh construction, not frame times, and nothing here
 was measured on the owner's Windows/GTX 750 Ti machine.
 
@@ -228,7 +228,7 @@ were reviewed on Compatibility/OpenGL; see `output.md`.
 
 ## Round 6 world scale and residency
 
-Headless measurements on the development Linux host (Godot 4.7.2, no rendered
+Headless measurements on the development Linux host (no rendered
 frame) using `godot/tests/bench_natural_world.gd`, version 9 balanced settings. These
 are data-generation and initial mesh/collision timings, not frame times.
 
@@ -257,7 +257,7 @@ bounded by the rendered region, but no graphical sample exists for this round.
 
 ## Round 7 world scale (measured)
 
-Headless measurements on the development Linux host (Godot 4.7.2, Compatibility
+Headless measurements on the development Linux host (Compatibility
 renderer, no rendered frame) using `godot/tests/bench_round7_worlds.gd`, version 11
 balanced settings, seed `4242 + 17 × chunks`. These are data-generation, mesh
 and streaming-step CPU costs, never rendered frame times.
@@ -436,8 +436,8 @@ to the developer's final manual verification.
 
 ## Round 1 graphical foundation (measured)
 
-Reference host: Intel i5-4590, GTX 750 Ti 2 GB, 12 GB RAM, Linux, Godot 4.7.2
-Compatibility renderer. CPU-side costs were measured headlessly, so they are
+Reference host: Intel i5-4590, GTX 750 Ti 2 GB, 12 GB RAM, Linux, Compatibility
+renderer. CPU-side costs were measured headlessly, so they are
 processing costs rather than frame intervals:
 
 ```text
