@@ -2,8 +2,8 @@
 
 Branch: `chore/docs-godot-48-and-provenance`.
 
-This changelog covers the documentation/provenance commits on the branch; the
-separate CI workflow update is intentionally not included.
+This changelog covers the documentation, provenance and CI workflow changes on
+the branch.
 
 ## Commits
 
@@ -21,6 +21,12 @@ separate CI workflow update is intentionally not included.
   - Replace the unresolved provenance section with the requested licensing
     note and retain `godot/assets/audio/CREDITS.md` as the third-party audio
     source of truth.
+- `c021809` — `ci: run headless tests on Godot 4.8`
+  - Pin GitHub Actions to the official `4.8-stable` Linux x86_64 release and
+    its SHA-512 from the release checksum file.
+- `2a0f53f` — `docs(license): add code-only MIT license`
+  - Add the root MIT license for original source code, explicitly excluding
+    visual/audio media and pointing to their provenance and credit records.
 
 ## Follow-up license
 
