@@ -6,7 +6,7 @@ For settlement test worlds, the in-game developer console provides
 the world registry and persist with the next save. The LLM setup and diagnostics
 are in [LLM integration](LLM_INTEGRATION.md).
 
-Settled Shores uses the standard Godot 4.7.x build, GDScript and the Compatibility renderer. Open `godot/project.godot` as the Godot project or launch it with `godot --path godot`. On Windows, use the installed Godot executable path if `godot` is absent from PATH. Linux installations may expose `godot4`. No external service is needed for the deterministic simulation.
+Settled Shores uses the standard Godot 4.8.x build, GDScript and the Compatibility renderer. Open `godot/project.godot` as the Godot project or launch it with `godot --path godot`. On Windows, use the installed Godot executable path if `godot` is absent from PATH. Linux installations may expose `godot4`. No external service is needed for the deterministic simulation.
 
 ## Python tooling environment
 
@@ -107,7 +107,7 @@ godot --path godot --resolution 1280x720 --windowed --script res://tests/run_tes
 
 GitHub Actions runs the same complete headless suite in `.github/workflows/headless-tests.yml`. The workflow runs on pull requests targeting `main` (including fork pull requests), pushes to `main`, and manual `workflow_dispatch`. Pushes to feature branches do not run it; open or update a pull request instead.
 
-CI pins the standard Godot **4.7.2** Linux x86_64 build, downloads it from the official `godotengine/godot-builds` release, verifies its SHA-512 checksum and prints the version. It then runs the documented import and suite commands with explicit timeouts. No GPU, display server, external AI provider or repository secret is needed; the suite uses deterministic controllers and the mock LLM provider.
+CI pins a standard Godot Linux x86_64 build in `.github/workflows/headless-tests.yml`, downloads it from the official `godotengine/godot-builds` release, verifies its SHA-512 checksum and prints the version. It then runs the documented import and suite commands with explicit timeouts. No GPU, display server, external AI provider or repository secret is needed; the suite uses deterministic controllers and the mock LLM provider.
 
 ```text
 godot --headless --path godot --import

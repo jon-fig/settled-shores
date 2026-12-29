@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/jon-fig/settled-shores/actions/workflows/headless-tests.yml/badge.svg?branch=main)](https://github.com/jon-fig/settled-shores/actions/workflows/headless-tests.yml)
 
-Settled Shores is a lightweight voxel survival and settlement simulation built with Godot 4.7. Explore deterministic terrain, gather resources, craft equipment, build with blocks, and manage food, water and energy. Three autonomous villagers work, navigate, meet their needs, sleep through simulated nights and speak in world-space bubbles. Their default behavior is deterministic. External OpenAI-compatible models can optionally control individual villagers through the same task and communication interfaces.
+Settled Shores is a lightweight voxel survival and settlement simulation built with Godot 4.8. Explore deterministic terrain, gather resources, craft equipment, build with blocks, and manage food, water and energy. Three autonomous villagers work, navigate, meet their needs, sleep through simulated nights and speak in world-space bubbles. Their default behavior is deterministic. External OpenAI-compatible models can optionally control individual villagers through the same task and communication interfaces.
 
 ## Play
 
@@ -40,17 +40,17 @@ The HUD shows the three survival reserves, selected item and world time. The inv
 
 ## Technology
 
-Settled Shores uses the standard Godot **4.7.x** build, GDScript and the **Compatibility / OpenGL 3.3** renderer. Terrain is stored in 16×16×64 voxel chunks and rendered with a custom visible face mesher. World generation is deterministic and versioned. Villagers use a custom bounded grid pathfinder and validated task executor. The deterministic game needs no external service; external models are optional, explicitly enabled and never required to play.
+Settled Shores uses the standard Godot **4.8.x** build, GDScript and the **Compatibility / OpenGL 3.3** renderer. Terrain is stored in 16×16×64 voxel chunks and rendered with a custom visible face mesher. World generation is deterministic and versioned. Villagers use a custom bounded grid pathfinder and validated task executor. The deterministic game needs no external service; external models are optional, explicitly enabled and never required to play.
 
 ## Install and run
 
-Install the standard Godot 4.7.x build for Windows or Linux. The project requires an OpenGL 3.3 capable GPU. The Godot project lives in `godot/`; open `godot/project.godot` in the editor. From the repository root, launch it with the executable appropriate to your installation.
+Install the standard Godot 4.8.x build for Windows or Linux. The project requires an OpenGL 3.3 capable GPU. The Godot project lives in `godot/`; open `godot/project.godot` in the editor. From the repository root, launch it with the executable appropriate to your installation.
 
 ```text
 godot --path godot
 ```
 
-On Windows, use the full path to `Godot_v4.7.2-stable_win64.exe` if it is not on PATH. On Linux, the executable may be named `godot4` or another local name. A first run through the editor imports project assets. To import without a window, run `godot --headless --path godot --import` first.
+On Windows, use the full path to `Godot_v4.8-stable_win64.exe` if it is not on PATH. On Linux, the executable may be named `godot4` or another local name. A first run through the editor imports project assets. To import without a window, run `godot --headless --path godot --import` first.
 
 ## Essential controls
 
@@ -77,7 +77,7 @@ Run the project suite from the repository root after importing assets.
 godot --headless --path godot --script res://tests/run_tests.gd
 ```
 
-The suite includes data tests and scene smoke tests. A focused LLM suite with mock-provider end-to-end coverage runs with `godot --headless --path godot --script res://tests/run_llm.gd`. The [development guide](docs/DEVELOPMENT.md) covers graphical verification, diagnostics, benchmarks and continuous integration. Pull requests targeting `main`, pushes to `main` and manual dispatches run the same suite in GitHub Actions with pinned Godot 4.7.2; no credentials are required. See [contributing](CONTRIBUTING.md) for the pull-request workflow. Measurements from earlier versions appear in [performance notes](docs/PERFORMANCE.md), with their original context.
+The suite includes data tests and scene smoke tests. A focused LLM suite with mock-provider end-to-end coverage runs with `godot --headless --path godot --script res://tests/run_llm.gd`. The [development guide](docs/DEVELOPMENT.md) covers graphical verification, diagnostics, benchmarks and continuous integration. Pull requests targeting `main`, pushes to `main` and manual dispatches run the same suite in GitHub Actions using the Godot release pinned and checksum-verified by the workflow; no credentials are required. See [contributing](CONTRIBUTING.md) for the pull-request workflow. Measurements from earlier versions appear in [performance notes](docs/PERFORMANCE.md), with their original context.
 
 ## AI-assisted development
 
