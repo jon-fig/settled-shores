@@ -22,6 +22,12 @@ separate CI workflow update is intentionally not included.
     note and retain `godot/assets/audio/CREDITS.md` as the third-party audio
     source of truth.
 
+## Follow-up license
+
+- Add a root `LICENSE` with the MIT grant scoped to original source code only.
+  It expressly excludes image, audio and other media assets, and points to the
+  asset provenance and third-party audio credits documents.
+
 ## Verification
 
 - `godot --headless --path godot --import` — passed with Godot 4.8.
