@@ -4,8 +4,8 @@ extends Node3D
 ##
 ## Owns one [ThirdPersonCamera] and the lifecycle around it: choosing a target,
 ## restoring the player's camera, and surviving target removal, invalid IDs and
-## world reloads. It never touches the followed villager, so behaviour,
-## navigation and tasks continue exactly as they were.
+## world reloads. Only the followed villager's nametag presentation changes;
+## behaviour, navigation and tasks continue exactly as they were.
 ##
 ## The camera itself is generic; only this controller knows about villagers.
 
@@ -15,6 +15,66 @@ var camera: ThirdPersonCamera = null
 var npc_id := ""
 
 var _player_camera: Camera3D = null
+var shuffle_enabled := false
+var shuffle_seconds := 18.0
+var _next_shuffle_msec := 0
+var _shown_npc: Villager = null
+var _visited: Array[String] = []
+
+func _process(_delta: float) -> void:
+	if shuffle_enabled and (not is_instance_valid(_shown_npc) or _shown_npc.is_dead
+		or Time.get_ticks_msec() >= _next_shuffle_msec):
+		advance_shuffle()
+
+func start_shuffle(seconds := 18.0) -> Dictionary:
+	if not is_finite(seconds) or seconds <= 0.0:
+		return {"ok": false, "error": "shuffle seconds must be a positive finite number."}
+	shuffle_seconds = seconds
+	shuffle_enabled = true
+	_visited.clear()
+	return advance_shuffle()
+
+func advance_shuffle() -> Dictionary:
+	var manager := _manager()
+	var candidates: Array[Villager] = []
+	if manager != null:
+		for npc: Villager in manager.npcs:
+			if is_instance_valid(npc) and not npc.is_dead:
+				candidates.append(npc)
+	if candidates.is_empty():
+		stop()
+		return {"ok": false, "error": "no living villagers to spectate."}
+	var remaining: Array[Villager] = []
+	for npc: Villager in candidates:
+		if not _visited.has(npc.npc_id):
+			remaining.append(npc)
+	if remaining.is_empty():
+		_visited.clear()
+		remaining = candidates.duplicate()
+	var chosen := remaining[0]
+	for npc: Villager in remaining:
+		if npc.npc_id != npc_id:
+			chosen = npc
+			break
+	# Prefer work within each round, but visit every living villager before
+	# repeating so idle villagers are never permanently starved of screen time.
+	for npc: Villager in remaining:
+		if npc.npc_id != npc_id and not npc.tasks.current.is_empty() and npc.tasks.current.get("request", {}).get("action", "") != "rest":
+			chosen = npc
+			break
+	var result := spectate(chosen.npc_id, true)
+	_visited.append(chosen.npc_id)
+	_next_shuffle_msec = Time.get_ticks_msec() + int(shuffle_seconds * 1000.0)
+	return result
+
+func _showcase(npc: Villager) -> void:
+	if is_instance_valid(_shown_npc) and is_instance_valid(_shown_npc.model):
+		_shown_npc.model.set_showcase_hidden(false)
+	_shown_npc = npc
+	if is_instance_valid(npc) and is_instance_valid(npc.model):
+		npc.model.set_showcase_hidden(true)
+	if is_instance_valid(main) and main.get("hud") != null:
+		main.hud.set_spectated_npc(npc)
 
 func setup(p_main: Node) -> void:
 	main = p_main
@@ -30,7 +90,7 @@ func is_spectating() -> bool:
 	return npc_id != "" and camera != null and is_instance_valid(camera) and camera.has_target()
 
 ## Starts following one villager. Returns {ok, error, npc_id, already}.
-func spectate(target_id: String) -> Dictionary:
+func spectate(target_id: String, keep_shuffle := false) -> Dictionary:
 	var manager := _manager()
 	if manager == null:
 		return {"ok": false, "error": "no game session is running.", "npc_id": ""}
@@ -41,13 +101,17 @@ func spectate(target_id: String) -> Dictionary:
 			"error": "unknown villager \"%s\". Use npc_list to list IDs." % target_id,
 			"npc_id": "",
 		}
+	if not keep_shuffle:
+		shuffle_enabled = false
+		_visited.clear()
 	if is_spectating() and npc_id == villager.npc_id:
 		return {"ok": true, "error": "", "npc_id": npc_id, "already": true}
 
 	_detach_player_camera()
 	npc_id = villager.npc_id
+	_showcase(villager)
 	camera.follow(villager, villager.world, npc_id)
-	camera.input_enabled = true
+	camera.input_enabled = not _ui_owns_input()
 	camera.current = true
 	var player := _player()
 	if player != null:
@@ -61,6 +125,10 @@ func spectate(target_id: String) -> Dictionary:
 ## Returns control to the player camera. Safe to call at any time.
 func stop() -> Dictionary:
 	var was_active := npc_id != ""
+	shuffle_enabled = false
+	_next_shuffle_msec = 0
+	_visited.clear()
+	_showcase(null)
 	npc_id = ""
 	if camera != null and is_instance_valid(camera):
 		camera.release()
@@ -84,6 +152,8 @@ func status() -> Dictionary:
 	return {
 		"active": is_spectating(),
 		"npc_id": npc_id,
+		"shuffle": shuffle_enabled,
+		"shuffle_seconds": shuffle_seconds,
 		"camera": camera.describe() if camera != null and is_instance_valid(camera) else {},
 	}
 
@@ -104,10 +174,16 @@ func _connect_manager() -> void:
 
 func _on_npc_removed(removed_id: String) -> void:
 	if removed_id == npc_id:
-		stop()
+		if shuffle_enabled:
+			advance_shuffle()
+		else:
+			stop()
 
 func _on_target_lost() -> void:
-	stop()
+	if shuffle_enabled:
+		advance_shuffle()
+	else:
+		stop()
 
 func _detach_player_camera() -> void:
 	var player := _player()

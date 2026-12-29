@@ -28,7 +28,8 @@ registered handlers; nothing evaluates GDScript, shell commands or user code.
 | `npc_action ID ACTION [ARGS]` | Dispatch one validated action to a villager |
 | `npc_cancel ID` | Cancel the villager's current action through the executor |
 | `npc_control ID on\|off` | Take manual control, or hand the villager back |
-| `spectate ID\|off` | Follow a villager, or return to the player camera |
+| `spectate ID\|off\|stop` | Follow a villager, or return to the player camera |
+| `spectate shuffle [seconds]` | Cycle living villagers (default 18 real seconds) |
 | `spectate_orbit YAW PITCH [DISTANCE]` | Aim the spectator camera without the mouse |
 | `screenshot [PATH]` | Save the rendered frame under `godot/.godot/dev_screenshots` |
 | `dev_bridge [on\|off\|status]` | Control the localhost agent bridge |
@@ -130,6 +131,17 @@ their normal controller.
 The player keeps standing still with input frozen, and the villager keeps
 walking, working and sleeping exactly as before.
 
+The bottom-left survival card shows the followed villager's name, live needs,
+current task and compact food/tool summary. The player hotbar, control hints,
+interaction prompt, reticle and followed villager's nametag are hidden. The
+clock stays visible; FPS/XYZ toggles remain under manual control.
+
+`spectate shuffle` cycles living villagers every 18 real seconds, or use
+`spectate shuffle 10` for a ten-second interval. Working villagers get first
+choice within each round, but idle villagers still get a turn. Dead villagers
+are skipped. `spectate off`, `spectate stop`, Escape and session reset restore
+the player HUD and nametags; selecting an explicit ID ends automatic cycling.
+
 - Close the console to take mouse control: move the mouse to orbit, use the
   wheel to zoom. Escape (or `spectate off`) returns to the player camera.
 - `spectate_orbit YAW PITCH [DISTANCE]` sets the same values without a mouse,
@@ -137,8 +149,9 @@ walking, working and sleeping exactly as before.
 - Smoothing is frame-rate independent and the boom shortens in front of terrain,
   so the lens does not end up inside a hill. The camera also lifts out of the
   ground at steep pitches.
-- Removing the followed villager, or reloading the world, ends the spectate and
-  restores the player camera instead of leaving a dangling target.
+- Removing the followed villager ends manual spectate; shuffle instead selects
+  another living villager, or stops when none remain. Reloading the world ends
+  either mode and restores the player camera.
 - `ThirdPersonCamera` only knows about `Node3D` targets and a world for collision
   avoidance, so a first-person/third-person player toggle can reuse it later.
 

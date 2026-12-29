@@ -6,6 +6,7 @@ extends WanderController
 const HUNGRY_FARM_ACTIONS := ["harvest", "water", "fill_bucket"]
 const FALLBACK_WOOD_SOFT_CAP := 24
 const FALLBACK_STONE_SOFT_CAP := 24
+const FALLBACK_FOOD_SOFT_CAP := 24
 
 var _work_in := 4.0
 var _last_failed_plot := BedSites.NONE
@@ -268,7 +269,8 @@ func _try_candidates(villager: Villager, candidates: Array[Dictionary]) -> bool:
 func _append_fallback_candidates(candidates: Array[Dictionary], bag: Inventory) -> void:
 	if bag.count("log") + bag.count("plank") + bag.count("stick") < FALLBACK_WOOD_SOFT_CAP:
 		candidates.append({"action": "gather", "resource": "wood", "quantity": 2})
-	candidates.append({"action": "gather", "resource": "food"})
+	if _edible_count(bag) < FALLBACK_FOOD_SOFT_CAP:
+		candidates.append({"action": "gather", "resource": "food"})
 	if bag.count("stone") + bag.count("cobblestone") < FALLBACK_STONE_SOFT_CAP:
 		candidates.append({"action": "gather", "resource": "stone"})
 

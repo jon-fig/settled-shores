@@ -15,6 +15,11 @@ class ConsoleMainProbe extends Node:
 	func is_playing() -> bool:
 		return true
 
+class SpectatorMainProbe extends Node:
+	var npc_manager: NpcManager
+	var player: Player
+	var hud: Hud
+
 func run(tf: TestFramework) -> void:
 	_character_family(tf)
 	_inventory(tf)
@@ -45,6 +50,7 @@ func run(tf: TestFramework) -> void:
 	_utility_crafting_tasks(tf)
 	_village_routine(tf)
 	_fallback_gather_soft_caps(tf)
+	_spectate_showcase(tf)
 	_hungry_farm_maintenance(tf)
 	_home_return_routine(tf)
 	_player_progression(tf)
@@ -1484,6 +1490,31 @@ func _fallback_gather_soft_caps(tf: TestFramework) -> void:
 	tf.check(not resources.has("wood"), "fallback wood search stops at its 24 unit soft cap")
 	tf.check(not resources.has("stone"), "fallback stone search stops at its 24 unit soft cap")
 	tf.check(resources.has("food"), "urgent fallback food search remains available at the material caps")
+	inventory.add("food", 24)
+	candidates.clear()
+	VillageController.new()._append_fallback_candidates(candidates, inventory)
+	tf.check(not candidates.any(func(job: Dictionary) -> bool: return job.get("resource") == "food"),
+		"surplus berry foraging stops at 24 carried food units")
+	inventory.remove("food", 1)
+	candidates.clear()
+	VillageController.new()._append_fallback_candidates(candidates, inventory)
+	tf.check(candidates.any(func(job: Dictionary) -> bool: return job.get("resource") == "food"),
+		"food foraging resumes below the reserve cap")
+	var hungry := Villager.new()
+	hungry.world = _small_world()
+	hungry.position = Vector3(6.5, 11, 6.5)
+	hungry.survival.inventory = Inventory.new()
+	hungry.survival.inventory.add("food", 24)
+	hungry.survival.needs.satiety = 1.0
+	tf.equal(hungry.request_task({"action": "eat"}).get("status"), "pending",
+		"capped food inventory never blocks an urgent meal")
+	hungry.tasks.cancel(hungry)
+	hungry.survival.inventory.remove("food", 24)
+	tf.equal(hungry.request_task({"action": "gather", "resource": "food"}).get("status"), "pending",
+		"hungry empty-inventory villager can still request food gathering")
+	hungry.tasks.cancel(hungry)
+	hungry.world.free()
+	hungry.free()
 	var prerequisite_inventory := Inventory.new()
 	prerequisite_inventory.add("log", 24)
 	prerequisite_inventory.add("stone", 2)
@@ -1492,6 +1523,81 @@ func _fallback_gather_soft_caps(tf: TestFramework) -> void:
 	tf.check(prerequisite.any(func(candidate: Dictionary) -> bool:
 		return String(candidate.get("resource", "")) == "stone"),
 		"stone remains available below the soft cap while a tool prerequisite needs it")
+
+func _spectate_showcase(tf: TestFramework) -> void:
+	tf.begin_suite("Spectator showcase and shuffle lifecycle")
+	var fixture := SpectatorMainProbe.new()
+	(Engine.get_main_loop() as SceneTree).root.add_child(fixture)
+	fixture.npc_manager = NpcManager.new()
+	fixture.add_child(fixture.npc_manager)
+	fixture.hud = Hud.new()
+	fixture.add_child(fixture.hud)
+	var world := _small_world()
+	var player := Player.new()
+	player.camera = Camera3D.new()
+	fixture.add_child(player.camera)
+	player.camera.current = true
+	player.set_controls_enabled(true)
+	fixture.player = player
+	fixture.hud.world = world
+	fixture.hud.player = player
+	fixture.hud._dev_fps_enabled = true
+	fixture.hud._dev_coords_enabled = true
+	fixture.hud.set_interaction_prompt("E — Talk")
+	for index in 4:
+		var npc := Villager.new()
+		npc.npc_id = "vlg_%d" % (index + 1)
+		npc.display_name = "Viewer %d" % index
+		npc.is_dead = index == 1
+		fixture.add_child(npc)
+		fixture.npc_manager.npcs.append(npc)
+	var first: Villager = fixture.npc_manager.npcs[0]
+	first.tasks.current = {"request": {"action": "gather", "resource": "food"}}
+	first.survival.needs.satiety = 42.0
+	first.survival.inventory = Inventory.new()
+	first.survival.inventory.add("food", 3)
+	var spectator := NpcSpectator.new()
+	fixture.add_child(spectator)
+	spectator.setup(fixture)
+	tf.check(spectator.start_shuffle(2.0).ok, "shuffle starts with living villagers")
+	tf.equal(spectator.npc_id, first.npc_id, "shuffle gently prefers a working villager")
+	tf.equal(fixture.hud._survival_header.text, "VIEWER 0", "showcase uses the NPC name")
+	tf.equal(fixture.hud._survival_values.satiety, 42.0, "showcase binds NPC needs")
+	tf.equal(fixture.hud._spectate_task.text, "Gathering berries", "showcase has readable task text")
+	tf.equal(fixture.hud._spectate_inventory.text, "Food: 3", "showcase summarizes food")
+	tf.check(not fixture.hud._hotbar.visible and not fixture.hud._mode_label.visible
+		and not fixture.hud._crosshair.visible, "showcase hides player controls and reticle")
+	tf.check(not first.model._name_label.visible, "followed NPC nametag is hidden")
+	tf.check(not player.controls_active and not player.camera.current, "spectator freezes player input and switches camera")
+	tf.check(not fixture.hud.is_prompt_visible() and fixture.hud._clock_panel.visible
+		and fixture.hud._dev_fps_enabled and fixture.hud._dev_coords_enabled,
+		"showcase hides interaction prompt while preserving clock and debug toggles")
+	var visited: Array[String] = [spectator.npc_id]
+	for index in 2:
+		spectator._next_shuffle_msec = 0
+		spectator._process(0.0)
+		visited.append(spectator.npc_id)
+	tf.equal(visited, ["vlg_1", "vlg_3", "vlg_4"], "living villagers cycle in stable order")
+	tf.check(not visited.has("vlg_2") and visited.has("vlg_3") and visited.has("vlg_4"),
+		"shuffle skips dead villagers and includes idle living villagers each round")
+	tf.check(first.model._name_label.visible, "switching target restores the previous nametag")
+	spectator.reset()
+	tf.check(not spectator.shuffle_enabled and spectator.npc_id == "" and spectator.camera.target == null,
+		"reset clears shuffle timer and camera target")
+	tf.check(fixture.hud._hotbar.visible and fixture.hud._mode_label.visible
+		and fixture.hud._crosshair.visible and fixture.hud._survival_header.text == "SURVIVAL",
+		"reset restores player HUD")
+	tf.check(player.controls_active and player.camera.current and fixture.hud.is_prompt_visible(),
+		"reset restores player camera, input and interaction prompt")
+	tf.check(not spectator.start_shuffle(0).ok, "nonpositive shuffle interval rejected")
+	spectator.start_shuffle()
+	for npc: Villager in fixture.npc_manager.npcs:
+		npc.is_dead = true
+	spectator.advance_shuffle()
+	tf.check(not spectator.shuffle_enabled and spectator.npc_id == "", "no living villagers cleanly stops shuffle")
+	fixture.free()
+	player.free()
+	world.free()
 
 func _home_return_routine(tf: TestFramework) -> void:
 	tf.begin_suite("Home return does not restart local wandering at night")

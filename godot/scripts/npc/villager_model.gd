@@ -29,6 +29,7 @@ var _head: Node3D
 var _torso: Node3D
 var _shadow: MeshInstance3D
 var _name_label := Label3D.new()
+var showcase_hidden := false
 var _sleep_indicator := Label3D.new()
 var _stride := 0.0
 var _phase := 0.0
@@ -42,6 +43,10 @@ var _gesture_left := 0.0
 var _dead := false
 var tool: ToolModel
 var shown_tool := ""
+
+func set_showcase_hidden(value: bool) -> void:
+	showcase_hidden = value
+	_name_label.visible = _sleep_weight < 0.5 and not value
 
 func _init() -> void:
 	_leg_left = _pivot("LeftLeg", Vector3(-0.12, HIP_HEIGHT, 0))
@@ -170,7 +175,7 @@ func blend_sleep_pose(delta: float, pose: Transform3D, active: bool) -> void:
 		_sleep_pose = pose
 	_sleep_weight = move_toward(_sleep_weight, 1.0 if active else 0.0, delta / VillagerRest.POSE_SECONDS)
 	transform = Transform3D.IDENTITY.interpolate_with(_sleep_pose, smoothstep(0.0, 1.0, _sleep_weight))
-	_name_label.visible = _sleep_weight < 0.5
+	_name_label.visible = _sleep_weight < 0.5 and not showcase_hidden
 	_shadow.visible = _sleep_weight < 0.1
 
 func animate(delta: float, moving: bool, speed: float, activity := "", look_pitch := 0.0, grounded := true, swimming := false) -> void:
